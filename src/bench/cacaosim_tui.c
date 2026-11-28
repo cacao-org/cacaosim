@@ -1186,6 +1186,18 @@ static void handle_mouse_event(cs_tui_app_t *app, const cs_input_ev_t *ev)
             app->source_scroll += d * 3;
             return;
         }
+        if (app->view == CACAOSIM_TUI_VIEW_TABLES)
+        {
+            int nt            = app->table_scroll + d * 2;
+            app->table_scroll = (nt > 0) ? nt : 0;
+            return;
+        }
+        if (app->view == CACAOSIM_TUI_VIEW_STATUS)
+        {
+            int ns             = app->status_scroll + d * 2;
+            app->status_scroll = (ns > 0) ? ns : 0;
+            return;
+        }
         if (app->view == CACAOSIM_TUI_VIEW_SCHEMATIC)
         {
             app->schem_scroll_y = (app->schem_scroll_y + d * 2 > 0) ? (app->schem_scroll_y + d * 2)
@@ -1443,7 +1455,7 @@ int cacaosim_tui_run(const char *bench_path, const cacaosim_tui_opts_t *opts)
     app->view          = app->opts.initial_view;
     app->focus         = CS_FOCUS_ELEMS;
     app->left_w        = 38;
-    app->schem_h_pct   = 48;
+    app->schem_h_pct   = 56;
     app->show_tooltips = 1;
     app->mouse_x       = -1;
     app->mouse_y       = -1;
@@ -1993,7 +2005,7 @@ int cacaosim_tui_render_headless(
                                ? view_id
                                : CACAOSIM_TUI_VIEW_BUILDER;
     app->left_w          = 38;
-    app->schem_h_pct     = 48;
+    app->schem_h_pct     = 56;
     app->ana_dirty       = 1;
     snprintf(app->file_path, sizeof(app->file_path), "headless.bench");
 

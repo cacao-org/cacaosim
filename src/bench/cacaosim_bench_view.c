@@ -1936,13 +1936,6 @@ static void render_beam_subtree(
         const char                  *sep   = ev->ascii ? " | " : " │ ";
         const char                  *pm    = ev->ascii ? "+/-" : "±";
 
-        sbuf_t c1;
-        sb_init(&c1);
-        sb_fg(&c1, ev->lvl, ev->pal->fg_conn);
-        sb_puts(&c1, prefix);
-        sb_puts(&c1, vbar);
-        panel_row(ev, ev->pal->fg_conn, c1.data);
-
         sbuf_t line;
         sb_init(&line);
         sb_fg(&line, ev->lvl, ev->pal->fg_conn);
@@ -2029,13 +2022,6 @@ static void render_beam_subtree(
         const cacaosim_bench_node_t *nd  = &ctx->nodes[consumers[0]];
         const char                  *sep = ev->ascii ? " | " : " │ ";
 
-        sbuf_t c1;
-        sb_init(&c1);
-        sb_fg(&c1, ev->lvl, ev->pal->fg_conn);
-        sb_puts(&c1, prefix);
-        sb_puts(&c1, vbar);
-        panel_row(ev, ev->pal->fg_conn, c1.data);
-
         sbuf_t line;
         sb_init(&line);
         sb_fg(&line, ev->lvl, ev->pal->fg_conn);
@@ -2108,13 +2094,6 @@ static void render_beam_subtree(
         const cacaosim_bench_node_t *nd  = &ctx->nodes[consumers[0]];
         const char                  *sep = ev->ascii ? " | " : " │ ";
 
-        sbuf_t c1;
-        sb_init(&c1);
-        sb_fg(&c1, ev->lvl, ev->pal->fg_conn);
-        sb_puts(&c1, prefix);
-        sb_puts(&c1, vbar);
-        panel_row(ev, ev->pal->fg_conn, c1.data);
-
         sbuf_t line;
         sb_init(&line);
         sb_fg(&line, ev->lvl, ev->pal->fg_conn);
@@ -2176,13 +2155,6 @@ static void render_beam_subtree(
     {
         const cacaosim_bench_node_t *nd  = &ctx->nodes[consumers[0]];
         const char                  *sep = ev->ascii ? " | " : " │ ";
-
-        sbuf_t c1;
-        sb_init(&c1);
-        sb_fg(&c1, ev->lvl, ev->pal->fg_conn);
-        sb_puts(&c1, prefix);
-        sb_puts(&c1, vbar);
-        panel_row(ev, ev->pal->fg_conn, c1.data);
 
         sbuf_t line;
         sb_init(&line);
@@ -2254,13 +2226,6 @@ static void render_beam_subtree(
         const cacaosim_bench_node_t *nd = &ctx->nodes[consumers[0]];
         char                         sdesc[128];
         format_splitter_desc(&nd->cfg.split, ev->ascii, sdesc, sizeof(sdesc));
-
-        sbuf_t c1;
-        sb_init(&c1);
-        sb_fg(&c1, ev->lvl, ev->pal->fg_conn);
-        sb_puts(&c1, prefix);
-        sb_puts(&c1, vbar);
-        panel_row(ev, ev->pal->fg_conn, c1.data);
 
         sbuf_t hdr;
         sb_init(&hdr);
@@ -2349,13 +2314,6 @@ static void render_beam_subtree(
     if (n_cons == 1 && ctx->nodes[consumers[0]].cfg.kind == CACAOSIM_NODE_CORO)
     {
         const cacaosim_bench_node_t *nd = &ctx->nodes[consumers[0]];
-
-        sbuf_t c1;
-        sb_init(&c1);
-        sb_fg(&c1, ev->lvl, ev->pal->fg_conn);
-        sb_puts(&c1, prefix);
-        sb_puts(&c1, vbar);
-        panel_row(ev, ev->pal->fg_conn, c1.data);
 
         sbuf_t hdr;
         sb_init(&hdr);

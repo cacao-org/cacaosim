@@ -1360,6 +1360,20 @@ void cs_render_dag_canvas(
     int           wide_spectra);
 
 /**
+ * cs_measure_dag_height() - Dry-run 2D DAG layout to measure its compact logical height in rows
+ * @app:          Active TUI state
+ * @w:            Available canvas width in columns
+ * @wide_spectra: Non-zero for full-screen spectrum widths
+ *
+ * Role:
+ *   Allows views (`F3:SCHEMATIC`) to adaptively partition vertical space between the schematic
+ *   pane and the pupil/spectral summary deck without leaving oversized blank bands.
+ *
+ * Return: Number of vertical terminal rows occupied by the compact 2D schematic (`>= 3`).
+ */
+int cs_measure_dag_height(cs_tui_app_t *app, int w, int wide_spectra);
+
+/**
  * cs_render_view_schematic() - Render the `F3:SCHEMATIC` full-screen optical diagram workspace
  * @app: Active TUI state
  * @x:   Workspace interior left column

@@ -189,25 +189,46 @@ static int view_btn(
  */
 void cs_render_view_schematic(cs_tui_app_t *app, int x, int y, int w, int h)
 {
-    const cs_tui_pal_t *pal     = cs_tui_get_palette(app->opts.theme);
-    /* Reserve bottom rows for the pupil/scale/spectrum deck when terminal height permits */
-    int                 deck_h  = 0;
-    if (h >= 24)
+    const cs_tui_pal_t *pal    = cs_tui_get_palette(app->opts.theme);
+    int                 deck_h = 0;
+
+    if (h >= 20)
     {
-        deck_h = 11;
-        if (h >= 44 && app->dag_valid && (int) app->ctx.n_beams + 3 > deck_h)
+        /* Measure compact DAG height so neither schematic nor spectral deck wastes empty rows */
+        int dag_h     = cs_measure_dag_height(app, w - 2, 1);
+        int left_blk  = 49;
+        int sw        = w - left_blk - 2;
+        int nb        = app->dag_valid ? (int) app->ctx.n_beams : 0;
+        int two_col   = (sw >= 76 && nb > 7);
+        int beam_rows = two_col ? ((nb + 1) / 2) : nb;
+        int need_deck = 10; /* 2 borders + 8 pupil rows (zero blank bottom row) */
+        if (beam_rows + 3 > need_deck)
         {
-            deck_h = (int) app->ctx.n_beams + 3;
-            if (deck_h > 16)
-            {
-                deck_h = 16;
-            }
+            need_deck = beam_rows + 3;
+        }
+        int max_deck = h - (dag_h + 2);
+        if (max_deck < 10)
+        {
+            max_deck = (h >= 28) ? 10 : 0;
+        }
+        if (max_deck > (h * 55) / 100)
+        {
+            max_deck = (h * 55) / 100;
+        }
+        deck_h = (need_deck <= max_deck) ? need_deck : max_deck;
+        if (deck_h > 0 && deck_h < 10)
+        {
+            deck_h = 10;
+        }
+        if (h - deck_h < 6)
+        {
+            deck_h = 0;
         }
     }
-    int                 schem_h = h - deck_h;
+    int schem_h = h - deck_h;
 
-    cs_draw_box(&app->scr, x, y, w, schem_h, 1, "FULL-SCREEN 2D OPTICAL BENCH SCHEMATIC",
-                "Click node + Enter -> F2:Builder", pal->fg_border_focus, pal->fg_title,
+    cs_draw_box(&app->scr, x, y, w, schem_h, 1, "2D OPTICAL BENCH SCHEMATIC",
+                "Click node  Enter->F2:Builder", pal->fg_border_focus, pal->fg_title,
                 pal->fg_muted, pal->bg_panel);
     cs_render_dag_canvas(app, x + 1, y + 1, w - 2, schem_h - 2, 1);
 
@@ -218,55 +239,148 @@ void cs_render_view_schematic(cs_tui_app_t *app, int x, int y, int w, int h)
 
     int dy = y + schem_h;
     cs_draw_box(&app->scr, x, dy, w, deck_h, 0,
-                "ENTRANCE PUPIL, PIXEL SCALES & 32-BIN POLYCHROMATIC SPECTRA (0.40 .. 2.40 um)",
-                NULL, pal->fg_border, pal->fg_title, pal->fg_muted, pal->bg_panel);
+                "PUPIL, PIXEL SCALES & 32-BIN SPECTRA (0.40..2.40 um)", NULL, pal->fg_border,
+                pal->fg_title, pal->fg_muted, pal->bg_panel);
 
     cs_optical_scales_t sc;
     cs_tui_compute_scales(&app->cfg, app->sel_item, &sc);
 
-    /* Left & middle deck columns: 16x16 anti-aliased pupil glyph + physical sampling summary */
-    cs_draw_pupil16(&app->scr, x + 2, dy + 1, app->pup16, pal);
-    cs_printf_at(&app->scr, x + 20, dy + 1, 33, pal->fg_bright, pal->bg_panel, CS_ATTR_BOLD, 1,
-                 "Telescope %.2f m (obs %.0f%%)", app->cfg.tel_diam_m, app->cfg.cobs * 100.0f);
-    cs_printf_at(&app->scr, x + 20, dy + 2, 33, pal->fg_text, pal->bg_panel, 0u, 1,
-                 "Array: %ux%u pix", app->cfg.nwf, app->cfg.nwf);
-    cs_printf_at(&app->scr, x + 20, dy + 3, 33, pal->fg_text, pal->bg_panel, 0u, 1,
-                 "Beam : %.1f pix (%.1f%%)", sc.d_beam_px, app->cfg.pup_diam * 100.0f);
-    cs_printf_at(&app->scr, x + 20, dy + 4, 33, pal->fg_stream, pal->bg_panel, 0u, 1,
-                 "Pupil: %.4f m/pix", sc.pup_m_pix);
-    cs_printf_at(&app->scr, x + 20, dy + 5, 33, pal->fg_accent, pal->bg_panel, 0u, 1,
-                 "Focal: %.3f l/D/pix (%.8s)", sc.foc_ld_pix, sc.foc_src);
-    cs_printf_at(&app->scr, x + 20, dy + 6, 33, pal->fg_muted, pal->bg_panel, 0u, 1,
-                 "Sky  : %.4f arcsec/pix @%.2fum", sc.foc_arcsec_pix, sc.ref_lam_um);
-    cs_printf_at(&app->scr, x + 20, dy + 7, 33, pal->fg_accent, pal->bg_panel, 0u, 1,
-                 "Star : mV=%.1f  %.0fK  %.0fHz", app->cfg.star_mag, app->cfg.star_teff,
+    /* Left block (cols x+1 .. x+48): 16x8 anti-aliased pupil + compact physical scale lines */
+    cs_draw_pupil16(&app->scr, x + 1, dy + 1, app->pup16, pal);
+    int tx = x + 18;
+    int tw = 30;
+    cs_printf_at(&app->scr, tx, dy + 1, tw, pal->fg_bright, pal->bg_panel, CS_ATTR_BOLD, 1,
+                 "Tel %.2fm (obs %.0f%% %dsp)", app->cfg.tel_diam_m, app->cfg.cobs * 100.0f,
+                 app->cfg.nspider);
+    cs_printf_at(&app->scr, tx, dy + 2, tw, pal->fg_text, pal->bg_panel, 0u, 1,
+                 "%ux%u pix  Beam %.1f pix", app->cfg.nwf, app->cfg.nwf, sc.d_beam_px);
+    cs_printf_at(&app->scr, tx, dy + 3, tw, pal->fg_stream, pal->bg_panel, 0u, 1,
+                 "Pupil: %.4f m/pix (%.0f%%)", sc.pup_m_pix, app->cfg.pup_diam * 100.0f);
+    cs_printf_at(&app->scr, tx, dy + 4, tw, pal->fg_accent, pal->bg_panel, 0u, 1,
+                 "Focal: %.3f l/D/pix (%.7s)", sc.foc_ld_pix, sc.foc_src);
+    cs_printf_at(&app->scr, tx, dy + 5, tw, pal->fg_muted, pal->bg_panel, 0u, 1,
+                 "%.4f arcsec/pix @%.2fum", sc.foc_arcsec_pix, sc.ref_lam_um);
+    cs_printf_at(&app->scr, tx, dy + 6, tw, pal->fg_accent, pal->bg_panel, 0u, 1,
+                 "Star : mV=%.1f %.0fK %.0fHz", app->cfg.star_mag, app->cfg.star_teff,
                  app->cfg.master_hz);
-    cs_printf_at(&app->scr, x + 20, dy + 8, 34, pal->fg_dim, pal->bg_panel, 0u, 1,
-                 "SHM  : wf=%s pup=%s", app->cfg.in_wf, app->cfg.in_pup);
+    cs_printf_at(&app->scr, tx, dy + 7, tw, pal->fg_dim, pal->bg_panel, 0u, 1,
+                 "SHM  : %s / %s", app->cfg.in_wf, app->cfg.in_pup);
+    if (app->dag_valid && app->ctx.n_beams > 0u)
+    {
+        char f0[20];
+        fmt_flux_v(cacaosim_spec_total(&app->ctx.beams[0].spec), f0, sizeof(f0));
+        cs_printf_at(&app->scr, tx, dy + 8, tw, pal->fg_text, pal->bg_panel, 0u, 1,
+                     "Flux : %s ph/s (%u beams)", f0, app->ctx.n_beams);
+    }
 
-    /* Right deck columns: per-beam 32-bin wavelength-colored spectrum bars & photon flux */
-    int sx = x + 55;
-    int sw = w - 57;
+    /* Right deck: 32-bin beam spectra (auto 2-column when many beams & wide terminal) */
+    int sx = x + 49;
+    int sw = w - 50;
     if (sw > 36 && app->dag_valid)
     {
-        cs_printf_at(&app->scr, sx, dy + 1, sw, pal->fg_dim, pal->bg_panel, 0u, 1,
-                     "%-16s %-32s %-10s %s", "BEAM", "0.4u        1.0u        1.6u    2.4u",
-                     "MEAN LAM", "FLUX [ph/s]");
-        int max_b = deck_h - 3;
-        for (int bi = 0; bi < (int) app->ctx.n_beams && bi < max_b; bi++)
+        int max_rows = deck_h - 3;
+        int nb       = (int) app->ctx.n_beams;
+        int two_col  = (nb > max_rows && sw >= 76);
+
+        if (two_col)
         {
-            const cacaosim_beam_slot_t *bs = &app->ctx.beams[bi];
-            int                         ry = dy + 2 + bi;
-            char                        fl[24];
-            fmt_flux_v(cacaosim_spec_total(&bs->spec), fl, sizeof(fl));
-            cs_printf_at(&app->scr, sx, ry, 16, pal->fg_stream, pal->bg_panel, CS_ATTR_BOLD, 1,
-                         "%-16.16s", bs->name);
-            cs_draw_spectrum32(&app->scr, sx + 17, ry, 32, &bs->spec, app->opts.theme,
-                               pal->bg_panel);
-            if (sw > 54)
+            int cw   = (sw - 2) / 2;
+            int id_c = (cw >= 46) ? 11 : 10;
+            int sp_w = cw - (id_c + 1 + 1 + 5 + 1 + 7);
+            if (sp_w > 24)
             {
-                cs_printf_at(&app->scr, sx + 50, ry, sw - 50, pal->fg_text, pal->bg_panel, 0u, 1,
-                             "%-9.2f  %s", cs_tui_spec_mean_lambda(&bs->spec), fl);
+                sp_w = 24;
+            }
+            if (sp_w < 10)
+            {
+                sp_w = 10;
+            }
+            for (int col = 0; col < 2; col++)
+            {
+                int cx = sx + col * (cw + 2);
+                cs_printf_at(&app->scr, cx, dy + 1, cw, pal->fg_dim, pal->bg_panel, 0u, 1,
+                             "%-*s %-*s %4s %s", id_c, "BEAM", sp_w, "0.4..2.4u", "LAM", "FLUX");
+            }
+            int split = (nb + 1) / 2;
+            if (split > max_rows)
+            {
+                split = max_rows;
+            }
+            for (int bi = 0; bi < nb && bi < max_rows * 2; bi++)
+            {
+                int col = (bi < split) ? 0 : 1;
+                int row = (bi < split) ? bi : (bi - split);
+                if (row >= max_rows)
+                {
+                    continue;
+                }
+                const cacaosim_beam_slot_t *bs = &app->ctx.beams[bi];
+                int                         cx = sx + col * (cw + 2);
+                int                         ry = dy + 2 + row;
+                char                        fl[16];
+                fmt_flux_v(cacaosim_spec_total(&bs->spec), fl, sizeof(fl));
+                cs_printf_at(&app->scr, cx, ry, id_c, pal->fg_stream, pal->bg_panel, CS_ATTR_BOLD,
+                             1, "%-*.*s", id_c, id_c, bs->name);
+                cs_draw_spectrum32(&app->scr, cx + id_c + 1, ry, sp_w, &bs->spec, app->opts.theme,
+                                   pal->bg_panel);
+                cs_printf_at(&app->scr, cx + id_c + 2 + sp_w, ry, cw - (id_c + 2 + sp_w),
+                             pal->fg_text, pal->bg_panel, 0u, 1, "%.2f %s",
+                             cs_tui_spec_mean_lambda(&bs->spec), fl);
+            }
+        }
+        else
+        {
+            int sp_w = (sw >= 96) ? 32 : ((sw >= 76) ? 20 : (sw - 30));
+            if (sp_w < 12)
+            {
+                sp_w = 12;
+            }
+            int tbl_end = 15 + sp_w + 14;
+            cs_printf_at(&app->scr, sx, dy + 1, sw, pal->fg_dim, pal->bg_panel, 0u, 1,
+                         "%-14s %-*s %-5s %s", "BEAM", sp_w,
+                         (sp_w >= 30) ? "0.4u      1.0u      1.6u    2.4u" : "0.4..2.4u", "LAM",
+                         "FLUX/s");
+            for (int bi = 0; bi < nb && bi < max_rows; bi++)
+            {
+                const cacaosim_beam_slot_t *bs = &app->ctx.beams[bi];
+                int                         ry = dy + 2 + bi;
+                char                        fl[16];
+                fmt_flux_v(cacaosim_spec_total(&bs->spec), fl, sizeof(fl));
+                cs_printf_at(&app->scr, sx, ry, 14, pal->fg_stream, pal->bg_panel, CS_ATTR_BOLD, 1,
+                             "%-14.14s", bs->name);
+                cs_draw_spectrum32(&app->scr, sx + 15, ry, sp_w, &bs->spec, app->opts.theme,
+                                   pal->bg_panel);
+                cs_printf_at(&app->scr, sx + 16 + sp_w, ry, 14, pal->fg_text, pal->bg_panel, 0u, 1,
+                             "%.2f %-7s", cs_tui_spec_mean_lambda(&bs->spec), fl);
+            }
+
+            /* Fill extra right-side space on >=128-col screens with live sensor flux summary */
+            int rx_s = sx + tbl_end + 1;
+            int rw_s = (x + w - 1) - rx_s;
+            if (rw_s >= 28 && app->ctx.n_sensors > 0u)
+            {
+                cs_printf_at(&app->scr, rx_s, dy + 1, rw_s, pal->fg_dim, pal->bg_panel, 0u, 1,
+                             "%-9s %-5s %-5s %s", "SENSOR", "LAM", "RATE", "PH/FR");
+                for (uint32_t si = 0; si < app->ctx.n_sensors && (int) si < max_rows; si++)
+                {
+                    const cacaosim_bench_node_t *sn = &app->ctx.nodes[app->ctx.sensor_node_idx[si]];
+                    float lam = (sn->cfg.kind == CACAOSIM_NODE_PYRWFS)
+                                    ? sn->cfg.pyrwfs.lambda_um
+                                    : (sn->cfg.kind == CACAOSIM_NODE_SHWFS
+                                           ? sn->cfg.shwfs.lambda_um
+                                           : (sn->cfg.kind == CACAOSIM_NODE_ZWFS
+                                                  ? sn->cfg.zwfs.lambda_um
+                                                  : sn->cfg.fpcam.lambda_um));
+                    float mhz = (app->cfg.master_hz > 0.0f) ? app->cfg.master_hz : 2000.0f;
+                    float hz  = (sn->cfg.rate_hz > 0.0f)
+                                    ? sn->cfg.rate_hz
+                                    : (mhz / (float) (sn->eff_navg ? sn->eff_navg : 1u));
+                    char  fl[16];
+                    fmt_flux_v(sn->eff_flux_ph, fl, sizeof(fl));
+                    cs_printf_at(&app->scr, rx_s, dy + 2 + (int) si, rw_s, pal->fg_active,
+                                 pal->bg_panel, 0u, 1, "%-9.9s %.2fu %4.0fH %s", sn->cfg.id, lam,
+                                 hz, fl);
+                }
             }
         }
     }
@@ -303,362 +417,524 @@ void cs_render_view_schematic(cs_tui_app_t *app, int x, int y, int w, int h)
  *   budgets in a single glance, while registering `CS_HIT_ELEM_ROW` on every row so clicking any
  *   row highlights the element globally and `Enter` opens it in `F2:BUILDER`.
  */
+static void draw_section_rule(
+    cs_tui_app_t *app,
+    int           x,
+    int           y,
+    int           w,
+    const char   *title,
+    cs_tui_rgb_t  fg,
+    const cs_tui_pal_t *pal)
+{
+    const char *hz = app->scr.ascii_only ? "-" : "\xe2\x94\x80";
+    for (int cx = x + 1; cx < x + w - 1; cx++)
+    {
+        cs_put_cell(&app->scr, cx, y, hz, pal->fg_border, pal->bg_panel, 0u, 1);
+    }
+    char hdr[96];
+    snprintf(hdr, sizeof(hdr), " %s ", title);
+    cs_put_str(&app->scr, x + 2, y, w - 4, hdr, fg, pal->bg_panel, CS_ATTR_BOLD, 1);
+}
+
 void cs_render_view_tables(cs_tui_app_t *app, int x, int y, int w, int h)
 {
     const cs_tui_pal_t *pal = cs_tui_get_palette(app->opts.theme);
     cs_draw_box(&app->scr, x, y, w, h, 1, "OPTICAL BENCH HARDWARE & PHOTOMETRY TABLES",
-                "Click row -> Select  Enter -> Edit in F2:Builder", pal->fg_border_focus,
-                pal->fg_title, pal->fg_muted, pal->bg_panel);
+                "Click:Select  Enter->F2:Builder", pal->fg_border_focus, pal->fg_title,
+                pal->fg_muted, pal->bg_panel);
 
-    int ry  = y + 1;
-    int bot = y + h - 1;
+    int id_w  = (w >= 136) ? 15 : 12;
+    int shm_w = (w >= 136) ? 17 : 14;
+    int bm_w  = (w >= 136) ? 16 : 13;
 
-    /* Section 1: Active Mirrors (zonal DMs and 2-axis Tip-Tilt mirrors) */
-    if (ry + 2 < bot)
+    /* Count logical rows across all 4 sections to clamp app->table_scroll */
+    int n_dm = 0, n_sens = 0, n_aux = 0;
+    for (uint32_t i = 0; i < app->cfg.n_nodes; i++)
     {
-        cs_printf_at(&app->scr, x + 2, ry++, w - 4, pal->fg_accent, pal->bg_panel, CS_ATTR_BOLD, 1,
-                     "ACTIVE MIRRORS (DM & TIP-TILT)");
-        cs_printf_at(&app->scr, x + 2, ry++, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
-                     "%-12s %-6s %-10s %-10s %-14s %-8s %-14s %s", "ID", "TYPE", "GRID", "STROKE",
-                     "SERVO DYN", "DELAY", "CMD SHM", "BEAMS");
-    }
-
-    for (uint32_t i = 0; i < app->cfg.n_nodes && ry < bot; i++)
-    {
-        const cacaosim_node_cfg_t *nd = &app->cfg.nodes[i];
-        if (nd->kind != CACAOSIM_NODE_DM)
+        cacaosim_node_kind_t k = app->cfg.nodes[i].kind;
+        if (k == CACAOSIM_NODE_DM)
         {
-            continue;
+            n_dm++;
         }
-        int          sel = (app->sel_item == (int) i + 1);
-        cs_tui_rgb_t bg  = sel ? pal->bg_selected : pal->bg_panel;
-        cs_fill_rect(&app->scr, x + 1, ry, w - 2, 1, pal->fg_text, bg);
-
-        char grid[16], strk[16], dyn[24], dly[16], bms[40];
-        if (nd->dm.dm_mode == 1)
+        else if (k == CACAOSIM_NODE_PYRWFS || k == CACAOSIM_NODE_SHWFS ||
+                 k == CACAOSIM_NODE_ZWFS || k == CACAOSIM_NODE_FPCAM)
         {
-            snprintf(grid, sizeof(grid), "2-axis");
+            n_sens++;
         }
         else
         {
-            snprintf(grid, sizeof(grid), "%ux%u", nd->dm.nact_x, nd->dm.nact_y);
+            n_aux++;
         }
-        snprintf(strk, sizeof(strk), "+/-%.1fu", nd->dm.max_stroke);
-        if (nd->dm.dyn_mode == 0)
-        {
-            snprintf(dyn, sizeof(dyn), "instant");
-        }
-        else if (nd->dm.dyn_mode == 2)
-        {
-            snprintf(dyn, sizeof(dyn), "osc %.0fHz", nd->dm.f0_hz);
-        }
-        else
-        {
-            snprintf(dyn, sizeof(dyn), "rc %.0fus", nd->dm.tau_sec * 1.0e6f);
-        }
-        if (nd->dm.delay_sec > 0.0f)
-        {
-            snprintf(dly, sizeof(dly), "%.0fus", nd->dm.delay_sec * 1.0e6f);
-        }
-        else
-        {
-            snprintf(dly, sizeof(dly), "%.2ffr", nd->dm.delay_frames);
-        }
-        snprintf(bms, sizeof(bms), "%s -> %s", nd->in_beam, nd->out_beam);
-
-        cs_printf_at(&app->scr, x + 2, ry, w - 4, sel ? pal->fg_bright : pal->fg_text, bg,
-                     sel ? CS_ATTR_BOLD : 0u, 1, "%-12.12s %-6s %-10s %-10s %-14s %-8s %-14.14s %s",
-                     nd->id, (nd->dm.dm_mode == 1) ? "TTM" : "DM", grid, strk, dyn, dly,
-                     nd->in_cmd, bms);
-        cs_tui_add_hit(app, CS_HIT_ELEM_ROW, (int) i + 1, x + 1, ry, w - 2, 1,
-                       "Click to select active mirror");
-        ry++;
+    }
+    int n_beams   = app->dag_valid ? (int) app->ctx.n_beams : 0;
+    int two_bcol  = (w >= 130 && n_beams > 6);
+    int beam_rows = two_bcol ? ((n_beams + 1) / 2) : n_beams;
+    int tot_rows  = (n_dm > 0 ? (2 + n_dm) : 0) + (n_sens > 0 ? (2 + n_sens) : 0) +
+                    (n_aux > 0 ? (2 + n_aux) : 0) + (beam_rows > 0 ? (2 + beam_rows) : 0);
+    int view_h    = h - 2;
+    if (app->table_scroll > tot_rows - view_h)
+    {
+        app->table_scroll = tot_rows - view_h;
+    }
+    if (app->table_scroll < 0)
+    {
+        app->table_scroll = 0;
     }
 
-    ry++;
-    /* Section 2: Wavefront & Focal-Plane Sensors (PYRWFS, SHWFS, ZWFS, FPCAM) */
-    if (ry + 2 < bot)
-    {
-        cs_printf_at(&app->scr, x + 2, ry++, w - 4, pal->fg_stream, pal->bg_panel, CS_ATTR_BOLD, 1,
-                     "WAVEFRONT & FOCAL-PLANE SENSORS");
-        cs_printf_at(&app->scr, x + 2, ry++, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
-                     "%-12s %-6s %-10s %-15s %-10s %-12s %-8s %-14s %s", "ID", "KIND", "DETECTOR",
-                     "BAND / SLICES", "RATE [Hz]", "FLUX [ph/fr]", "RON", "OUT SHM", "IN BEAM");
-    }
+    int lrow = 0;
+    int top  = y + 1;
+    int bot  = y + h - 1;
 
-    for (uint32_t i = 0; i < app->cfg.n_nodes && ry < bot; i++)
+    /* Section 1: Active Mirrors (DM & Tip-Tilt) */
+    if (n_dm > 0)
     {
-        const cacaosim_node_cfg_t *nd = &app->cfg.nodes[i];
-        if (nd->kind != CACAOSIM_NODE_PYRWFS && nd->kind != CACAOSIM_NODE_SHWFS &&
-            nd->kind != CACAOSIM_NODE_ZWFS && nd->kind != CACAOSIM_NODE_FPCAM)
+        char sec[48];
+        snprintf(sec, sizeof(sec), "ACTIVE MIRRORS (%d)", n_dm);
+        int ry = top + (lrow - app->table_scroll);
+        if (ry >= top && ry < bot)
         {
-            continue;
+            draw_section_rule(app, x, ry, w, sec, pal->fg_accent, pal);
         }
-        int          sel = (app->sel_item == (int) i + 1);
-        cs_tui_rgb_t bg  = sel ? pal->bg_selected : pal->bg_panel;
-        cs_fill_rect(&app->scr, x + 1, ry, w - 2, 1, pal->fg_text, bg);
-
-        /* Extract per-sensor detector dimensions, wavelength, RON, and effective rate */
-        const char *kstr = (nd->kind == CACAOSIM_NODE_PYRWFS)
-                               ? "PYRWFS"
-                               : (nd->kind == CACAOSIM_NODE_SHWFS
-                                      ? "SHWFS"
-                                      : (nd->kind == CACAOSIM_NODE_ZWFS ? "ZWFS" : "FPCAM"));
-        uint32_t ncam = (nd->kind == CACAOSIM_NODE_PYRWFS)
-                            ? nd->pyrwfs.ncam
-                            : (nd->kind == CACAOSIM_NODE_SHWFS
-                                   ? (nd->shwfs.n_sub * nd->shwfs.pix_per_sub)
-                                   : (nd->kind == CACAOSIM_NODE_ZWFS ? nd->zwfs.ncam
-                                                                     : nd->fpcam.ncam));
-        float lam = (nd->kind == CACAOSIM_NODE_PYRWFS)
-                        ? nd->pyrwfs.lambda_um
-                        : (nd->kind == CACAOSIM_NODE_SHWFS
-                               ? nd->shwfs.lambda_um
-                               : (nd->kind == CACAOSIM_NODE_ZWFS ? nd->zwfs.lambda_um
-                                                                 : nd->fpcam.lambda_um));
-        int32_t cfg_nl = (nd->kind == CACAOSIM_NODE_PYRWFS)
-                             ? nd->pyrwfs.nlambda
-                             : (nd->kind == CACAOSIM_NODE_SHWFS
-                                    ? nd->shwfs.nlambda
-                                    : (nd->kind == CACAOSIM_NODE_ZWFS ? nd->zwfs.nlambda
-                                                                      : nd->fpcam.nlambda));
-        float ron = (nd->kind == CACAOSIM_NODE_PYRWFS)
-                        ? nd->pyrwfs.det.ron_e
-                        : (nd->kind == CACAOSIM_NODE_SHWFS
-                               ? nd->shwfs.det.ron_e
-                               : (nd->kind == CACAOSIM_NODE_ZWFS ? nd->zwfs.det.ron_e
-                                                                 : nd->fpcam.det.ron_e));
-        float mhz = (app->cfg.master_hz > 0.0f) ? app->cfg.master_hz : 2000.0f;
-        float hz  = (nd->rate_hz > 0.0f) ? nd->rate_hz : (mhz / (float) (nd->navg ? nd->navg : 1u));
-
-        /* Look up precomputed per-frame photon flux, eff_navg, and eff_nlam from analyzer */
-        float    flux     = 0.0f;
-        uint32_t disp_nav = nd->navg ? nd->navg : 1u;
-        int32_t  eff_nlam = cacaosim_resolve_nlambda(cfg_nl, 1u, nd->bw_frac);
-        if (app->dag_valid)
+        lrow++;
+        ry = top + (lrow - app->table_scroll);
+        if (ry >= top && ry < bot)
         {
-            for (uint32_t si = 0; si < app->ctx.n_nodes; si++)
+            cs_printf_at(&app->scr, x + 2, ry, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
+                         "%-*s %-4s %-7s %-8s %-14s %-8s %-*s %s", id_w, "ID", "KIND", "GRID",
+                         "STROKE", "SERVO DYN", "DELAY", shm_w, "CMD SHM", "BEAMS");
+        }
+        lrow++;
+
+        for (uint32_t i = 0; i < app->cfg.n_nodes; i++)
+        {
+            const cacaosim_node_cfg_t *nd = &app->cfg.nodes[i];
+            if (nd->kind != CACAOSIM_NODE_DM)
             {
-                if (strcmp(app->ctx.nodes[si].cfg.id, nd->id) == 0)
+                continue;
+            }
+            ry = top + (lrow - app->table_scroll);
+            lrow++;
+            if (ry < top || ry >= bot)
+            {
+                continue;
+            }
+            int          sel = (app->sel_item == (int) i + 1);
+            cs_tui_rgb_t bg  = sel ? pal->bg_selected : pal->bg_panel;
+            cs_fill_rect(&app->scr, x + 1, ry, w - 2, 1, pal->fg_text, bg);
+
+            char grid[16], strk[16], dyn[24], dly[16], bms[48];
+            if (nd->dm.dm_mode == 1)
+            {
+                snprintf(grid, sizeof(grid), "2-axis");
+            }
+            else
+            {
+                snprintf(grid, sizeof(grid), "%ux%u", nd->dm.nact_x, nd->dm.nact_y);
+            }
+            snprintf(strk, sizeof(strk), "+/-%.1fu", nd->dm.max_stroke);
+            if (nd->dm.dyn_mode == 0)
+            {
+                snprintf(dyn, sizeof(dyn), "instant");
+            }
+            else if (nd->dm.dyn_mode == 2)
+            {
+                snprintf(dyn, sizeof(dyn), "osc %.0fHz", nd->dm.f0_hz);
+            }
+            else if (nd->dm.dyn_mode == 3)
+            {
+                snprintf(dyn, sizeof(dyn), "plate %.0fHz", nd->dm.f0_hz);
+            }
+            else
+            {
+                snprintf(dyn, sizeof(dyn), "rc %.0fus", nd->dm.tau_sec * 1.0e6f);
+            }
+            if (nd->dm.delay_sec > 0.0f)
+            {
+                snprintf(dly, sizeof(dly), "%.0fus", nd->dm.delay_sec * 1.0e6f);
+            }
+            else
+            {
+                snprintf(dly, sizeof(dly), "%.2ffr", nd->dm.delay_frames);
+            }
+            snprintf(bms, sizeof(bms), "%s -> %s", nd->in_beam, nd->out_beam);
+
+            cs_printf_at(&app->scr, x + 2, ry, w - 4, sel ? pal->fg_bright : pal->fg_text, bg,
+                         sel ? CS_ATTR_BOLD : 0u, 1, "%-*.*s %-4s %-7s %-8s %-14s %-8s %-*.*s %s",
+                         id_w, id_w, nd->id, (nd->dm.dm_mode == 1) ? "TTM" : "DM", grid, strk, dyn,
+                         dly, shm_w, shm_w, nd->in_cmd, bms);
+            cs_tui_add_hit(app, CS_HIT_ELEM_ROW, (int) i + 1, x + 1, ry, w - 2, 1,
+                           "Click to select active mirror");
+        }
+    }
+
+    /* Section 2: Wavefront & Focal-Plane Sensors */
+    if (n_sens > 0)
+    {
+        char sec[56];
+        snprintf(sec, sizeof(sec), "WAVEFRONT & FOCAL-PLANE SENSORS (%d)", n_sens);
+        int ry = top + (lrow - app->table_scroll);
+        if (ry >= top && ry < bot)
+        {
+            draw_section_rule(app, x, ry, w, sec, pal->fg_stream, pal);
+        }
+        lrow++;
+        ry = top + (lrow - app->table_scroll);
+        if (ry >= top && ry < bot)
+        {
+            cs_printf_at(&app->scr, x + 2, ry, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
+                         "%-*s %-6s %-8s %-13s %-10s %-10s %-6s %-*s %s", id_w, "ID", "KIND",
+                         "SIZE", "BAND/SLICE", "RATE [Hz]", "PH/FR", "RON", shm_w, "OUT SHM",
+                         "IN BEAM");
+        }
+        lrow++;
+
+        for (uint32_t i = 0; i < app->cfg.n_nodes; i++)
+        {
+            const cacaosim_node_cfg_t *nd = &app->cfg.nodes[i];
+            if (nd->kind != CACAOSIM_NODE_PYRWFS && nd->kind != CACAOSIM_NODE_SHWFS &&
+                nd->kind != CACAOSIM_NODE_ZWFS && nd->kind != CACAOSIM_NODE_FPCAM)
+            {
+                continue;
+            }
+            ry = top + (lrow - app->table_scroll);
+            lrow++;
+            if (ry < top || ry >= bot)
+            {
+                continue;
+            }
+            int          sel = (app->sel_item == (int) i + 1);
+            cs_tui_rgb_t bg  = sel ? pal->bg_selected : pal->bg_panel;
+            cs_fill_rect(&app->scr, x + 1, ry, w - 2, 1, pal->fg_text, bg);
+
+            const char *kstr = (nd->kind == CACAOSIM_NODE_PYRWFS)
+                                   ? "PYRWFS"
+                                   : (nd->kind == CACAOSIM_NODE_SHWFS
+                                          ? "SHWFS"
+                                          : (nd->kind == CACAOSIM_NODE_ZWFS ? "ZWFS" : "FPCAM"));
+            uint32_t ncam = (nd->kind == CACAOSIM_NODE_PYRWFS)
+                                ? nd->pyrwfs.ncam
+                                : (nd->kind == CACAOSIM_NODE_SHWFS
+                                       ? (nd->shwfs.n_sub * nd->shwfs.pix_per_sub)
+                                       : (nd->kind == CACAOSIM_NODE_ZWFS ? nd->zwfs.ncam
+                                                                         : nd->fpcam.ncam));
+            float lam = (nd->kind == CACAOSIM_NODE_PYRWFS)
+                            ? nd->pyrwfs.lambda_um
+                            : (nd->kind == CACAOSIM_NODE_SHWFS
+                                   ? nd->shwfs.lambda_um
+                                   : (nd->kind == CACAOSIM_NODE_ZWFS ? nd->zwfs.lambda_um
+                                                                     : nd->fpcam.lambda_um));
+            int32_t cfg_nl = (nd->kind == CACAOSIM_NODE_PYRWFS)
+                                 ? nd->pyrwfs.nlambda
+                                 : (nd->kind == CACAOSIM_NODE_SHWFS
+                                        ? nd->shwfs.nlambda
+                                        : (nd->kind == CACAOSIM_NODE_ZWFS ? nd->zwfs.nlambda
+                                                                          : nd->fpcam.nlambda));
+            float ron = (nd->kind == CACAOSIM_NODE_PYRWFS)
+                            ? nd->pyrwfs.det.ron_e
+                            : (nd->kind == CACAOSIM_NODE_SHWFS
+                                   ? nd->shwfs.det.ron_e
+                                   : (nd->kind == CACAOSIM_NODE_ZWFS ? nd->zwfs.det.ron_e
+                                                                     : nd->fpcam.det.ron_e));
+            float mhz = (app->cfg.master_hz > 0.0f) ? app->cfg.master_hz : 2000.0f;
+            float hz  = (nd->rate_hz > 0.0f) ? nd->rate_hz
+                                             : (mhz / (float) (nd->navg ? nd->navg : 1u));
+
+            float    flux     = 0.0f;
+            uint32_t disp_nav = nd->navg ? nd->navg : 1u;
+            int32_t  eff_nlam = cacaosim_resolve_nlambda(cfg_nl, 1u, nd->bw_frac);
+            if (app->dag_valid)
+            {
+                for (uint32_t si = 0; si < app->ctx.n_nodes; si++)
                 {
-                    flux     = app->ctx.nodes[si].eff_flux_ph;
-                    disp_nav = app->ctx.nodes[si].eff_navg;
-                    if (app->ctx.nodes[si].eff_nlam >= 1)
+                    if (strcmp(app->ctx.nodes[si].cfg.id, nd->id) == 0)
                     {
-                        eff_nlam = app->ctx.nodes[si].eff_nlam;
+                        flux     = app->ctx.nodes[si].eff_flux_ph;
+                        disp_nav = app->ctx.nodes[si].eff_navg;
+                        if (app->ctx.nodes[si].eff_nlam >= 1)
+                        {
+                            eff_nlam = app->ctx.nodes[si].eff_nlam;
+                        }
+                        break;
                     }
-                    break;
                 }
             }
+
+            char   dets[16], band[24], rstr[16], fstr[16], rons[12];
+            double lam_c = (lam >= 0.0f && lam <= 99.9f) ? (double) lam : 0.0;
+            double bw_p  = (nd->bw_frac >= 0.0f && nd->bw_frac <= 9.99f) ? nd->bw_frac * 100.0
+                                                                         : 0.0;
+            int    nl_c  = (eff_nlam >= 1 && eff_nlam <= 99) ? eff_nlam : 1;
+            snprintf(dets, sizeof(dets), "%ux%u", ncam, ncam);
+            snprintf(band, sizeof(band), "%.2f/%.0f%%/%dch", lam_c, bw_p, nl_c);
+            snprintf(rstr, sizeof(rstr), "%.0f(/%u)", hz, disp_nav);
+            fmt_flux_v(flux, fstr, sizeof(fstr));
+            snprintf(rons, sizeof(rons), "%.1fe-", ron);
+
+            cs_printf_at(&app->scr, x + 2, ry, w - 4, sel ? pal->fg_bright : pal->fg_text, bg,
+                         sel ? CS_ATTR_BOLD : 0u, 1,
+                         "%-*.*s %-6s %-8s %-13s %-10s %-10s %-6s %-*.*s %s", id_w, id_w, nd->id,
+                         kstr, dets, band, rstr, fstr, rons, shm_w, shm_w, nd->out_cam,
+                         nd->in_beam);
+            cs_tui_add_hit(app, CS_HIT_ELEM_ROW, (int) i + 1, x + 1, ry, w - 2, 1,
+                           "Click to select wavefront/science sensor");
         }
-
-        char   dets[16], band[32], rstr[16], fstr[16], rons[16];
-        double lam_c = (lam >= 0.0f && lam <= 99.9f) ? (double) lam : 0.0;
-        double bw_p  = (nd->bw_frac >= 0.0f && nd->bw_frac <= 9.99f) ? nd->bw_frac * 100.0 : 0.0;
-        int    nl_c  = (eff_nlam >= 1 && eff_nlam <= 99) ? eff_nlam : 1;
-        snprintf(dets, sizeof(dets), "%ux%u", ncam, ncam);
-        snprintf(band, sizeof(band), "%.2f/%.0f%%/%dch", lam_c, bw_p, nl_c);
-        snprintf(rstr, sizeof(rstr), "%.0f (/%u)", hz, disp_nav);
-        fmt_flux_v(flux, fstr, sizeof(fstr));
-        snprintf(rons, sizeof(rons), "%.1fe-", ron);
-
-        cs_printf_at(&app->scr, x + 2, ry, w - 4, sel ? pal->fg_bright : pal->fg_text, bg,
-                     sel ? CS_ATTR_BOLD : 0u, 1,
-                     "%-12.12s %-6s %-10s %-15s %-10s %-12s %-8s %-14.14s %s", nd->id, kstr, dets,
-                     band, rstr, fstr, rons, nd->out_cam, nd->in_beam);
-        cs_tui_add_hit(app, CS_HIT_ELEM_ROW, (int) i + 1, x + 1, ry, w - 2, 1,
-                       "Click to select wavefront/science sensor");
-        ry++;
     }
 
-    ry++;
     /* Section 3: ADC, Optics, Beamsplitters, Coronagraphs & Static WFE */
-    if (ry + 2 < bot)
+    if (n_aux > 0)
     {
-        cs_printf_at(&app->scr, x + 2, ry++, w - 4, pal->fg_proc, pal->bg_panel, CS_ATTR_BOLD, 1,
-                     "ADC, OPTICS, BEAMSPLITTERS, CORONAGRAPHS & STATIC WFE");
-        cs_printf_at(&app->scr, x + 2, ry++, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
-                     "%-12s %-10s %-24s %-16s %s", "ID", "KIND", "MODE / SPEC", "IN BEAM",
-                     "OUTPUT ARMS / SHM");
-    }
-
-    for (uint32_t i = 0; i < app->cfg.n_nodes && ry < bot; i++)
-    {
-        const cacaosim_node_cfg_t *nd = &app->cfg.nodes[i];
-        if (nd->kind != CACAOSIM_NODE_SPLITTER && nd->kind != CACAOSIM_NODE_CORO &&
-            nd->kind != CACAOSIM_NODE_WFE && nd->kind != CACAOSIM_NODE_ADC &&
-            nd->kind != CACAOSIM_NODE_OPTIC)
+        char sec[64];
+        snprintf(sec, sizeof(sec), "ADC, OPTICS, SPLITTERS, CORO & WFE (%d)", n_aux);
+        int ry = top + (lrow - app->table_scroll);
+        if (ry >= top && ry < bot)
         {
-            continue;
+            draw_section_rule(app, x, ry, w, sec, pal->fg_proc, pal);
         }
-        int          sel = (app->sel_item == (int) i + 1);
-        cs_tui_rgb_t bg  = sel ? pal->bg_selected : pal->bg_panel;
-        cs_fill_rect(&app->scr, x + 1, ry, w - 2, 1, pal->fg_text, bg);
-
-        const char *kstr = (nd->kind == CACAOSIM_NODE_SPLITTER)
-                               ? "SPLITTER"
-                               : (nd->kind == CACAOSIM_NODE_CORO
-                                      ? "CORO"
-                                      : (nd->kind == CACAOSIM_NODE_ADC
-                                             ? "ADC"
-                                             : (nd->kind == CACAOSIM_NODE_OPTIC ? "OPTIC" : "WFE")));
-        char mstr[36], arms[112];
-        if (nd->kind == CACAOSIM_NODE_SPLITTER)
+        lrow++;
+        ry = top + (lrow - app->table_scroll);
+        if (ry >= top && ry < bot)
         {
-            if (nd->split.mode == CACAOSIM_SPLIT_GRAY)
-            {
-                snprintf(mstr, sizeof(mstr), "gray R=%.2f T=%.2f", nd->split.r_gray,
-                         nd->split.t_gray);
-            }
-            else
-            {
-                snprintf(mstr, sizeof(mstr), "dichroic %.2f um", nd->split.lambda_cut);
-            }
-            snprintf(arms, sizeof(arms), "R:%s  T:%s", nd->out_refl, nd->out_trans);
+            cs_printf_at(&app->scr, x + 2, ry, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
+                         "%-*s %-8s %-23s %-*s %s", id_w, "ID", "KIND", "MODE / SPEC", bm_w,
+                         "IN BEAM", "OUTPUT ARMS / DETAILS");
         }
-        else if (nd->kind == CACAOSIM_NODE_CORO)
+        lrow++;
+
+        for (uint32_t i = 0; i < app->cfg.n_nodes; i++)
         {
-            /* Summarize coronagraph architecture, custom FITS/SHM mask count & LOWFS pickoff */
-            static const char *const cm_names[6] = {
-                "lyot_spot", "dimple", "vortex", "4qpm", "custom_mft", "custom_fft"
-            };
-            const char *cm = (nd->coro.mode >= 0 && nd->coro.mode < 6) ? cm_names[nd->coro.mode]
-                                                                       : "coro";
-            if (nd->coro.nlambda > 1)
+            const cacaosim_node_cfg_t *nd = &app->cfg.nodes[i];
+            if (nd->kind != CACAOSIM_NODE_SPLITTER && nd->kind != CACAOSIM_NODE_CORO &&
+                nd->kind != CACAOSIM_NODE_WFE && nd->kind != CACAOSIM_NODE_ADC &&
+                nd->kind != CACAOSIM_NODE_OPTIC)
             {
-                snprintf(mstr, sizeof(mstr), "%s %dch %.2fu", cm, nd->coro.nlambda,
-                         nd->coro.lambda_um);
+                continue;
             }
-            else
+            ry = top + (lrow - app->table_scroll);
+            lrow++;
+            if (ry < top || ry >= bot)
             {
-                snprintf(mstr, sizeof(mstr), "%s %.2fu", cm, nd->coro.lambda_um);
+                continue;
             }
-            int n_masks = (nd->in_pup_amp[0] != '\0') + (nd->in_pup_pha[0] != '\0') +
-                          (nd->in_fpm_amp[0] != '\0') + (nd->in_fpm_pha[0] != '\0') +
-                          (nd->in_lyot[0] != '\0') + (nd->in_lyot_pha[0] != '\0');
-            char ldesc[40] = "";
-            if (nd->out_lowfs[0] != '\0')
+            int          sel = (app->sel_item == (int) i + 1);
+            cs_tui_rgb_t bg  = sel ? pal->bg_selected : pal->bg_panel;
+            cs_fill_rect(&app->scr, x + 1, ry, w - 2, 1, pal->fg_text, bg);
+
+            const char *kstr = (nd->kind == CACAOSIM_NODE_SPLITTER)
+                                   ? "SPLITTER"
+                                   : (nd->kind == CACAOSIM_NODE_CORO
+                                          ? "CORO"
+                                          : (nd->kind == CACAOSIM_NODE_ADC
+                                                 ? "ADC"
+                                                 : (nd->kind == CACAOSIM_NODE_OPTIC ? "OPTIC"
+                                                                                    : "WFE")));
+            char mstr[36], arms[112];
+            if (nd->kind == CACAOSIM_NODE_SPLITTER)
             {
-                if (nd->coro.lowfs_mode == CACAOSIM_LOWFS_LYOT_REFL)
+                if (nd->split.mode == CACAOSIM_SPLIT_GRAY)
                 {
-                    snprintf(ldesc, sizeof(ldesc), "lyot_refl");
+                    snprintf(mstr, sizeof(mstr), "gray R=%.2f T=%.2f", nd->split.r_gray,
+                             nd->split.t_gray);
                 }
                 else
                 {
-                    float ap = (nd->coro.lowfs_pup_diam > 0.0f) ? nd->coro.lowfs_pup_diam : 1.0f;
-                    snprintf(ldesc, sizeof(ldesc), "fpm_refl ap=%.2fD", ap);
+                    snprintf(mstr, sizeof(mstr), "dichroic %.2f um", nd->split.lambda_cut);
+                }
+                snprintf(arms, sizeof(arms), "R:%s  T:%s", nd->out_refl, nd->out_trans);
+            }
+            else if (nd->kind == CACAOSIM_NODE_CORO)
+            {
+                static const char *const cm_names[6] = {
+                    "lyot_spot", "dimple", "vortex", "4qpm", "custom_mft", "custom_fft"
+                };
+                const char *cm = (nd->coro.mode >= 0 && nd->coro.mode < 6) ? cm_names[nd->coro.mode]
+                                                                           : "coro";
+                if (nd->coro.nlambda > 1)
+                {
+                    snprintf(mstr, sizeof(mstr), "%s %dch %.2fu", cm, nd->coro.nlambda,
+                             nd->coro.lambda_um);
+                }
+                else
+                {
+                    snprintf(mstr, sizeof(mstr), "%s %.2fu", cm, nd->coro.lambda_um);
+                }
+                int  n_masks   = (nd->in_pup_amp[0] != '\0') + (nd->in_pup_pha[0] != '\0') +
+                                 (nd->in_fpm_amp[0] != '\0') + (nd->in_fpm_pha[0] != '\0') +
+                                 (nd->in_lyot[0] != '\0') + (nd->in_lyot_pha[0] != '\0');
+                char ldesc[40] = "";
+                if (nd->out_lowfs[0] != '\0')
+                {
+                    if (nd->coro.lowfs_mode == CACAOSIM_LOWFS_LYOT_REFL)
+                    {
+                        snprintf(ldesc, sizeof(ldesc), "lyot_refl");
+                    }
+                    else
+                    {
+                        float ap = (nd->coro.lowfs_pup_diam > 0.0f) ? nd->coro.lowfs_pup_diam
+                                                                    : 1.0f;
+                        snprintf(ldesc, sizeof(ldesc), "fpm_refl ap=%.2fD", ap);
+                    }
+                }
+                if (n_masks > 0 && nd->out_lowfs[0] != '\0')
+                {
+                    snprintf(arms, sizeof(arms), "Sci:%s  LOWFS:%s (%s) +%dm", nd->out_beam,
+                             nd->out_lowfs, ldesc, n_masks);
+                }
+                else if (nd->out_lowfs[0] != '\0')
+                {
+                    snprintf(arms, sizeof(arms), "Sci:%s  LOWFS:%s (%s)", nd->out_beam,
+                             nd->out_lowfs, ldesc);
+                }
+                else if (n_masks > 0)
+                {
+                    snprintf(arms, sizeof(arms), "Sci:%s (+%d masks)", nd->out_beam, n_masks);
+                }
+                else
+                {
+                    snprintf(arms, sizeof(arms), "Sci:%s", nd->out_beam);
                 }
             }
-            if (n_masks > 0 && nd->out_lowfs[0] != '\0')
+            else if (nd->kind == CACAOSIM_NODE_ADC)
             {
-                snprintf(arms, sizeof(arms), "Sci:%s  LOWFS:%s (%s)  +%d masks", nd->out_beam,
-                         nd->out_lowfs, ldesc, n_masks);
+                snprintf(mstr, sizeof(mstr), "%s %s(%s)", cacaosim_adc_preset_name(nd->adc.preset),
+                         cacaosim_adc_mode_name(nd->adc.mode),
+                         cacaosim_adc_opt_band_name(nd->adc.opt_band));
+                if (nd->out_state[0] != '\0')
+                {
+                    snprintf(arms, sizeof(arms), "Out:%s  State:%s", nd->out_beam, nd->out_state);
+                }
+                else
+                {
+                    snprintf(arms, sizeof(arms), "Out:%s", nd->out_beam);
+                }
             }
-            else if (nd->out_lowfs[0] != '\0')
+            else if (nd->kind == CACAOSIM_NODE_OPTIC)
             {
-                snprintf(arms, sizeof(arms), "Sci:%s  LOWFS:%s (%s)", nd->out_beam, nd->out_lowfs,
-                         ldesc);
-            }
-            else if (n_masks > 0)
-            {
-                snprintf(arms, sizeof(arms), "Sci:%s  (+%d custom masks)", nd->out_beam, n_masks);
-            }
-            else
-            {
-                snprintf(arms, sizeof(arms), "Sci:%s", nd->out_beam);
-            }
-        }
-        else if (nd->kind == CACAOSIM_NODE_ADC)
-        {
-            snprintf(mstr, sizeof(mstr), "%s %s(%s)", cacaosim_adc_preset_name(nd->adc.preset),
-                     cacaosim_adc_mode_name(nd->adc.mode),
-                     cacaosim_adc_opt_band_name(nd->adc.opt_band));
-            if (nd->out_state[0] != '\0')
-            {
-                snprintf(arms, sizeof(arms), "Out:%s  State:%s", nd->out_beam, nd->out_state);
+                snprintf(mstr, sizeof(mstr), "%s [%s]",
+                         cacaosim_optic_preset_name(nd->optic.preset),
+                         nd->optic.enabled ? "IN" : "OUT");
+                snprintf(arms, sizeof(arms), "Out:%s  %.2fmm %s @%.1fdeg", nd->out_beam,
+                         nd->optic.thick1_mm, nd->optic.mat1[0] ? nd->optic.mat1 : "-",
+                         nd->optic.aoi1_deg);
             }
             else
             {
-                snprintf(arms, sizeof(arms), "Out:%s", nd->out_beam);
+                if (fabsf(nd->wfe_defocus_nm) > 1.0e-3f && nd->wfe_rms_nm <= 1.0e-3f)
+                {
+                    snprintf(mstr, sizeof(mstr), "Z4=%+.0fnm x%.2f [OPD m]", nd->wfe_defocus_nm,
+                             nd->wfe_gain);
+                }
+                else if (fabsf(nd->wfe_defocus_nm) > 1.0e-3f)
+                {
+                    snprintf(mstr, sizeof(mstr), "%.0f/Z4=%+.0fnm x%.2f", nd->wfe_rms_nm,
+                             nd->wfe_defocus_nm, nd->wfe_gain);
+                }
+                else
+                {
+                    snprintf(mstr, sizeof(mstr), "%.0fnm x%.2f [OPD m]", nd->wfe_rms_nm,
+                             nd->wfe_gain);
+                }
+                snprintf(arms, sizeof(arms), "Out:%s  SHM:%s", nd->out_beam, nd->in_wfe);
             }
-        }
-        else if (nd->kind == CACAOSIM_NODE_OPTIC)
-        {
-            snprintf(mstr, sizeof(mstr), "%s [%s]", cacaosim_optic_preset_name(nd->optic.preset),
-                     nd->optic.enabled ? "IN" : "OUT");
-            snprintf(arms, sizeof(arms), "Out:%s  %.2fmm %s @%.1fdeg", nd->out_beam,
-                     nd->optic.thick1_mm, nd->optic.mat1[0] ? nd->optic.mat1 : "-",
-                     nd->optic.aoi1_deg);
-        }
-        else
-        {
-            if (fabsf(nd->wfe_defocus_nm) > 1.0e-3f && nd->wfe_rms_nm <= 1.0e-3f)
-            {
-                snprintf(mstr, sizeof(mstr), "Z4=%+.0fnm x%.2f [OPD m]", nd->wfe_defocus_nm,
-                         nd->wfe_gain);
-            }
-            else if (fabsf(nd->wfe_defocus_nm) > 1.0e-3f)
-            {
-                snprintf(mstr, sizeof(mstr), "%.0f/Z4=%+.0fnm x%.2f", nd->wfe_rms_nm,
-                         nd->wfe_defocus_nm, nd->wfe_gain);
-            }
-            else
-            {
-                snprintf(mstr, sizeof(mstr), "%.0fnm x%.2f [OPD m]", nd->wfe_rms_nm, nd->wfe_gain);
-            }
-            snprintf(arms, sizeof(arms), "Out:%s  SHM:%s", nd->out_beam, nd->in_wfe);
-        }
 
-        cs_printf_at(&app->scr, x + 2, ry, w - 4, sel ? pal->fg_bright : pal->fg_text, bg,
-                     sel ? CS_ATTR_BOLD : 0u, 1, "%-12.12s %-10s %-24s %-16.16s %s", nd->id, kstr,
-                     mstr, nd->in_beam, arms);
-        cs_tui_add_hit(app, CS_HIT_ELEM_ROW, (int) i + 1, x + 1, ry, w - 2, 1,
-                       "Click to select splitter / coronagraph / static WFE");
-        ry++;
+            cs_printf_at(&app->scr, x + 2, ry, w - 4, sel ? pal->fg_bright : pal->fg_text, bg,
+                         sel ? CS_ATTR_BOLD : 0u, 1, "%-*.*s %-8s %-23.23s %-*.*s %s", id_w, id_w,
+                         nd->id, kstr, mstr, bm_w, bm_w, nd->in_beam, arms);
+            cs_tui_add_hit(app, CS_HIT_ELEM_ROW, (int) i + 1, x + 1, ry, w - 2, 1,
+                           "Click to select splitter / coronagraph / optic / ADC / static WFE");
+        }
+    }
+
+    /* Section 4: Polychromatic Optical Beams & Flux Budget (fills lower viewport usefully) */
+    if (n_beams > 0)
+    {
+        char sec[56];
+        snprintf(sec, sizeof(sec), "OPTICAL BEAMS & SPECTRA (%d)", n_beams);
+        int ry = top + (lrow - app->table_scroll);
+        if (ry >= top && ry < bot)
+        {
+            draw_section_rule(app, x, ry, w, sec, pal->fg_title, pal);
+        }
+        lrow++;
+
+        float src_tot = cacaosim_spec_total(&app->ctx.beams[0].spec);
+        int   sp_w    = two_bcol ? 20 : 32;
+        int   cw      = two_bcol ? ((w - 6) / 2) : (w - 4);
+        ry            = top + (lrow - app->table_scroll);
+        if (ry >= top && ry < bot)
+        {
+            for (int col = 0; col < (two_bcol ? 2 : 1); col++)
+            {
+                int cx = x + 2 + col * (cw + 2);
+                cs_printf_at(&app->scr, cx, ry, cw, pal->fg_dim, pal->bg_panel, 0u, 1,
+                             "%-14s %-*s %-5s %-8s %s", "BEAM", sp_w, "0.4..2.4 um", "LAM",
+                             "FLUX/s", "TPUT");
+            }
+        }
+        lrow++;
+
+        for (int r = 0; r < beam_rows; r++)
+        {
+            ry = top + (lrow - app->table_scroll);
+            lrow++;
+            if (ry < top || ry >= bot)
+            {
+                continue;
+            }
+            for (int col = 0; col < (two_bcol ? 2 : 1); col++)
+            {
+                int bi = two_bcol ? (r + col * beam_rows) : r;
+                if (bi >= n_beams)
+                {
+                    continue;
+                }
+                const cacaosim_beam_slot_t *bs = &app->ctx.beams[bi];
+                int                         cx = x + 2 + col * (cw + 2);
+                float                       bt = cacaosim_spec_total(&bs->spec);
+                float                       pc = (src_tot > 0.0f) ? (100.0f * bt / src_tot) : 0.0f;
+                char                        fl[16];
+                fmt_flux_v(bt, fl, sizeof(fl));
+                cs_printf_at(&app->scr, cx, ry, 14, pal->fg_stream, pal->bg_panel, CS_ATTR_BOLD, 1,
+                             "%-14.14s", bs->name);
+                cs_draw_spectrum32(&app->scr, cx + 15, ry, sp_w, &bs->spec, app->opts.theme,
+                                   pal->bg_panel);
+                cs_printf_at(&app->scr, cx + 16 + sp_w, ry, cw - 16 - sp_w, pal->fg_text,
+                             pal->bg_panel, 0u, 1, "%.2f  %-8s %5.1f%%",
+                             cs_tui_spec_mean_lambda(&bs->spec), fl, pc);
+            }
+        }
     }
 }
 
 /* ── F5:STATUS — Live MILK_SHM_DIR Streams, FPS Units & Deployment ────────── */
 
-/**
- * cs_render_view_status() - Render the `F5:STATUS` live SHM monitor, FPS deck, and event log
- * @app: Master TUI application state containing `app->shm` telemetry and `app->logs` (non-NULL)
- * @x:   Viewport left terminal column (0-based)
- * @y:   Viewport top terminal row (0-based)
- * @w:   Viewport width in columns
- * @h:   Viewport height in rows
- *
- * Role:
- *   Draws the runtime operations and live telemetry screen (`F5`), split into:
- *     - Top 58% pane (`LIVE SHARED-MEMORY STREAMS & DEPLOYMENT`): Interactive process-control
- *       toolbar (`Deploy Fused`, `Deploy Modular`, `Stop Bench`, `Init Pupil+WFE`, `AtmTurb`
- *       toggle) above a table of every expected and discovered `ImageStreamIO` stream in
- *       `MILK_SHM_DIR`, displaying role, owner, cube dimensions, datatype, frame counter (`cnt0`),
- *       measured frame rate (`Hz`), writer PID, and live status (`STREAMING` / `READY` / `STATIC`
- *       / `OFFLINE`).
- *     - Bottom-left 42% pane (`ACTIVE MILK FPS UNITS`): Running `csim_*` and `atmturb` `.fps.shm`
- *       function parameter structures with `conf_pid`, `run_pid`, `RUNNING`/`IDLE` state, and
- *       instantaneous/averaged Strehl ratio readouts (`SR`).
- *     - Bottom-right 42% pane (`ACTIVITY & DEPLOYMENT LOG`): Auto-tailing chronological ring of
- *       timestamped TUI actions, subprocess messages, and captured stdio warnings.
- *
- * Rationale:
- *   Combining bench deployment triggers, expected-vs-actual SHM stream liveness, FPS process PIDs,
- *   and subprocess logs on one screen eliminates switching tmux panes to run `milk-CTRL` or check
- *   why a CACAO loop lacks an expected input stream (`OFFLINE` vs. `STATIC` vs. `STREAMING`).
- */
 void cs_render_view_status(cs_tui_app_t *app, int x, int y, int w, int h)
 {
-    const cs_tui_pal_t *pal   = cs_tui_get_palette(app->opts.theme);
-    /* Allocate ~58% height to the SHM stream table and ~42% to FPS + Activity Log below */
-    int                 top_h = (h * 58) / 100;
-    if (top_h < 8)
+    const cs_tui_pal_t *pal = cs_tui_get_palette(app->opts.theme);
+    /* Adapt top/bottom split to actual stream vs FPS/log row counts to minimize empty voids */
+    int want_top = app->shm.n_streams + 4;
+    int want_bot = ((app->shm.n_fps > app->n_logs ? app->shm.n_fps : app->n_logs) + 4);
+    if (want_bot < 6)
     {
-        top_h = 8;
+        want_bot = 6;
     }
-    if (top_h > h - 7)
+    if (want_bot > (h * 45) / 100)
     {
-        top_h = h - 7;
+        want_bot = (h * 45) / 100;
+    }
+    int top_h = h - want_bot;
+    if (want_top < top_h && want_top >= 8)
+    {
+        /* Avoid excessive blank space in top pane when stream count is small */
+        int spare = top_h - want_top;
+        top_h     = want_top + spare / 3;
+    }
+    if (top_h < 7)
+    {
+        top_h = 7;
+    }
+    if (top_h > h - 6)
+    {
+        top_h = h - 6;
     }
     int bot_h = h - top_h;
 
@@ -667,7 +943,7 @@ void cs_render_view_status(cs_tui_app_t *app, int x, int y, int w, int h)
     cs_draw_box(&app->scr, x, y, w, top_h, 1, "LIVE SHARED-MEMORY STREAMS & DEPLOYMENT", sbadge,
                 pal->fg_border_focus, pal->fg_title, pal->fg_stream, pal->bg_panel);
 
-    /* Action buttons row for one-click bench launch, teardown, and SHM map initialization */
+    /* Action buttons row directly above header (no wasted blank separator row) */
     int bx = x + 2;
     int by = y + 1;
     bx += view_btn(app, bx, by, "[f:Deploy Fused]", CS_HIT_ACT_DEPLOY_F, 0, pal->fg_active,
@@ -692,20 +968,34 @@ void cs_render_view_status(cs_tui_app_t *app, int x, int y, int w, int h)
                  "Toggle atmospheric turbulence launch on next deploy [t]");
     }
 
-    cs_printf_at(&app->scr, x + 2, y + 3, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
-                 "%-18s %-10s %-12s %-14s %-6s %-12s %-10s %-8s %s", "STREAM", "ROLE", "OWNER",
+    int s_rows = top_h - 4;
+    if (app->status_scroll > app->shm.n_streams - s_rows)
+    {
+        app->status_scroll = app->shm.n_streams - s_rows;
+    }
+    if (app->status_scroll < 0)
+    {
+        app->status_scroll = 0;
+    }
+
+    cs_printf_at(&app->scr, x + 2, y + 2, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
+                 "%-18s %-10s %-13s %-13s %-5s %-11s %-9s %-7s %s", "STREAM", "ROLE", "OWNER",
                  "DIMENSIONS", "DTYPE", "CNT0", "RATE [Hz]", "PID", "STATE");
 
     /* Render expected & discovered ImageStreamIO streams color-coded by update activity */
-    int s_rows = top_h - 5;
-    for (int i = 0; i < app->shm.n_streams && i < s_rows; i++)
+    for (int r = 0; r < s_rows; r++)
     {
+        int i = app->status_scroll + r;
+        if (i >= app->shm.n_streams)
+        {
+            break;
+        }
         const cs_mon_stream_t *s  = &app->shm.streams[i];
-        int                    ry = y + 4 + i;
+        int                    ry = y + 3 + r;
         if (!s->exists)
         {
             cs_printf_at(&app->scr, x + 2, ry, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
-                         "%-18.18s %-10.10s %-12.12s %-14s %-6s %-12s %-10s %-8s OFFLINE", s->name,
+                         "%-18.18s %-10.10s %-13.13s %-13s %-5s %-11s %-9s %-7s OFFLINE", s->name,
                          s->role, s->owner, "-", "-", "-", "-", "-");
             continue;
         }
@@ -729,7 +1019,7 @@ void cs_render_view_status(cs_tui_app_t *app, int x, int y, int w, int h)
                                          : (s->alive ? pal->fg_stream : pal->fg_text);
         cs_printf_at(&app->scr, x + 2, ry, w - 4, sfg, pal->bg_panel,
                      (s->hz > 0.5) ? CS_ATTR_BOLD : 0u, 1,
-                     "%-18.18s %-10.10s %-12.12s %-14s %-6s %-12llu %-10s %-8s %s", s->name,
+                     "%-18.18s %-10.10s %-13.13s %-13s %-5s %-11llu %-9s %-7s %s", s->name,
                      s->role, s->owner, dims, shm_dtype_label(s->datatype),
                      (unsigned long long) s->cnt0, hzs, pids,
                      (s->hz > 0.5) ? "STREAMING" : (s->alive ? "READY" : "STATIC"));
@@ -737,12 +1027,12 @@ void cs_render_view_status(cs_tui_app_t *app, int x, int y, int w, int h)
 
     /* Bottom split: Left = Active FPS Units, Right = Activity Log */
     int fy  = y + top_h;
-    int fw  = w / 2;
+    int fw  = (w * 46) / 100;
     int lw2 = w - fw;
     cs_draw_box(&app->scr, x, fy, fw, bot_h, 0, "ACTIVE MILK FPS UNITS", NULL, pal->fg_border,
                 pal->fg_title, pal->fg_muted, pal->bg_panel);
     cs_printf_at(&app->scr, x + 2, fy + 1, fw - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
-                 "%-18s %-8s %-8s %-8s %s", "FPS NAME", "CONF", "RUN PID", "STATE", "TELEMETRY");
+                 "%-18s %-7s %-7s %-8s %s", "FPS NAME", "CONF", "RUN PID", "STATE", "TELEMETRY");
 
     int f_rows = bot_h - 3;
     if (app->shm.n_fps == 0 && f_rows > 0)
@@ -752,7 +1042,7 @@ void cs_render_view_status(cs_tui_app_t *app, int x, int y, int w, int h)
     }
     for (int i = 0; i < app->shm.n_fps && i < f_rows; i++)
     {
-        const cs_mon_fps_t *f   = &app->shm.fps[i];
+        const cs_mon_fps_t *f       = &app->shm.fps[i];
         char                tel[32] = "";
         if (f->has_strehl)
         {
@@ -760,7 +1050,7 @@ void cs_render_view_status(cs_tui_app_t *app, int x, int y, int w, int h)
         }
         cs_printf_at(&app->scr, x + 2, fy + 2 + i, fw - 4,
                      f->run_alive ? pal->fg_active : pal->fg_muted, pal->bg_panel,
-                     f->run_alive ? CS_ATTR_BOLD : 0u, 1, "%-18.18s %-8d %-8d %-8s %s", f->name,
+                     f->run_alive ? CS_ATTR_BOLD : 0u, 1, "%-18.18s %-7d %-7d %-8s %s", f->name,
                      (int) f->conf_pid, (int) f->run_pid, f->run_alive ? "RUNNING" : "IDLE", tel);
     }
 
@@ -778,44 +1068,78 @@ void cs_render_view_status(cs_tui_app_t *app, int x, int y, int w, int h)
 
 /* ── F6:SOURCE — Live Formatted .bench INI/TOML Preview ───────────────────── */
 
-/**
- * cs_render_view_source() - Render the `F6:SOURCE` syntax-highlighted `.bench` INI/TOML preview
- * @app: Master TUI application state (`app->cfg` serialized; `app->source_scroll` clamped)
- * @x:   Viewport left terminal column (0-based)
- * @y:   Viewport top terminal row (0-based)
- * @w:   Viewport width in columns
- * @h:   Viewport height in rows
- *
- * Role:
- *   Serializes the live in-memory `app->cfg` via `cacaosim_bench_format_str()` and renders a
- *   scrollable, line-numbered, syntax-colored `.bench` source listing alongside quick action
- *   buttons for saving (`[s:Save File]`) or editing in `$VISUAL` / `$EDITOR`
- *   (`[e:Open in $EDITOR]`).
- *
- * Rationale:
- *   Power users often want to verify exact key names, section headers (`[dm.tweeter]`), or comment
- *   annotations produced by GUI edits before committing `.bench` files to Git, or jump into Vim /
- *   Emacs for bulk text edits. Using two-pass `cacaosim_bench_format_str()` (`NULL` size query
- *   followed by exact buffer allocation;note this runs only in the interactive ~8 Hz UI tab, never
- *   in an AO RTC hot loop) guarantees arbitrary-length bench files never truncate, while simple
- *   lexical coloring (`#` comments, `[section]` headers, `key = value` splits) maximizes
- *   readability.
- */
+static void render_source_line(
+    cs_tui_app_t       *app,
+    const cs_tui_pal_t *pal,
+    int                 cx,
+    int                 ry,
+    int                 cw,
+    int                 lineno,
+    const char         *line,
+    size_t              llen)
+{
+    char lbuf[256];
+    if (llen >= sizeof(lbuf))
+    {
+        llen = sizeof(lbuf) - 1u;
+    }
+    memcpy(lbuf, line, llen);
+    lbuf[llen] = '\0';
+
+    cs_printf_at(&app->scr, cx, ry, 4, pal->fg_dim, pal->bg_panel, 0u, 1, "%3d ", lineno + 1);
+    int rem = cw - 4;
+    if (rem <= 0)
+    {
+        return;
+    }
+    if (lbuf[0] == '#')
+    {
+        cs_put_str(&app->scr, cx + 4, ry, rem, lbuf, pal->fg_dim, pal->bg_panel, 0u, 1);
+    }
+    else if (lbuf[0] == '[')
+    {
+        cs_put_str(&app->scr, cx + 4, ry, rem, lbuf, pal->fg_accent, pal->bg_panel, CS_ATTR_BOLD,
+                   1);
+    }
+    else
+    {
+        char *eq = strchr(lbuf, '=');
+        if (eq != NULL)
+        {
+            *eq    = '\0';
+            int kw = cs_put_str(&app->scr, cx + 4, ry, (rem < 22) ? rem : 22, lbuf, pal->fg_fps,
+                                pal->bg_panel, 0u, 1);
+            if (kw + 1 < rem)
+            {
+                cs_put_str(&app->scr, cx + 4 + kw, ry, 1, "=", pal->fg_muted, pal->bg_panel, 0u, 1);
+                cs_put_str(&app->scr, cx + 5 + kw, ry, rem - kw - 1, eq + 1, pal->fg_stream,
+                           pal->bg_panel, 0u, 1);
+            }
+        }
+        else
+        {
+            cs_put_str(&app->scr, cx + 4, ry, rem, lbuf, pal->fg_text, pal->bg_panel, 0u, 1);
+        }
+    }
+}
+
 void cs_render_view_source(cs_tui_app_t *app, int x, int y, int w, int h)
 {
     const cs_tui_pal_t *pal = cs_tui_get_palette(app->opts.theme);
-    cs_draw_box(&app->scr, x, y, w, h, 1, "DECLARATIVE .bench SOURCE PREVIEW (INI/TOML)",
-                "Up/Down/PgUp/PgDn:Scroll", pal->fg_border_focus, pal->fg_title, pal->fg_muted,
-                pal->bg_panel);
+    cs_draw_box(&app->scr, x, y, w, h, 1, ".bench SOURCE PREVIEW", "Up/Down/PgUp/PgDn",
+                pal->fg_border_focus, pal->fg_title, pal->fg_muted, pal->bg_panel);
 
-    int bx = x + 2;
-    bx += view_btn(app, bx, y + 1, "[s:Save File]", CS_HIT_ACT_SAVE, 0, pal->fg_active,
-                   pal->bg_panel_alt, "Save formatted .bench configuration to disk [s]") +
-          2;
-    view_btn(app, bx, y + 1, "[e:Open in $EDITOR]", CS_HIT_ACT_EDITOR, 0, pal->fg_accent,
-             pal->bg_panel_alt, "Save and edit .bench text directly in $VISUAL / $EDITOR [e]");
+    /* Embed Save / $EDITOR pills in top border to reclaim an entire interior line */
+    int bx = x + 26;
+    if (bx + 26 < x + w - 20)
+    {
+        bx += view_btn(app, bx, y, "[s:Save]", CS_HIT_ACT_SAVE, 0, pal->fg_active,
+                       pal->bg_panel_alt, "Save formatted .bench configuration to disk [s]") +
+              1;
+        view_btn(app, bx, y, "[e:$EDITOR]", CS_HIT_ACT_EDITOR, 0, pal->fg_accent, pal->bg_panel_alt,
+                 "Save and edit .bench text directly in $VISUAL / $EDITOR [e]");
+    }
 
-    /* Query exact serialized byte length first so arbitrarily large benches never truncate */
     int need = cacaosim_bench_format_str(&app->cfg, NULL, 0u);
     if (need <= 0)
     {
@@ -828,81 +1152,69 @@ void cs_render_view_source(cs_tui_app_t *app, int x, int y, int w, int h)
     }
     cacaosim_bench_format_str(&app->cfg, src, (size_t) need + 2u);
 
-    /* Count total lines to clamp vertical scroll offset cleanly */
-    int total_lines = 1;
-    for (const char *p = src; *p != '\0'; p++)
+    /* Index line starts for fast O(1) 1- or 2-column viewport slicing */
+    int          total_lines = 0;
+    const char  *ptrs[2048];
+    size_t       lens[2048];
+    const char  *cur = src;
+    while (*cur != '\0' && total_lines < 2048)
     {
-        if (*p == '\n')
+        const char *nl      = strchr(cur, '\n');
+        ptrs[total_lines]   = cur;
+        lens[total_lines]   = (nl != NULL) ? (size_t) (nl - cur) : strlen(cur);
+        total_lines++;
+        if (nl == NULL)
         {
-            total_lines++;
+            break;
         }
+        cur = nl + 1;
     }
 
-    int view_rows = h - 3;
-    if (app->source_scroll > total_lines - view_rows)
+    int view_rows = h - 2;
+    int two_col   = (w >= 116 && total_lines > view_rows);
+    int page_cap  = two_col ? (view_rows * 2) : view_rows;
+    if (app->source_scroll > total_lines - page_cap)
     {
-        app->source_scroll = total_lines - view_rows;
+        app->source_scroll = total_lines - page_cap;
     }
     if (app->source_scroll < 0)
     {
         app->source_scroll = 0;
     }
 
-    /* Walk lines and apply lightweight INI/TOML lexical coloring (#, [section], key = val) */
-    int         lineno = 0;
-    const char *cur    = src;
-    while (*cur != '\0')
+    if (two_col)
     {
-        const char *nl   = strchr(cur, '\n');
-        size_t      llen = (nl != NULL) ? (size_t) (nl - cur) : strlen(cur);
-        if (lineno >= app->source_scroll && lineno < app->source_scroll + view_rows)
+        int col_w = (w - 5) / 2;
+        int sep_x = x + 2 + col_w;
+        const char *vt = app->scr.ascii_only ? "|" : "\xe2\x94\x82";
+        for (int r = 0; r < view_rows; r++)
         {
-            int  ry = y + 2 + (lineno - app->source_scroll);
-            char lbuf[256];
-            if (llen >= sizeof(lbuf))
+            int ry = y + 1 + r;
+            cs_put_cell(&app->scr, sep_x, ry, vt, pal->fg_border, pal->bg_panel, 0u, 1);
+            int l0 = app->source_scroll + r;
+            int l1 = app->source_scroll + view_rows + r;
+            if (l0 < total_lines)
             {
-                llen = sizeof(lbuf) - 1u;
+                render_source_line(app, pal, x + 1, ry, col_w, l0, ptrs[l0], lens[l0]);
             }
-            memcpy(lbuf, cur, llen);
-            lbuf[llen] = '\0';
-
-            cs_printf_at(&app->scr, x + 2, ry, 5, pal->fg_dim, pal->bg_panel, 0u, 1, "%3d ",
-                         lineno + 1);
-            if (lbuf[0] == '#')
+            if (l1 < total_lines)
             {
-                cs_put_str(&app->scr, x + 7, ry, w - 9, lbuf, pal->fg_dim, pal->bg_panel, 0u, 1);
-            }
-            else if (lbuf[0] == '[')
-            {
-                cs_put_str(&app->scr, x + 7, ry, w - 9, lbuf, pal->fg_accent, pal->bg_panel,
-                           CS_ATTR_BOLD, 1);
-            }
-            else
-            {
-                char *eq = strchr(lbuf, '=');
-                if (eq != NULL)
-                {
-                    *eq = '\0';
-                    int kw = cs_put_str(&app->scr, x + 7, ry, 24, lbuf, pal->fg_fps, pal->bg_panel,
-                                        0u, 1);
-                    cs_put_str(&app->scr, x + 7 + kw, ry, 2, "=", pal->fg_muted, pal->bg_panel, 0u,
-                               1);
-                    cs_put_str(&app->scr, x + 8 + kw, ry, w - 10 - kw, eq + 1, pal->fg_stream,
-                               pal->bg_panel, 0u, 1);
-                }
-                else
-                {
-                    cs_put_str(&app->scr, x + 7, ry, w - 9, lbuf, pal->fg_text, pal->bg_panel, 0u,
-                               1);
-                }
+                render_source_line(app, pal, sep_x + 2, ry, w - (sep_x + 2 - x) - 1, l1, ptrs[l1],
+                                   lens[l1]);
             }
         }
-        lineno++;
-        if (nl == NULL)
+    }
+    else
+    {
+        for (int r = 0; r < view_rows; r++)
         {
-            break;
+            int li = app->source_scroll + r;
+            if (li >= total_lines)
+            {
+                break;
+            }
+            render_source_line(app, pal, x + 2, y + 1 + r, w - 4, li, ptrs[li], lens[li]);
         }
-        cur = nl + 1;
     }
 
     free(src);

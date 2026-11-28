@@ -193,41 +193,94 @@ static cs_tui_rgb_t node_color(const cacaosim_node_cfg_t *nd, const cs_tui_pal_t
 }
 
 /**
- * node_short_spec() - Format a one-line hardware specification subtitle for an optical node
- * @cfg: Parent bench configuration supplying fallback `master_hz` (non-NULL)
- * @nd:  Optical element configuration to summarize (non-NULL)
- * @out: Destination character buffer (non-NULL)
- * @cap: Capacity of @out in bytes
+ * utf8_cols() - Count display columns of a single-width UTF-8 string
+ * @s: NUL-terminated UTF-8 string (nullable)
+ *
+ * Return: Number of terminal character columns occupied by @s.
+ */
+static int utf8_cols(const char *s)
+{
+    if (s == NULL)
+    {
+        return 0;
+    }
+    int cols = 0;
+    while (*s != '\0')
+    {
+        unsigned char b = (unsigned char) *s;
+        size_t        n = ((b & 0x80u) == 0u)
+                              ? 1u
+                              : (((b & 0xE0u) == 0xC0u) ? 2u
+                                                        : (((b & 0xF0u) == 0xE0u) ? 3u : 4u));
+        for (size_t i = 0u; i < n && *s != '\0'; i++)
+        {
+            s++;
+        }
+        cols++;
+    }
+    return cols;
+}
+
+/**
+ * fmt_hz_compact() - Format a frame rate in Hz into a short 4-6 char string ("100Hz", "2kHz")
+ * @hz:  Cadence in Hz
+ * @out: Destination buffer
+ * @cap: Buffer capacity in bytes
+ */
+static void fmt_hz_compact(float hz, char *out, size_t cap)
+{
+    if (hz >= 1000.0f)
+    {
+        float khz = hz * 1.0e-3f;
+        if (fabsf(khz - roundf(khz)) < 0.01f)
+        {
+            snprintf(out, cap, "%.0fkHz", khz);
+        }
+        else
+        {
+            snprintf(out, cap, "%.1fkHz", khz);
+        }
+    }
+    else
+    {
+        snprintf(out, cap, "%.0fHz", hz);
+    }
+}
+
+/**
+ * node_short_spec() - Format a compact one-line hardware specification subtitle for an optical node
+ * @cfg:        Parent bench configuration supplying fallback `master_hz` (non-NULL)
+ * @nd:         Optical element configuration to summarize (non-NULL)
+ * @ascii_only: Non-zero to restrict glyphs to 7-bit ASCII ("+/-", "d"); 0 for UTF-8 ("±", "°")
+ * @out:        Destination character buffer (non-NULL)
+ * @cap:        Capacity of @out in bytes
  *
  * Role:
- *   Generates the concise (< 22 char) subtitle displayed on line 2 of each 2D schematic node chip
- *   and in the right column of `ELEMENTS & ARRANGER` rows (e.g., `"32x32 +/-5u"`, `"LP 0.95u"`,
- *   `"Vortex l=2+M"`, `"128px 0.75u 2000Hz"`, `"50nm [OPD m]"`).
- *
- * Rationale:
- *   Surfacing each element's defining physical quantities (actuator pitch/stroke, dichroic mode &
- *   cutoff wavelength, coronagraph mask/charge + `+M` custom mask indicator, sensor pixel count +
- *   wavelength + effective frame rate `rate_hz` or `master_hz / navg`, and scaled WFE RMS) allows
- *   operators to audit the entire bench directly from the schematic without clicking into every
- *   node's inspector.
+ *   Generates a dense (< 18 col) subtitle displayed inside each 3-row 2D schematic chip and in
+ *   the right column of `ELEMENTS & ARRANGER` rows (e.g., `"64x64 ±8u"`, `"LP 0.94u"`,
+ *   `"Lyot 3.0l/D"`, `"160 1.22u 1kHz"`, `"IN 3mm SiO2 45°"`, `"OUT (bypass)"`).
  */
 static void node_short_spec(
     const cacaosim_bench_cfg_t *cfg,
     const cacaosim_node_cfg_t  *nd,
+    int                         ascii_only,
     char                       *out,
     size_t                      cap)
 {
-    float mhz = (cfg->master_hz > 0.0f) ? cfg->master_hz : 2000.0f;
+    float       mhz = (cfg->master_hz > 0.0f) ? cfg->master_hz : 2000.0f;
+    const char *pm  = ascii_only ? "+/-" : "\xc2\xb1";
+    const char *deg = ascii_only ? "d" : "\xc2\xb0";
     switch (nd->kind)
     {
     case CACAOSIM_NODE_DM:
         if (nd->dm.dm_mode == 1)
         {
-            snprintf(out, cap, "2-ax +/-%.0fu", nd->dm.max_stroke);
+            snprintf(out, cap, "2ax %s%.0fu", pm, nd->dm.max_stroke);
         }
         else
         {
-            snprintf(out, cap, "%ux%u +/-%.0fu", nd->dm.nact_x, nd->dm.nact_y, nd->dm.max_stroke);
+            snprintf(out, cap, "%ux%u %s%.0fu", nd->dm.nact_x, nd->dm.nact_y, pm,
+                     nd->dm.max_stroke);
         }
         break;
     case CACAOSIM_NODE_SPLITTER:
@@ -257,7 +310,7 @@ static void node_short_spec(
         {
             if (nd->coro.nlambda > 1)
             {
-                snprintf(out, cap, "CustMFT %dch %.2fu", nd->coro.nlambda, nd->coro.lambda_um);
+                snprintf(out, cap, "MFT %dch %.2fu", nd->coro.nlambda, nd->coro.lambda_um);
             }
             else
             {
@@ -268,7 +321,7 @@ static void node_short_spec(
         {
             if (nd->coro.nlambda > 1)
             {
-                snprintf(out, cap, "CustFFT %dch %.2fu", nd->coro.nlambda, nd->coro.lambda_um);
+                snprintf(out, cap, "FFT %dch %.2fu", nd->coro.nlambda, nd->coro.lambda_um);
             }
             else
             {
@@ -295,52 +348,85 @@ static void node_short_spec(
     }
     case CACAOSIM_NODE_PYRWFS:
     {
+        char  hzs[16];
         float hz = (nd->rate_hz > 0.0f) ? nd->rate_hz : (mhz / (float) (nd->navg ? nd->navg : 1u));
-        snprintf(out, cap, "%upx %.2fu %.0fHz", nd->pyrwfs.ncam, nd->pyrwfs.lambda_um, hz);
+        fmt_hz_compact(hz, hzs, sizeof(hzs));
+        snprintf(out, cap, "%u %.2fu %s", nd->pyrwfs.ncam, nd->pyrwfs.lambda_um, hzs);
         break;
     }
     case CACAOSIM_NODE_SHWFS:
     {
+        char  hzs[16];
         float hz = (nd->rate_hz > 0.0f) ? nd->rate_hz : (mhz / (float) (nd->navg ? nd->navg : 1u));
-        snprintf(out, cap, "%ux%u %.2fu %.0fHz", nd->shwfs.n_sub, nd->shwfs.n_sub,
-                 nd->shwfs.lambda_um, hz);
+        fmt_hz_compact(hz, hzs, sizeof(hzs));
+        snprintf(out, cap, "%ux%u %.2fu %s", nd->shwfs.n_sub, nd->shwfs.n_sub,
+                 nd->shwfs.lambda_um, hzs);
         break;
     }
     case CACAOSIM_NODE_ZWFS:
     {
+        char  hzs[16];
         float hz = (nd->rate_hz > 0.0f) ? nd->rate_hz : (mhz / (float) (nd->navg ? nd->navg : 1u));
-        snprintf(out, cap, "%upx %.2fu %.0fHz", nd->zwfs.ncam, nd->zwfs.lambda_um, hz);
+        fmt_hz_compact(hz, hzs, sizeof(hzs));
+        snprintf(out, cap, "%u %.2fu %s", nd->zwfs.ncam, nd->zwfs.lambda_um, hzs);
         break;
     }
     case CACAOSIM_NODE_FPCAM:
     {
+        char  hzs[16];
         float hz = (nd->rate_hz > 0.0f) ? nd->rate_hz : (mhz / (float) (nd->navg ? nd->navg : 1u));
-        snprintf(out, cap, "%upx %.2fu %.0fHz", nd->fpcam.ncam, nd->fpcam.lambda_um, hz);
+        fmt_hz_compact(hz, hzs, sizeof(hzs));
+        snprintf(out, cap, "%u %.2fu %s", nd->fpcam.ncam, nd->fpcam.lambda_um, hzs);
         break;
     }
     case CACAOSIM_NODE_WFE:
         if (fabsf(nd->wfe_defocus_nm) > 1.0e-3f && nd->wfe_rms_nm <= 1.0e-3f)
         {
-            snprintf(out, cap, "Z4=%+.0fnm [OPD m]", nd->wfe_defocus_nm * nd->wfe_gain);
+            snprintf(out, cap, "Z4=%+.0fnm", nd->wfe_defocus_nm * nd->wfe_gain);
         }
         else if (fabsf(nd->wfe_defocus_nm) > 1.0e-3f)
         {
-            snprintf(out, cap, "%.0fnm Z4=%+.0fnm", nd->wfe_rms_nm * fabsf(nd->wfe_gain),
+            snprintf(out, cap, "%.0fnm Z4=%+.0f", nd->wfe_rms_nm * fabsf(nd->wfe_gain),
                      nd->wfe_defocus_nm * nd->wfe_gain);
         }
         else
         {
-            snprintf(out, cap, "%.0fnm [OPD m]", nd->wfe_rms_nm * fabsf(nd->wfe_gain));
+            snprintf(out, cap, "%.0fnm OPD", nd->wfe_rms_nm * fabsf(nd->wfe_gain));
         }
         break;
     case CACAOSIM_NODE_ADC:
-        snprintf(out, cap, "%s %s(%s)", cacaosim_adc_preset_name(nd->adc.preset),
-                 cacaosim_adc_mode_name(nd->adc.mode),
-                 cacaosim_adc_opt_band_name(nd->adc.opt_band));
+    {
+        const char *pn = cacaosim_adc_preset_name(nd->adc.preset);
+        if (strcmp(pn, nd->id) == 0)
+        {
+            snprintf(out, cap, "%s(%s)", cacaosim_adc_mode_name(nd->adc.mode),
+                     cacaosim_adc_opt_band_name(nd->adc.opt_band));
+        }
+        else
+        {
+            snprintf(out, cap, "%s %s(%s)", pn, cacaosim_adc_mode_name(nd->adc.mode),
+                     cacaosim_adc_opt_band_name(nd->adc.opt_band));
+        }
         break;
+    }
     case CACAOSIM_NODE_OPTIC:
-        snprintf(out, cap, "%s [%s]", cacaosim_optic_preset_name(nd->optic.preset),
-                 nd->optic.enabled ? "IN" : "OUT");
+        if (!nd->optic.enabled)
+        {
+            snprintf(out, cap, "OUT (bypass)");
+        }
+        else
+        {
+            const char *mat = nd->optic.mat1[0] ? nd->optic.mat1 : "-";
+            float       th  = nd->optic.thick1_mm;
+            if (fabsf(th - roundf(th)) < 0.05f)
+            {
+                snprintf(out, cap, "IN %.0fmm %.8s %.0f%s", th, mat, nd->optic.aoi1_deg, deg);
+            }
+            else
+            {
+                snprintf(out, cap, "IN %.1fmm %.8s %.0f%s", th, mat, nd->optic.aoi1_deg, deg);
+            }
+        }
         break;
     }
 }
@@ -656,27 +742,39 @@ static int node_primary_shm_live(const cs_tui_app_t *app, const cacaosim_node_cf
 
 /* ── Interactive 2D Optical Schematic Canvas ──────────────────────────────── */
 
+#define DAG_MAX_ROWS  128
+#define DAG_MAX_COLS  512
+#define DAG_MAX_FOLDS 32
+#define DAG_MAX_LOCAL 32
+
+typedef struct
+{
+    char beam[CACAOSIM_BENCH_NAME_LEN];
+    char label[24];
+    int  drop_x;    /* logical column of vertical drop stem */
+    int  parent_y;  /* first row below parent where vertical stem starts (cur_y + 3) */
+    int  stem_y0;   /* starting row of vertical stem (cur_y + 2 for arrow tap, cur_y + 3 for box) */
+    int  patch_y;   /* row to patch with '┬'/'╤' (cur_y + 1 for arrow tap, cur_y + 2 for box) */
+    int  patch_sel; /* 1 if parent chip was selected (use '╤' on double bottom border) */
+    int  is_tap;    /* 1 = compact 1-row side-tap sensor, 0 = normal vertical branch */
+    int  tap_idx;   /* cfg.nodes index for is_tap == 1 */
+    int  depth;
+} dag_local_br_t;
+
+typedef struct
+{
+    char beam[CACAOSIM_BENCH_NAME_LEN];
+    char label[24];
+    int  depth;
+} dag_fold_t;
+
 /**
- * struct dag_draw_t - Ephemeral layout and viewport-clipping context for 2D schematic rendering
- * @app:          Master TUI application state (provides scroll offsets, selection, and cell buffer)
- * @pal:          Active `milk-CTRL` RGB theme palette
- * @vx:           Viewport left screen column (0-based)
- * @vy:           Viewport top screen row (0-based)
- * @vw:           Viewport width in screen columns
- * @vh:           Viewport height in screen rows
- * @wide_spec:    Non-zero to render 24-column terminal sensor sparklines; 0 for compact 14-column
- * @measure_only: Non-zero during pass 1 to compute `(sel_lx, sel_ly, sel_bw)` without writing cells
- * @sel_found:    Set to 1 during traversal when `app->sel_item` is located on the logical canvas
- * @sel_lx:       Logical X column of the selected element chip
- * @sel_ly:       Logical Y row of the selected element chip
- * @sel_bw:       Width in columns of the selected element chip
- * @visited:      Per-node visited bitmap preventing duplicate placement or infinite loop cycles
- * @next_row:     Monotonically increasing logical optical-rail slot (`ly = row_slot * 5`) allocated
- *                whenever a beamsplitter reflection, LOWFS pickoff, or fan-out drops a new branch
+ * struct dag_draw_t - Ephemeral layout and viewport-clipping context for compact 2D schematic
  *
- * Role:
- *   Carries all coordinate transforms, cycle-guard bitmaps, vertical rail allocation counters, and
- *   pass-1 measurement outputs across the recursive `dc_trace_beam()` schematic layout traversal.
+ * Uses 3-row embedded-title node chips, 3-col horizontal arrows, primary-trunk-first consumer
+ * ordering, 1-row side-tap sensor strips, right-to-left 2D occupancy skyline packing, and
+ * viewport-width stage folding so complex multi-stage AO benches (up to 32 nodes) display densely
+ * with minimal wasted empty space.
  */
 typedef struct
 {
@@ -686,37 +784,125 @@ typedef struct
     int                 vy;
     int                 vw;
     int                 vh;
+    int                 wrap_w;
     int                 wide_spec;
     int                 measure_only;
     int                 sel_found;
     int                 sel_lx;
     int                 sel_ly;
     int                 sel_bw;
+    int                 sel_bh;
+    int                 max_x;
+    int                 max_y;
     uint8_t             visited[CACAOSIM_BENCH_MAX_NODES];
-    int                 next_row;
+    uint8_t             occ[DAG_MAX_ROWS][DAG_MAX_COLS / 8];
+    dag_fold_t          folds[DAG_MAX_FOLDS];
+    int                 n_folds;
 } dag_draw_t;
 
-/**
- * dc_put() - Clip and blit a UTF-8 string from logical DAG coordinates onto the screen viewport
- * @d:     Active schematic drawing context (no-op when `d->measure_only` is non-zero)
- * @lx:    Logical canvas column (0-based, relative to schematic origin before scroll)
- * @ly:    Logical canvas row (0-based, relative to schematic origin before scroll)
- * @str:   UTF-8 / ASCII string to plot cell-by-cell (non-NULL)
- * @fg:    Foreground RGB color
- * @bg:    Background RGB fill color
- * @attrs: Cell attribute bitmask (`CS_ATTR_BOLD`, `CS_ATTR_DIM`, etc.)
- *
- * Role:
- *   Translates unbounded logical schematic coordinates `(lx, ly)` by `(-schem_scroll_x,
- *   -schem_scroll_y)` into screen cells inside `[vx .. vx+vw-1] x [vy .. vy+vh-1]`, decoding
- *   multi-byte UTF-8 sequences so each glyph occupies exactly one `cs_cell_t`.
- *
- * Rationale:
- *   Centralizing scroll translation and per-cell viewport clipping here lets all higher-level
- *   schematic primitives (`dc_draw_node_chip()`, `dc_draw_harrow()`, `dc_draw_vbranch()`) draw in
- *   clean, scroll-independent logical optical-rail coordinates without worrying about partial box
- *   clipping at pane borders.
- */
+static int is_leaf_sensor_kind(cacaosim_node_kind_t k)
+{
+    return (k == CACAOSIM_NODE_PYRWFS || k == CACAOSIM_NODE_SHWFS || k == CACAOSIM_NODE_ZWFS ||
+            k == CACAOSIM_NODE_FPCAM);
+}
+
+static int occ_is_free(const dag_draw_t *d, int x0, int x1, int y0, int y1)
+{
+    if (y0 < 0)
+    {
+        y0 = 0;
+    }
+    if (x0 < 0)
+    {
+        x0 = 0;
+    }
+    if (y1 >= DAG_MAX_ROWS)
+    {
+        y1 = DAG_MAX_ROWS - 1;
+    }
+    if (x1 >= DAG_MAX_COLS)
+    {
+        x1 = DAG_MAX_COLS - 1;
+    }
+    for (int y = y0; y <= y1; y++)
+    {
+        for (int x = x0; x <= x1; x++)
+        {
+            if ((d->occ[y][x >> 3] & (uint8_t) (1u << (x & 7))) != 0u)
+            {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void occ_mark(dag_draw_t *d, int x0, int x1, int y0, int y1)
+{
+    if (y0 < 0)
+    {
+        y0 = 0;
+    }
+    if (x0 < 0)
+    {
+        x0 = 0;
+    }
+    if (y1 >= DAG_MAX_ROWS)
+    {
+        y1 = DAG_MAX_ROWS - 1;
+    }
+    if (x1 >= DAG_MAX_COLS)
+    {
+        x1 = DAG_MAX_COLS - 1;
+    }
+    for (int y = y0; y <= y1; y++)
+    {
+        for (int x = x0; x <= x1; x++)
+        {
+            d->occ[y][x >> 3] |= (uint8_t) (1u << (x & 7));
+        }
+    }
+    if (x1 > d->max_x)
+    {
+        d->max_x = x1;
+    }
+    if (y1 > d->max_y)
+    {
+        d->max_y = y1;
+    }
+}
+
+static int occ_find_row(
+    const dag_draw_t *d,
+    int               drop_x,
+    int               stem_y0,
+    int               start_y,
+    int               x0,
+    int               x1,
+    int               h)
+{
+    if (start_y < 0)
+    {
+        start_y = 0;
+    }
+    for (int cy = start_y; cy + h <= DAG_MAX_ROWS; cy++)
+    {
+        int stem_end = (h >= 3) ? (cy + 1) : (cy + h - 1);
+        if (drop_x >= 0 && stem_y0 <= stem_end)
+        {
+            if (!occ_is_free(d, drop_x, drop_x, stem_y0, stem_end))
+            {
+                continue;
+            }
+        }
+        if (occ_is_free(d, x0, x1, cy, cy + h - 1))
+        {
+            return cy;
+        }
+    }
+    return (d->max_y + 1 < DAG_MAX_ROWS - h) ? (d->max_y + 1) : (DAG_MAX_ROWS - h);
+}
+
 static void dc_put(
     dag_draw_t  *d,
     int          lx,
@@ -739,7 +925,6 @@ static void dc_put(
     const char *p   = str;
     while (*p != '\0')
     {
-        /* Decode UTF-8 lead byte length (1..4 bytes) so box/arrow glyphs land in single cells */
         unsigned char b    = (unsigned char) *p;
         size_t        clen = ((b & 0x80u) == 0u)
                                  ? 1u
@@ -761,31 +946,34 @@ static void dc_put(
 }
 
 /**
- * dc_draw_node_chip() - Measure, draw, and hit-register a 4-row hardware card on the DAG canvas
- * @d:        Active schematic drawing context (non-NULL)
- * @lx:       Logical left column of the card on the schematic canvas
- * @ly:       Logical top row of the card (`row_slot * 5`)
- * @item_idx: Selectable item index (`0` = `[bench]` telescope, `1..N` = `cfg.nodes[item_idx-1]`)
- * @tag:      Short hardware badge (`"TEL"`, `"DM"`, `"BS"`, `"CORO"`, etc., non-NULL)
- * @title:    Element section ID or bench name (non-NULL)
- * @sub:      One-line optical specification subtitle from `node_short_spec()` (non-NULL)
- * @accent:   Category border/title RGB color when unselected
- * @tip:      Hover tooltip registered on the card's visible rectangle (nullable)
+ * dc_chip_width() - Compute outer column width of a compact 3-row embedded-title node chip
+ */
+static int dc_chip_width(const char *tag, const char *title, const char *sub)
+{
+    int tlen  = utf8_cols(tag) + 1 + utf8_cols(title);
+    int slen  = utf8_cols(sub);
+    int inner = tlen + 2;
+    if (slen > inner)
+    {
+        inner = slen;
+    }
+    if (inner < 10)
+    {
+        inner = 10;
+    }
+    if (inner > 20)
+    {
+        inner = 20;
+    }
+    return inner + 2;
+}
+
+/**
+ * dc_draw_node_chip() - Draw and hit-register a compact 3-row embedded-title optical chip
  *
- * Role:
- *   Computes the auto-sized width (`bw` in `[15..28]` columns) of a 4-row optical component box,
- *   records its coordinates if selected (`sel_found`), and -- when not in `measure_only` mode --
- *   draws rounded (`╭─╮`) or double-line (`╔═╗` when selected) borders, `[TAG] id` header,
- *   hardware spec subtitle, and a viewport-clipped `CS_HIT_SCHEM_NODE` mouse hit region.
- *
- * Rationale:
- *   Switching from single rounded corners to bold double-line borders + highlighted fill on the
- *   active element makes keyboard/mouse selection unmistakable even on monochrome (`--text`) or
- *   7-bit ASCII (`--ascii`, `+===+` vs `+---+`) terminals, while clipping the registered hit box
- *   to `[vx..vx+vw, vy..vy+vh]` prevents partially scrolled-off chips from stealing clicks on
- *   neighboring panes.
- *
- * Return: Total outer width `bw` of the rendered card in logical columns.
+ * Row ly+0: ╭─TAG:title─╮  (selected: ╔═TAG:title═╗)
+ * Row ly+1: │spec       │  (selected: ║spec       ║)
+ * Row ly+2: ╰───────────╯  (selected: ╚═══════════╝)
  */
 static int dc_draw_node_chip(
     dag_draw_t         *d,
@@ -798,39 +986,22 @@ static int dc_draw_node_chip(
     cs_tui_rgb_t        accent,
     const char         *tip)
 {
-    int          sel = (d->app->sel_item == item_idx);
-    cs_tui_rgb_t bg  = sel ? d->pal->bg_selected : d->pal->bg_panel_alt;
-    cs_tui_rgb_t bfg = sel ? d->pal->fg_bright : accent;
-    uint8_t      at  = sel ? CS_ATTR_BOLD : 0u;
+    int          sel   = (d->app->sel_item == item_idx);
+    cs_tui_rgb_t bg    = sel ? d->pal->bg_selected : d->pal->bg_panel_alt;
+    cs_tui_rgb_t bfg   = sel ? d->pal->fg_bright : accent;
+    uint8_t      at    = sel ? CS_ATTR_BOLD : 0u;
+    int          bw    = dc_chip_width(tag, title, sub);
+    int          inner = bw - 2;
 
-    char top_line[64];
-    char bot_line[64];
-    snprintf(top_line, sizeof(top_line), "[%s] %s", tag, title);
-    snprintf(bot_line, sizeof(bot_line), "%s", sub);
-
-    /* Clamp inner content width to [11..24] cols so cards stay compact yet readable */
-    int inner = (int) strlen(top_line);
-    int slen  = (int) strlen(bot_line);
-    if (slen > inner)
-    {
-        inner = slen;
-    }
-    if (inner < 11)
-    {
-        inner = 11;
-    }
-    if (inner > 24)
-    {
-        inner = 24;
-    }
-    int bw = inner + 4;
     if (sel)
     {
         d->sel_found = 1;
         d->sel_lx    = lx;
         d->sel_ly    = ly;
         d->sel_bw    = bw;
+        d->sel_bh    = 3;
     }
+    occ_mark(d, lx, lx + bw - 1, ly, ly + 2);
     if (d->measure_only)
     {
         return bw;
@@ -844,27 +1015,65 @@ static int dc_draw_node_chip(
                                             : (sel ? "\xe2\x95\x90" : "\xe2\x94\x80");
     const char *vt = d->app->scr.ascii_only ? "|" : (sel ? "\xe2\x95\x91" : "\xe2\x94\x82");
 
+    /* Top and bottom borders + filled middle content row */
     dc_put(d, lx, ly, tl, bfg, bg, at);
     dc_put(d, lx + bw - 1, ly, tr, bfg, bg, at);
-    dc_put(d, lx, ly + 3, bl, bfg, bg, at);
-    dc_put(d, lx + bw - 1, ly + 3, br, bfg, bg, at);
+    dc_put(d, lx, ly + 2, bl, bfg, bg, at);
+    dc_put(d, lx + bw - 1, ly + 2, br, bfg, bg, at);
     for (int i = 1; i < bw - 1; i++)
     {
         dc_put(d, lx + i, ly, hz, bfg, bg, at);
-        dc_put(d, lx + i, ly + 3, hz, bfg, bg, at);
+        dc_put(d, lx + i, ly + 2, hz, bfg, bg, at);
         dc_put(d, lx + i, ly + 1, " ", d->pal->fg_text, bg, 0u);
-        dc_put(d, lx + i, ly + 2, " ", d->pal->fg_muted, bg, 0u);
     }
     dc_put(d, lx, ly + 1, vt, bfg, bg, at);
     dc_put(d, lx + bw - 1, ly + 1, vt, bfg, bg, at);
-    dc_put(d, lx, ly + 2, vt, bfg, bg, at);
-    dc_put(d, lx + bw - 1, ly + 2, vt, bfg, bg, at);
 
-    char pad_t[32], pad_b[32];
-    snprintf(pad_t, sizeof(pad_t), "%.*s", inner, top_line);
-    snprintf(pad_b, sizeof(pad_b), "%.*s", inner, bot_line);
-    dc_put(d, lx + 2, ly + 1, pad_t, sel ? d->pal->fg_bright : accent, bg, CS_ATTR_BOLD);
-    dc_put(d, lx + 2, ly + 2, pad_b, sel ? d->pal->fg_text : d->pal->fg_muted, bg, 0u);
+    /* Embed TAG:title cleanly inside top border starting at lx + 2 */
+    int  max_hdr = inner - 2;
+    char hdr[64];
+    snprintf(hdr, sizeof(hdr), "%s:%s", tag, title);
+    int tag_c = utf8_cols(tag);
+    if (max_hdr > 0)
+    {
+        char tag_clip[16];
+        snprintf(tag_clip, sizeof(tag_clip), "%.*s", (tag_c < max_hdr) ? tag_c : max_hdr, tag);
+        dc_put(d, lx + 2, ly, tag_clip, sel ? d->pal->fg_bright : accent, bg, CS_ATTR_BOLD);
+        int rem = max_hdr - tag_c;
+        if (rem > 1)
+        {
+            dc_put(d, lx + 2 + tag_c, ly, ":", d->pal->fg_dim, bg, 0u);
+            char id_clip[32];
+            snprintf(id_clip, sizeof(id_clip), "%.*s", rem - 1, title);
+            dc_put(d, lx + 3 + tag_c, ly, id_clip, sel ? d->pal->fg_bright : d->pal->fg_text, bg,
+                   CS_ATTR_BOLD);
+        }
+    }
+
+    /* Spec line on row ly + 1 clipped cleanly to inner columns (UTF-8 aware) */
+    {
+        char        sclip[64];
+        const char *p = sub;
+        size_t      o = 0u;
+        int         c = 0;
+        while (*p != '\0' && c < inner && o + 5u < sizeof(sclip))
+        {
+            unsigned char b    = (unsigned char) *p;
+            size_t        clen = ((b & 0x80u) == 0u)
+                                     ? 1u
+                                     : (((b & 0xE0u) == 0xC0u)
+                                            ? 2u
+                                            : (((b & 0xF0u) == 0xE0u) ? 3u : 4u));
+            for (size_t i = 0u; i < clen && p[i] != '\0'; i++)
+            {
+                sclip[o++] = p[i];
+            }
+            p += clen;
+            c++;
+        }
+        sclip[o] = '\0';
+        dc_put(d, lx + 1, ly + 1, sclip, sel ? d->pal->fg_text : d->pal->fg_muted, bg, 0u);
+    }
 
     /* Register clickable hit region clipped to viewport */
     int sx = d->vx + (lx - d->app->schem_scroll_x);
@@ -872,7 +1081,7 @@ static int dc_draw_node_chip(
     int x0 = (sx < d->vx) ? d->vx : sx;
     int y0 = (sy < d->vy) ? d->vy : sy;
     int x1 = (sx + bw > d->vx + d->vw) ? (d->vx + d->vw) : (sx + bw);
-    int y1 = (sy + 4 > d->vy + d->vh) ? (d->vy + d->vh) : (sy + 4);
+    int y1 = (sy + 3 > d->vy + d->vh) ? (d->vy + d->vh) : (sy + 3);
     if (x1 > x0 && y1 > y0)
     {
         cs_tui_add_hit(d->app, CS_HIT_SCHEM_NODE, item_idx, x0, y0, x1 - x0, y1 - y0, tip);
@@ -881,263 +1090,799 @@ static int dc_draw_node_chip(
 }
 
 /**
- * dc_draw_harrow() - Draw a 6-column horizontal colinear optical beam arrow with overhead label
- * @d:     Active schematic drawing context (non-NULL)
- * @lx:    Logical start column immediately to the right of the upstream node chip
- * @ly:    Logical top row of the current horizontal optical rail (`row_slot * 5`)
- * @label: Beam name or arm code (`"T"`, `"b_dm0"`, etc., nullable) drawn above the shaft
- * @fg:    Connector RGB color
- *
- * Role:
- *   Renders `─────▶` (or `----->` in `--ascii` mode) along row `ly + 1` to represent an inline
- *   or transmitted optical relay continuing along the same horizontal bench axis, placing an
- *   abbreviated 6-char beam/arm tag on row `ly`.
- *
- * Rationale:
- *   Stripping redundant `"b_"` prefixes on long beam identifiers (`strlen > 6`) keeps the 6-column
- *   inter-chip gap legible without pushing downstream optics unnecessarily far to the right.
+ * dc_draw_harrow() - Draw a compact 3-column horizontal optical arrow (`──▶` / `-->`)
  */
-static void dc_draw_harrow(dag_draw_t *d, int lx, int ly, const char *label, cs_tui_rgb_t fg)
+static void dc_draw_harrow(dag_draw_t *d, int lx, int ly, const char *arm_tag, cs_tui_rgb_t fg)
 {
     const char *dash = d->app->scr.ascii_only ? "-" : "\xe2\x94\x80";
     const char *arr  = d->app->scr.ascii_only ? ">" : "\xe2\x96\xb6";
-    if (label != NULL && label[0] != '\0')
+    if (arm_tag != NULL && arm_tag[0] != '\0')
     {
-        const char *short_lbl = (strncmp(label, "b_", 2) == 0 && strlen(label) > 6u)
-                                    ? (label + 2)
-                                    : label;
-        char        lbuf[16];
-        snprintf(lbuf, sizeof(lbuf), "%.6s", short_lbl);
+        char lbuf[8];
+        snprintf(lbuf, sizeof(lbuf), "%.3s", arm_tag);
         dc_put(d, lx, ly, lbuf, d->pal->fg_dim, d->pal->bg_panel, 0u);
     }
-    for (int i = 0; i < 5; i++)
-    {
-        dc_put(d, lx + i, ly + 1, dash, fg, d->pal->bg_panel, 0u);
-    }
-    dc_put(d, lx + 5, ly + 1, arr, fg, d->pal->bg_panel, CS_ATTR_BOLD);
+    dc_put(d, lx, ly + 1, dash, fg, d->pal->bg_panel, 0u);
+    dc_put(d, lx + 1, ly + 1, dash, fg, d->pal->bg_panel, 0u);
+    dc_put(d, lx + 2, ly + 1, arr, fg, d->pal->bg_panel, CS_ATTR_BOLD);
+    occ_mark(d, lx, lx + 2, ly + 1, ly + 1);
 }
 
-/**
- * dc_draw_vbranch() - Draw an orthogonal vertical fold/pickoff drop-arm into a lower optical rail
- * @d:       Active schematic drawing context (non-NULL)
- * @lx:      Logical column of the vertical drop shaft (typically centered beneath a BS/CORO card)
- * @ly0:     Logical starting row where the folded beam exits the parent optic (`ly + 4`)
- * @ly1:     Logical top row of the newly allocated child rail (`child_row_slot * 5`)
- * @arm_lbl: Optional branch annotation (`"R"`, `"FPM(1.00D)"`, `"lowfs:Lyot"`, or fan-out beam)
- *
- * Role:
- *   Draws a vertical stem `│` from `ly0` down to `ly1 + 1`, turns `90 deg` rightward via
- *   `╰──▶` (or `` `--> `` in `--ascii` mode), and labels the elbow with @arm_lbl.
- *
- * Rationale:
- *   Dropping reflected (`out_refl`), coronagraphic LOWFS (`out_lowfs`), and multi-consumer fan-out
- *   beams vertically onto dedicated `5`-row-spaced horizontal rails guarantees that arbitrarily
- *   deep sub-branches never collide or cross existing horizontal arms above them.
- */
-static void dc_draw_vbranch(dag_draw_t *d, int lx, int ly0, int ly1, const char *arm_lbl)
+static void dc_patch_junction(dag_draw_t *d, int lx, int ly, int double_hz, cs_tui_rgb_t fg,
+                              cs_tui_rgb_t bg)
 {
-    const char *vt  = d->app->scr.ascii_only ? "|" : "\xe2\x94\x82";
-    const char *cbl = d->app->scr.ascii_only ? "`" : "\xe2\x95\xb0";
-    const char *hz  = d->app->scr.ascii_only ? "-" : "\xe2\x94\x80";
-    const char *arr = d->app->scr.ascii_only ? ">" : "\xe2\x96\xb6";
-
-    for (int ry = ly0; ry < ly1 + 1; ry++)
-    {
-        dc_put(d, lx, ry, vt, d->pal->fg_conn, d->pal->bg_panel, 0u);
-    }
-    dc_put(d, lx, ly1 + 1, cbl, d->pal->fg_conn, d->pal->bg_panel, 0u);
-    dc_put(d, lx + 1, ly1 + 1, hz, d->pal->fg_conn, d->pal->bg_panel, 0u);
-    dc_put(d, lx + 2, ly1 + 1, hz, d->pal->fg_conn, d->pal->bg_panel, 0u);
-    dc_put(d, lx + 3, ly1 + 1, arr, d->pal->fg_conn, d->pal->bg_panel, CS_ATTR_BOLD);
-    if (arm_lbl != NULL && arm_lbl[0] != '\0')
-    {
-        dc_put(d, lx + 2, (ly1 > 0) ? (ly1 - 1) : ly1, arm_lbl, d->pal->fg_dim, d->pal->bg_panel,
-               0u);
-    }
+    const char *jn = d->app->scr.ascii_only ? "+"
+                                            : (double_hz ? "\xe2\x95\xa4" : "\xe2\x94\xac");
+    dc_put(d, lx, ly, jn, fg, bg, double_hz ? CS_ATTR_BOLD : 0u);
 }
 
-/**
- * dc_trace_beam() - Recursively lay out and render all downstream optical stages fed by @beam
- * @d:        Active schematic drawing context (updates `visited[]` and `next_row`, non-NULL)
- * @beam:     Upstream optical beam name to trace (nullable / empty returns immediately)
- * @lx:       Logical column at which the first consumer of @beam should be placed
- * @row_slot: Logical horizontal rail index (`ly = row_slot * 5`) for the primary colinear consumer
- * @depth:    Recursion depth guard (capped at `24` against malformed cyclic `.bench` files)
- *
- * Role:
- *   Finds every unvisited node whose `in_beam` matches @beam, places the primary consumer
- *   (`ci == 0`) colinearly on `row_slot` and any parallel fan-out consumers (`ci > 0`) on freshly
- *   allocated vertical drop rails (`d->next_row++`), and dispatches downstream recursion by class:
- *     - Inline pupil relays (`DM`, `TTM`, `WFE`): Continue colinearly along `use_row`.
- *     - Coronagraph (`CORO`): Science Lyot output (`out_beam`) continues colinearly right; optional
- *       reflective FPM or Lyot-stop pickoff (`out_lowfs`) drops vertically onto a child rail.
- *     - Beamsplitter (`SPLITTER`): Transmitted arm (`out_trans`, `"T"`) continues colinearly right;
- *       reflected arm (`out_refl`, `"R"`) drops vertically from the splitter's midpoint.
- *     - Terminal detectors (`PYRWFS`, `SHWFS`, `ZWFS`, `FPCAM`): Render a 32-bin polychromatic
- *       spectrum sparkline (`cs_draw_spectrum32()`) and `"<flux> ph/fr -> <out_cam>"` telemetry.
- *     - Unconsumed beams (`n_cons == 0`): Render a dimmed `"(beam_name)"` open-port stub.
- *
- * Rationale:
- *   Pre-order depth-first traversal (tracing the horizontal transmitted rail to completion before
- *   allocating `d->next_row++` for reflected/LOWFS arms, or vice versa in tree order) guarantees
- *   monotonic non-overlapping vertical rail indices in `O(N^2)` over `N <= 32` nodes with zero
- *   heap allocation.
- */
-static void dc_trace_beam(dag_draw_t *d, const char *beam, int lx, int row_slot, int depth)
+static void dc_enqueue_fold(dag_draw_t *d, const char *beam, const char *label, int depth)
 {
-    if (beam == NULL || beam[0] == '\0' || depth > 24)
+    if (beam == NULL || beam[0] == '\0' || d->n_folds >= DAG_MAX_FOLDS)
     {
         return;
     }
-
-    int consumers[CACAOSIM_BENCH_MAX_NODES];
-    int n_cons = 0;
-    for (uint32_t i = 0; i < d->app->cfg.n_nodes; i++)
+    for (int i = 0; i < d->n_folds; i++)
     {
-        if (!d->visited[i] && strcmp(d->app->cfg.nodes[i].in_beam, beam) == 0)
+        if (strcmp(d->folds[i].beam, beam) == 0)
         {
-            consumers[n_cons++] = (int) i;
+            return;
         }
     }
+    dag_fold_t *f = &d->folds[d->n_folds++];
+    snprintf(f->beam, sizeof(f->beam), "%s", beam);
+    snprintf(f->label, sizeof(f->label), "%s", (label != NULL) ? label : "");
+    f->depth = depth;
+}
 
-    /* Dangling optical beam with no downstream consumer: draw dimmed open-arm label */
-    if (n_cons == 0)
+/**
+ * dc_draw_sensor_tail() - Draw compact spectrum sparkline & flux readout to the right of a sensor
+ */
+static void dc_draw_sensor_tail(
+    dag_draw_t                *d,
+    const cacaosim_node_cfg_t *nd,
+    int                        nx,
+    int                        ly)
+{
+    const cacaosim_spec_t       *sp    = find_beam_spec(d->app, nd->in_beam);
+    const cacaosim_bench_node_t *an    = find_analyzed_node(d->app, nd->id);
+    int                          avail = d->wrap_w - (nx + 2);
+    int                          sw    = d->wide_spec ? 18 : 12;
+    if (avail < sw)
     {
-        int ly = row_slot * 5;
-        char ubuf[32];
-        snprintf(ubuf, sizeof(ubuf), "(%.20s)", beam);
-        dc_put(d, lx, ly + 1, ubuf, d->pal->fg_dim, d->pal->bg_panel, CS_ATTR_DIM);
-        return;
+        sw = avail;
     }
+    int tail_w = 0;
 
-    for (int ci = 0; ci < n_cons; ci++)
+    if (sp != NULL && sw >= 6)
     {
-        int idx = consumers[ci];
-        if (d->visited[idx])
+        if (!d->measure_only)
         {
-            continue;
-        }
-        d->visited[idx] = 1u;
-
-        /* Primary consumer stays colinear on row_slot; additional consumers drop onto new rails */
-        int use_row = (ci == 0) ? row_slot : d->next_row++;
-        int ly      = use_row * 5;
-        int cur_x   = lx;
-
-        if (ci > 0)
-        {
-            dc_draw_vbranch(d, lx - 3, row_slot * 5 + 2, ly, beam);
-            cur_x = lx + 1;
-        }
-
-        const cacaosim_node_cfg_t *nd = &d->app->cfg.nodes[idx];
-        char                       spec[40];
-        char                       tip[96];
-        node_short_spec(&d->app->cfg, nd, spec, sizeof(spec));
-        snprintf(tip, sizeof(tip), "Click to inspect [%s.%s] (in=%s)", node_badge(nd), nd->id,
-                 nd->in_beam);
-
-        int bw = dc_draw_node_chip(d, cur_x, ly, idx + 1, node_badge(nd), nd->id, spec,
-                                   node_color(nd, d->pal), tip);
-        int nx = cur_x + bw;
-
-        if (nd->kind == CACAOSIM_NODE_DM || nd->kind == CACAOSIM_NODE_WFE ||
-            nd->kind == CACAOSIM_NODE_ADC || nd->kind == CACAOSIM_NODE_OPTIC)
-        {
-            dc_draw_harrow(d, nx, ly, nd->out_beam, d->pal->fg_conn);
-            dc_trace_beam(d, nd->out_beam, nx + 6, use_row, depth + 1);
-        }
-        else if (nd->kind == CACAOSIM_NODE_CORO)
-        {
-            /* Coronagraph: transmitted post-Lyot science beam right, reflective LOWFS arm down */
-            dc_draw_harrow(d, nx, ly, nd->out_beam, d->pal->fg_conn);
-            dc_trace_beam(d, nd->out_beam, nx + 6, use_row, depth + 1);
-            if (nd->out_lowfs[0] != '\0')
-            {
-                int  lrow = d->next_row++;
-                char llbl[24];
-                if (nd->coro.lowfs_mode == CACAOSIM_LOWFS_LYOT_REFL)
-                {
-                    snprintf(llbl, sizeof(llbl), "lowfs:Lyot");
-                }
-                else
-                {
-                    float ap = (nd->coro.lowfs_pup_diam > 0.0f) ? nd->coro.lowfs_pup_diam : 1.0f;
-                    snprintf(llbl, sizeof(llbl), "FPM(%.2fD)", ap);
-                }
-                dc_draw_vbranch(d, cur_x + bw / 2, ly + 4, lrow * 5, llbl);
-                dc_trace_beam(d, nd->out_lowfs, cur_x + bw / 2 + 4, lrow, depth + 1);
-            }
-        }
-        else if (nd->kind == CACAOSIM_NODE_SPLITTER)
-        {
-            /* Beamsplitter: transmitted (T) arm continues right, reflected (R) arm folds down */
-            if (nd->out_trans[0] != '\0')
-            {
-                dc_draw_harrow(d, nx, ly, "T", d->pal->fg_conn);
-                dc_trace_beam(d, nd->out_trans, nx + 6, use_row, depth + 1);
-            }
-            if (nd->out_refl[0] != '\0')
-            {
-                int rrow = d->next_row++;
-                dc_draw_vbranch(d, cur_x + bw / 2, ly + 4, rrow * 5, "R");
-                dc_trace_beam(d, nd->out_refl, cur_x + bw / 2 + 4, rrow, depth + 1);
-            }
-        }
-        else
-        {
-            /* Terminal sensor: draw incoming spectrum sparkline + live flux/shm readout */
-            const cacaosim_spec_t       *sp  = find_beam_spec(d->app, nd->in_beam);
-            const cacaosim_bench_node_t *an  = find_analyzed_node(d->app, nd->id);
-            int                          sw  = d->wide_spec ? 24 : 14;
-            int                          spx = d->vx + (nx + 1 - d->app->schem_scroll_x);
-            int                          spy = d->vy + (ly + 1 - d->app->schem_scroll_y);
-
-            if (!d->measure_only && sp != NULL && spy >= d->vy && spy < d->vy + d->vh &&
-                spx >= d->vx && spx + sw <= d->vx + d->vw)
+            int spx = d->vx + (nx + 1 - d->app->schem_scroll_x);
+            int spy = d->vy + (ly - d->app->schem_scroll_y);
+            if (spy >= d->vy && spy < d->vy + d->vh && spx >= d->vx && spx + sw <= d->vx + d->vw)
             {
                 cs_draw_spectrum32(&d->app->scr, spx, spy, sw, sp, d->app->opts.theme,
                                    d->pal->bg_panel);
             }
-            if (an != NULL)
+        }
+        if (sw > tail_w)
+        {
+            tail_w = sw;
+        }
+    }
+    if (an != NULL && avail >= 4)
+    {
+        char fstr[20], info[56];
+        fmt_flux_compact(an->eff_flux_ph, fstr, sizeof(fstr));
+        if (avail >= 18)
+        {
+            snprintf(info, sizeof(info), "%s->%s", fstr, nd->out_cam);
+            if ((int) strlen(info) > avail)
             {
-                char fstr[24], info[64];
-                fmt_flux_compact(an->eff_flux_ph, fstr, sizeof(fstr));
-                snprintf(info, sizeof(info), "%s ph/fr -> %s", fstr, nd->out_cam);
-                dc_put(d, nx + 1, ly + 2, info, d->pal->fg_stream, d->pal->bg_panel, 0u);
+                info[avail] = '\0';
             }
         }
+        else if (avail >= (int) strlen(fstr) + 3)
+        {
+            snprintf(info, sizeof(info), "%s ph", fstr);
+        }
+        else
+        {
+            snprintf(info, sizeof(info), "%.*s", avail, fstr);
+        }
+        dc_put(d, nx + 1, ly + 1, info, d->pal->fg_stream, d->pal->bg_panel, 0u);
+        int il = (int) strlen(info);
+        if (il > tail_w)
+        {
+            tail_w = il;
+        }
+    }
+    if (tail_w > 0)
+    {
+        occ_mark(d, nx + 1, nx + tail_w, ly, ly + 1);
     }
 }
 
 /**
- * cs_render_dag_canvas() - Auto-scroll and render the interactive 2D optical bench schematic
- * @app:          Master TUI application state (non-NULL)
- * @x:            Canvas left terminal column (0-based, inside pane border)
- * @y:            Canvas top terminal row (0-based, inside pane border)
- * @w:            Canvas width in columns (`< 8` returns early)
- * @h:            Canvas height in rows (`< 4` returns early)
- * @wide_spectra: Non-zero to draw 24-column spectral sparklines (used in wide panes / `F3`);
- *                0 for compact 14-column sparklines
- *
- * Role:
- *   Renders the complete 2D optical DAG inside both `F2:BUILDER` (top-right pane) and
- *   `F3:SCHEMATIC` (full-width upper pane):
- *     1. Displays a prominent red `[!] DAG WIRING WARNING` banner at the top of the canvas if
- *        `!app->dag_valid`.
- *     2. When keyboard focus is outside `CS_FOCUS_SCHEM`, executes a dry-run `measure_only = 1`
- *        pass to locate the selected node's logical coordinates and adjusts `schem_scroll_x` /
- *        `schem_scroll_y` with trailing lookahead (`+28` cols, `+9` rows) so both the chip and its
- *        downstream arrow/spectrum remain framed.
- *     3. Executes the live draw pass from `[TEL]` root beam (`b_pup`) through `dc_trace_beam()`,
- *        then renders any disconnected/unwired nodes (`!d.visited[i]`) below the main tree in
- *        `fg_error` red so broken elements never vanish and can be clicked and rewired via `w`.
- *
- * Rationale:
- *   Sharing a single parameterized canvas engine across `F2:BUILDER` and `F3:SCHEMATIC` guarantees
- *   identical topology visualization and mouse hit-testing everywhere, while rendering orphaned
- *   nodes explicitly at the bottom prevents hand-edited `.bench` typos from hiding elements from
- *   the GUI.
+ * dc_draw_tap_sensor() - Render a compact 1-row side-tap diagnostic sensor beneath a beam arrow
+ */
+static int dc_draw_tap_sensor(
+    dag_draw_t *d,
+    int         node_idx,
+    int         drop_x,
+    int         ty,
+    int         is_last)
+{
+    const cacaosim_node_cfg_t *nd   = &d->app->cfg.nodes[node_idx];
+    int                        sel  = (d->app->sel_item == node_idx + 1);
+    cs_tui_rgb_t               bg   = sel ? d->pal->bg_selected : d->pal->bg_panel;
+    cs_tui_rgb_t               acc  = node_color(nd, d->pal);
+    const char                *conn = is_last
+                                          ? (d->app->scr.ascii_only ? "`>" : "\xe2\x95\xb0\xe2\x96\xb6")
+                                          : (d->app->scr.ascii_only ? "|>" : "\xe2\x94\x9c\xe2\x96\xb6");
+    char                       spec[32], fstr[20];
+    node_short_spec(&d->app->cfg, nd, d->app->scr.ascii_only, spec, sizeof(spec));
+    const cacaosim_bench_node_t *an = find_analyzed_node(d->app, nd->id);
+    if (an != NULL)
+    {
+        fmt_flux_compact(an->eff_flux_ph, fstr, sizeof(fstr));
+    }
+    else
+    {
+        fstr[0] = '\0';
+    }
+
+    char head[40];
+    snprintf(head, sizeof(head), "%s:%s", node_badge(nd), nd->id);
+    int hlen  = utf8_cols(head);
+    int slen  = utf8_cols(spec);
+    int flen  = (fstr[0] != '\0') ? (1 + (int) strlen(fstr)) : 0;
+    int avail = d->wrap_w - (drop_x + 3);
+    if (avail < hlen)
+    {
+        avail = hlen;
+    }
+    /* Progressively elide trailing sparkline / spec detail so tap never clips right border */
+    int show_sp   = 0;
+    int show_flux = (fstr[0] != '\0');
+    int sw        = d->wide_spec ? 10 : 8;
+    if (hlen + 1 + slen + flen > avail)
+    {
+        /* Drop rate suffix from spec (e.g. "256 1.65u 100Hz" -> "256 1.65u") to keep flux */
+        char *sp2 = strrchr(spec, ' ');
+        if (sp2 != NULL && hlen + 1 + (int) (sp2 - spec) + flen <= avail)
+        {
+            *sp2 = '\0';
+            slen = utf8_cols(spec);
+        }
+        else if (hlen + flen <= avail)
+        {
+            spec[0] = '\0';
+            slen    = 0;
+        }
+        else
+        {
+            show_flux = 0;
+            flen      = 0;
+            if (hlen + 1 + slen > avail)
+            {
+                spec[0] = '\0';
+                slen    = 0;
+            }
+        }
+    }
+    int used_w = hlen + (slen > 0 ? (1 + slen) : 0) + flen;
+    if (used_w + 1 + sw <= avail)
+    {
+        show_sp = 1;
+        used_w += 1 + sw;
+    }
+    int total_w = 2 + used_w;
+
+    if (sel)
+    {
+        d->sel_found = 1;
+        d->sel_lx    = drop_x;
+        d->sel_ly    = ty;
+        d->sel_bw    = total_w;
+        d->sel_bh    = 1;
+    }
+    occ_mark(d, drop_x, drop_x + total_w - 1, ty, ty);
+    if (d->measure_only)
+    {
+        return total_w;
+    }
+
+    dc_put(d, drop_x, ty, conn, d->pal->fg_conn, d->pal->bg_panel, 0u);
+    int cx = drop_x + 2;
+    dc_put(d, cx, ty, head, sel ? d->pal->fg_bright : acc, bg, CS_ATTR_BOLD);
+    cx += hlen;
+    if (slen > 0)
+    {
+        dc_put(d, cx, ty, " ", d->pal->fg_text, bg, 0u);
+        cx++;
+        dc_put(d, cx, ty, spec, sel ? d->pal->fg_text : d->pal->fg_muted, bg, 0u);
+        cx += slen;
+    }
+    if (show_flux)
+    {
+        dc_put(d, cx, ty, " ", d->pal->fg_text, bg, 0u);
+        cx++;
+        dc_put(d, cx, ty, fstr, d->pal->fg_stream, bg, 0u);
+        cx += (int) strlen(fstr);
+    }
+    if (show_sp)
+    {
+        const cacaosim_spec_t *sp = find_beam_spec(d->app, nd->in_beam);
+        if (sp != NULL)
+        {
+            int spx = d->vx + (cx + 1 - d->app->schem_scroll_x);
+            int spy = d->vy + (ty - d->app->schem_scroll_y);
+            if (spy >= d->vy && spy < d->vy + d->vh && spx >= d->vx && spx + sw <= d->vx + d->vw)
+            {
+                cs_draw_spectrum32(&d->app->scr, spx, spy, sw, sp, d->app->opts.theme, bg);
+            }
+        }
+    }
+
+    /* Register 1-row clickable hit box clipped to viewport */
+    int sx = d->vx + (drop_x + 2 - d->app->schem_scroll_x);
+    int sy = d->vy + (ty - d->app->schem_scroll_y);
+    int x0 = (sx < d->vx) ? d->vx : sx;
+    int x1 = (sx + total_w - 2 > d->vx + d->vw) ? (d->vx + d->vw) : (sx + total_w - 2);
+    if (sy >= d->vy && sy < d->vy + d->vh && x1 > x0)
+    {
+        char tip[96];
+        snprintf(tip, sizeof(tip), "Click to inspect [%s.%s] (tap on %s -> %s)", node_badge(nd),
+                 nd->id, nd->in_beam, nd->out_cam);
+        cs_tui_add_hit(d->app, CS_HIT_SCHEM_NODE, node_idx + 1, x0, sy, x1 - x0, 1, tip);
+    }
+    return total_w;
+}
+
+static int dc_collect_consumers(
+    const dag_draw_t *d,
+    const char       *beam,
+    int              *out_cons,
+    int               max_cons)
+{
+    int n_cons = 0;
+    if (beam == NULL || beam[0] == '\0')
+    {
+        return 0;
+    }
+    for (uint32_t i = 0; i < d->app->cfg.n_nodes && n_cons < max_cons; i++)
+    {
+        if (!d->visited[i] && strcmp(d->app->cfg.nodes[i].in_beam, beam) == 0)
+        {
+            out_cons[n_cons++] = (int) i;
+        }
+    }
+    /* Promote the first non-leaf optical relay/splitter/coro to index 0 so the main trunk stays
+     * horizontal and leaf diagnostic monitor cameras branch cleanly as 1-row side-taps */
+    if (n_cons > 1 && is_leaf_sensor_kind(d->app->cfg.nodes[out_cons[0]].kind))
+    {
+        for (int k = 1; k < n_cons; k++)
+        {
+            if (!is_leaf_sensor_kind(d->app->cfg.nodes[out_cons[k]].kind))
+            {
+                int main_idx = out_cons[k];
+                for (int j = k; j > 0; j--)
+                {
+                    out_cons[j] = out_cons[j - 1];
+                }
+                out_cons[0] = main_idx;
+                break;
+            }
+        }
+    }
+    return n_cons;
+}
+
+static void dc_layout_band(
+    dag_draw_t *d,
+    const char *start_beam,
+    int         start_x,
+    int         cur_y,
+    int         has_in_arrow,
+    int         depth)
+{
+    if (start_beam == NULL || start_beam[0] == '\0' || depth > 24)
+    {
+        return;
+    }
+
+    dag_local_br_t local[DAG_MAX_LOCAL];
+    int            n_local = 0;
+
+    const char *cur_beam      = start_beam;
+    int         cur_x         = start_x;
+    int         in_arrow_x    = has_in_arrow ? (start_x - 3) : -1;
+    int         nodes_on_band = 0;
+
+    while (cur_beam != NULL && cur_beam[0] != '\0')
+    {
+        int consumers[CACAOSIM_BENCH_MAX_NODES];
+        int n_cons = dc_collect_consumers(d, cur_beam, consumers, CACAOSIM_BENCH_MAX_NODES);
+
+        if (n_cons == 0)
+        {
+            char ubuf[28];
+            snprintf(ubuf, sizeof(ubuf), "(%.18s)", cur_beam);
+            dc_put(d, cur_x, cur_y + 1, ubuf, d->pal->fg_dim, d->pal->bg_panel, CS_ATTR_DIM);
+            occ_mark(d, cur_x, cur_x + (int) strlen(ubuf) - 1, cur_y + 1, cur_y + 1);
+            break;
+        }
+
+        int                        pidx  = consumers[0];
+        const cacaosim_node_cfg_t *pnd   = &d->app->cfg.nodes[pidx];
+        int                        pleaf = is_leaf_sensor_kind(pnd->kind);
+        char                       pspec[40], ptip[96];
+        node_short_spec(&d->app->cfg, pnd, d->app->scr.ascii_only, pspec, sizeof(pspec));
+        snprintf(ptip, sizeof(ptip), "Click to inspect [%s.%s] (in=%s)", node_badge(pnd), pnd->id,
+                 pnd->in_beam);
+
+        /* Record secondary consumers (side-tap monitors or extra fan-out branches) */
+        if (n_cons > 1 && in_arrow_x >= 0)
+        {
+            int tap_drop_x = in_arrow_x + 1;
+            int added_tap  = 0;
+            for (int ci = 1; ci < n_cons && n_local < DAG_MAX_LOCAL; ci++)
+            {
+                int                        cidx = consumers[ci];
+                const cacaosim_node_cfg_t *cnd  = &d->app->cfg.nodes[cidx];
+                if (!pleaf && is_leaf_sensor_kind(cnd->kind))
+                {
+                    dag_local_br_t *lb = &local[n_local++];
+                    memset(lb, 0, sizeof(*lb));
+                    snprintf(lb->beam, sizeof(lb->beam), "%s", cur_beam);
+                    lb->drop_x   = tap_drop_x;
+                    lb->stem_y0  = cur_y + 2;
+                    lb->parent_y = cur_y + 3;
+                    lb->patch_y  = cur_y + 1;
+                    lb->is_tap   = 1;
+                    lb->tap_idx  = cidx;
+                    lb->depth    = depth;
+                    d->visited[cidx] = 1u;
+                    added_tap        = 1;
+                }
+                else
+                {
+                    dag_local_br_t *lb = &local[n_local++];
+                    memset(lb, 0, sizeof(*lb));
+                    snprintf(lb->beam, sizeof(lb->beam), "%s", cur_beam);
+                    lb->drop_x   = tap_drop_x;
+                    lb->stem_y0  = cur_y + 2;
+                    lb->parent_y = cur_y + 3;
+                    lb->patch_y  = cur_y + 1;
+                    lb->is_tap   = 0;
+                    lb->depth    = depth;
+                    added_tap    = 1;
+                    break;
+                }
+            }
+            if (added_tap)
+            {
+                dc_patch_junction(d, tap_drop_x, cur_y + 1, 0, d->pal->fg_conn, d->pal->bg_panel);
+            }
+        }
+
+        d->visited[pidx] = 1u;
+        int bw = dc_draw_node_chip(d, cur_x, cur_y, pidx + 1, node_badge(pnd), pnd->id, pspec,
+                                   node_color(pnd, d->pal), ptip);
+        int nx = cur_x + bw;
+        nodes_on_band++;
+
+        /* Queue vertical downward arms (Splitter R arm / Coronagraph LOWFS arm) */
+        if (pnd->kind == CACAOSIM_NODE_SPLITTER && pnd->out_refl[0] != '\0' &&
+            n_local < DAG_MAX_LOCAL)
+        {
+            dag_local_br_t *lb = &local[n_local++];
+            memset(lb, 0, sizeof(*lb));
+            snprintf(lb->beam, sizeof(lb->beam), "%s", pnd->out_refl);
+            snprintf(lb->label, sizeof(lb->label), "R");
+            lb->drop_x    = cur_x + bw / 2;
+            lb->stem_y0   = cur_y + 3;
+            lb->parent_y  = cur_y + 3;
+            lb->patch_y   = cur_y + 2;
+            lb->patch_sel = (d->app->sel_item == pidx + 1);
+            lb->depth     = depth;
+        }
+        else if (pnd->kind == CACAOSIM_NODE_CORO && pnd->out_lowfs[0] != '\0' &&
+                 n_local < DAG_MAX_LOCAL)
+        {
+            dag_local_br_t *lb = &local[n_local++];
+            memset(lb, 0, sizeof(*lb));
+            snprintf(lb->beam, sizeof(lb->beam), "%s", pnd->out_lowfs);
+            snprintf(lb->label, sizeof(lb->label),
+                     (pnd->coro.lowfs_mode == CACAOSIM_LOWFS_LYOT_REFL) ? "Lyot" : "FPM");
+            lb->drop_x    = cur_x + bw / 2;
+            lb->stem_y0   = cur_y + 3;
+            lb->parent_y  = cur_y + 3;
+            lb->patch_y   = cur_y + 2;
+            lb->patch_sel = (d->app->sel_item == pidx + 1);
+            lb->depth     = depth;
+        }
+
+        /* Determine horizontal continuation beam */
+        const char *next_beam = NULL;
+        const char *arm_tag   = "";
+        if (pnd->kind == CACAOSIM_NODE_DM || pnd->kind == CACAOSIM_NODE_WFE ||
+            pnd->kind == CACAOSIM_NODE_ADC || pnd->kind == CACAOSIM_NODE_OPTIC ||
+            pnd->kind == CACAOSIM_NODE_CORO)
+        {
+            next_beam = pnd->out_beam;
+        }
+        else if (pnd->kind == CACAOSIM_NODE_SPLITTER)
+        {
+            next_beam = pnd->out_trans;
+            arm_tag   = "T";
+        }
+        else
+        {
+            dc_draw_sensor_tail(d, pnd, nx, cur_y);
+            break;
+        }
+
+        if (next_beam == NULL || next_beam[0] == '\0')
+        {
+            break;
+        }
+
+        /* Peek next primary consumer to decide whether to continue right or fold cleanly */
+        int ncons[CACAOSIM_BENCH_MAX_NODES];
+        int nn = dc_collect_consumers(d, next_beam, ncons, CACAOSIM_BENCH_MAX_NODES);
+        if (nn == 0)
+        {
+            dc_draw_harrow(d, nx, cur_y, arm_tag, d->pal->fg_conn);
+            cur_x      = nx + 3;
+            in_arrow_x = nx;
+            cur_beam   = next_beam;
+            continue;
+        }
+
+        const cacaosim_node_cfg_t *nnd = &d->app->cfg.nodes[ncons[0]];
+        char                       nspec[40];
+        node_short_spec(&d->app->cfg, nnd, d->app->scr.ascii_only, nspec, sizeof(nspec));
+        int nbw   = dc_chip_width(node_badge(nnd), nnd->id, nspec);
+        int nneed = nbw + (is_leaf_sensor_kind(nnd->kind) ? 14 : 3);
+
+        if (nodes_on_band >= 1 && (nx + 3 + nneed > d->wrap_w))
+        {
+            /* Viewport-aware stage fold: mark compact exit stub and queue left-aligned band */
+            const char *fstub = d->app->scr.ascii_only ? "->v" : "\xe2\x94\x80\xe2\x96\xb6\xe2\x86\xb4";
+            dc_put(d, nx, cur_y + 1, fstub, d->pal->fg_accent, d->pal->bg_panel, CS_ATTR_BOLD);
+            int fw  = 3;
+            int rem = d->wrap_w - (nx + 4);
+            if (rem >= 4)
+            {
+                char        bl[16];
+                const char *bn = (strncmp(next_beam, "b_", 2) == 0 && (int) strlen(next_beam) > rem)
+                                     ? (next_beam + 2)
+                                     : next_beam;
+                snprintf(bl, sizeof(bl), "%.*s", (rem > 12) ? 12 : rem, bn);
+                dc_put(d, nx + 3, cur_y + 1, bl, d->pal->fg_dim, d->pal->bg_panel, 0u);
+                fw += (int) strlen(bl);
+            }
+            occ_mark(d, nx, nx + fw - 1, cur_y + 1, cur_y + 1);
+            dc_enqueue_fold(d, next_beam, arm_tag, depth + 1);
+            break;
+        }
+
+        dc_draw_harrow(d, nx, cur_y, arm_tag, d->pal->fg_conn);
+        cur_x      = nx + 3;
+        in_arrow_x = nx;
+        cur_beam   = next_beam;
+    }
+
+    /* Render local branches in right-to-left order with 2D skyline occupancy packing so upstream
+     * vertical stems never collide with downstream branches and non-overlapping arms share rows */
+    int bi = n_local - 1;
+    while (bi >= 0)
+    {
+        if (local[bi].is_tap)
+        {
+            /* Gather contiguous group of 1-row side-tap sensors sharing the same drop_x */
+            int g_end   = bi;
+            int g_start = bi;
+            while (g_start > 0 && local[g_start - 1].is_tap &&
+                   local[g_start - 1].drop_x == local[g_end].drop_x)
+            {
+                g_start--;
+            }
+            int n_taps = g_end - g_start + 1;
+            int drop_x = local[g_start].drop_x;
+            int max_tw = 28;
+            for (int t = g_start; t <= g_end; t++)
+            {
+                const cacaosim_node_cfg_t *tnd = &d->app->cfg.nodes[local[t].tap_idx];
+                char                       tsp[32];
+                node_short_spec(&d->app->cfg, tnd, d->app->scr.ascii_only, tsp, sizeof(tsp));
+                int tw = 2 + utf8_cols(node_badge(tnd)) + 1 + utf8_cols(tnd->id) + 1 +
+                         utf8_cols(tsp) + 8;
+                if (tw > max_tw)
+                {
+                    max_tw = tw;
+                }
+            }
+            int est_x1 = drop_x + max_tw - 1;
+            if (est_x1 >= d->wrap_w)
+            {
+                est_x1 = d->wrap_w - 1;
+            }
+            int ty = occ_find_row(d, drop_x, local[g_start].stem_y0, local[g_start].parent_y,
+                                  drop_x, est_x1, n_taps);
+            const char *vt = d->app->scr.ascii_only ? "|" : "\xe2\x94\x82";
+            for (int ry = local[g_start].stem_y0; ry < ty; ry++)
+            {
+                dc_put(d, drop_x, ry, vt, d->pal->fg_conn, d->pal->bg_panel, 0u);
+                occ_mark(d, drop_x, drop_x, ry, ry);
+            }
+            for (int t = g_start; t <= g_end; t++)
+            {
+                dc_draw_tap_sensor(d, local[t].tap_idx, drop_x, ty + (t - g_start), t == g_end);
+            }
+            bi = g_start - 1;
+            continue;
+        }
+
+        const dag_local_br_t *br = &local[bi];
+        bi--;
+
+        int ccons[CACAOSIM_BENCH_MAX_NODES];
+        int nc = dc_collect_consumers(d, br->beam, ccons, CACAOSIM_BENCH_MAX_NODES);
+        if (nc == 0)
+        {
+            continue;
+        }
+
+        const cacaosim_node_cfg_t *cnd = &d->app->cfg.nodes[ccons[0]];
+        char                       cspec[40];
+        node_short_spec(&d->app->cfg, cnd, d->app->scr.ascii_only, cspec, sizeof(cspec));
+        int cbw     = dc_chip_width(node_badge(cnd), cnd->id, cspec);
+        int lbl_len = (int) strlen(br->label);
+        int elbow_w = (lbl_len <= 1) ? 3 : (lbl_len + 2);
+        int child_x = br->drop_x + elbow_w;
+        int cneed   = cbw + (is_leaf_sensor_kind(cnd->kind) ? 8 : 10);
+
+        /* Patch parent border junction */
+        if (br->patch_y >= 0)
+        {
+            cs_tui_rgb_t jfg = br->patch_sel ? d->pal->fg_bright : d->pal->fg_conn;
+            cs_tui_rgb_t jbg = br->patch_sel ? d->pal->bg_selected : d->pal->bg_panel_alt;
+            if (br->patch_y == cur_y + 1)
+            {
+                jbg = d->pal->bg_panel;
+            }
+            dc_patch_junction(d, br->drop_x, br->patch_y, br->patch_sel, jfg, jbg);
+        }
+
+        /* Fold branch to left-aligned band when too close to right edge */
+        if (child_x + cneed > d->wrap_w && br->drop_x > 16)
+        {
+            char ftag[24];
+            if (br->label[0] != '\0')
+            {
+                snprintf(ftag, sizeof(ftag), "%s%.4s",
+                         d->app->scr.ascii_only ? "`v" : "\xe2\x95\xb0\xe2\x86\xb4", br->label);
+            }
+            else
+            {
+                snprintf(ftag, sizeof(ftag), "%s",
+                         d->app->scr.ascii_only ? "`v" : "\xe2\x95\xb0\xe2\x86\xb4");
+            }
+            int fy = occ_find_row(d, br->drop_x, br->stem_y0, br->parent_y, br->drop_x,
+                                  br->drop_x + utf8_cols(ftag) - 1, 1);
+            const char *vt = d->app->scr.ascii_only ? "|" : "\xe2\x94\x82";
+            for (int ry = br->stem_y0; ry < fy; ry++)
+            {
+                dc_put(d, br->drop_x, ry, vt, d->pal->fg_conn, d->pal->bg_panel, 0u);
+                occ_mark(d, br->drop_x, br->drop_x, ry, ry);
+            }
+            dc_put(d, br->drop_x, fy, ftag, d->pal->fg_accent, d->pal->bg_panel, CS_ATTR_BOLD);
+            occ_mark(d, br->drop_x, br->drop_x + utf8_cols(ftag) - 1, fy, fy);
+            dc_enqueue_fold(d, br->beam, br->label, br->depth + 1);
+            continue;
+        }
+
+        int est_x1 = child_x + cbw + 10;
+        if (est_x1 >= d->wrap_w)
+        {
+            est_x1 = d->wrap_w - 1;
+        }
+        int cy = occ_find_row(d, br->drop_x, br->stem_y0, br->parent_y, child_x, est_x1, 3);
+
+        const char *vt  = d->app->scr.ascii_only ? "|" : "\xe2\x94\x82";
+        const char *cbl = d->app->scr.ascii_only ? "`" : "\xe2\x95\xb0";
+        const char *hz  = d->app->scr.ascii_only ? "-" : "\xe2\x94\x80";
+        const char *arr = d->app->scr.ascii_only ? ">" : "\xe2\x96\xb6";
+
+        for (int ry = br->stem_y0; ry <= cy; ry++)
+        {
+            dc_put(d, br->drop_x, ry, vt, d->pal->fg_conn, d->pal->bg_panel, 0u);
+            occ_mark(d, br->drop_x, br->drop_x, ry, ry);
+        }
+        if (br->label[0] != '\0')
+        {
+            dc_put(d, br->drop_x + 1, cy, br->label, d->pal->fg_warn, d->pal->bg_panel, 0u);
+        }
+        dc_put(d, br->drop_x, cy + 1, cbl, d->pal->fg_conn, d->pal->bg_panel, 0u);
+        for (int k = 1; k < elbow_w - 1; k++)
+        {
+            dc_put(d, br->drop_x + k, cy + 1, hz, d->pal->fg_conn, d->pal->bg_panel, 0u);
+        }
+        dc_put(d, br->drop_x + elbow_w - 1, cy + 1, arr, d->pal->fg_conn, d->pal->bg_panel,
+               CS_ATTR_BOLD);
+        occ_mark(d, br->drop_x, child_x - 1, cy, cy + 1);
+
+        dc_layout_band(d, br->beam, child_x, cy, 1, br->depth + 1);
+    }
+}
+
+static void dc_run_layout(dag_draw_t *d)
+{
+    char tel_sub[40], hz_s[16];
+    fmt_hz_compact((d->app->cfg.master_hz > 0.0f) ? d->app->cfg.master_hz : 2000.0f, hz_s,
+                   sizeof(hz_s));
+    snprintf(tel_sub, sizeof(tel_sub), "%.1fm V%.1f %s", d->app->cfg.tel_diam_m,
+             d->app->cfg.star_mag, hz_s);
+    const char *root_beam = d->app->cfg.out_beam[0] ? d->app->cfg.out_beam : "b_pup";
+
+    int bw = dc_draw_node_chip(
+        d, 1, 0, 0, "TEL", d->app->cfg.name[0] ? d->app->cfg.name : "bench", tel_sub,
+        d->pal->fg_title, "Click to inspect [bench] telescope, pupil & guide star");
+    dc_draw_harrow(d, 1 + bw, 0, "", d->pal->fg_conn);
+    dc_layout_band(d, root_beam, 1 + bw + 3, 0, 1, 0);
+
+    /* Drain viewport-folded optical bands, packing short terminal stubs side-by-side */
+    int fold_ys[DAG_MAX_FOLDS];
+    int fold_xends[DAG_MAX_FOLDS];
+    int n_frows = 0;
+    for (int fi = 0; fi < d->n_folds; fi++)
+    {
+        int ccons[CACAOSIM_BENCH_MAX_NODES];
+        int nc = dc_collect_consumers(d, d->folds[fi].beam, ccons, CACAOSIM_BENCH_MAX_NODES);
+        if (nc == 0)
+        {
+            continue;
+        }
+        const char *bn = d->folds[fi].beam;
+        if (strncmp(bn, "b_", 2) == 0 && strlen(bn) > 8u)
+        {
+            bn += 2;
+        }
+        char lead[32];
+        if (d->folds[fi].label[0] != '\0')
+        {
+            snprintf(lead, sizeof(lead), "%s%.4s:%.8s",
+                     d->app->scr.ascii_only ? ">" : "\xe2\x86\xb3", d->folds[fi].label, bn);
+        }
+        else
+        {
+            snprintf(lead, sizeof(lead), "%s%.10s",
+                     d->app->scr.ascii_only ? ">" : "\xe2\x86\xb3", bn);
+        }
+        int lcols = utf8_cols(lead);
+
+        /* Pack single terminal sensor folds side-by-side onto any earlier fold band with room */
+        const cacaosim_node_cfg_t *fnd           = &d->app->cfg.nodes[ccons[0]];
+        int                        is_short_leaf = (nc == 1 && is_leaf_sensor_kind(fnd->kind));
+        int                        est_w         = 0;
+        if (is_short_leaf)
+        {
+            char fsp[40];
+            node_short_spec(&d->app->cfg, fnd, d->app->scr.ascii_only, fsp, sizeof(fsp));
+            est_w = lcols + 3 + dc_chip_width(node_badge(fnd), fnd->id, fsp) + 20;
+        }
+
+        int band_x = 1;
+        int band_y = d->max_y + 1;
+        int packed_slot = -1;
+        if (is_short_leaf)
+        {
+            for (int sr = 0; sr < n_frows; sr++)
+            {
+                int cx = fold_xends[sr] + 3;
+                if (cx + est_w <= d->wrap_w &&
+                    occ_is_free(d, cx, d->wrap_w - 1, fold_ys[sr], fold_ys[sr] + 2))
+                {
+                    band_x      = cx;
+                    band_y      = fold_ys[sr];
+                    packed_slot = sr;
+                    break;
+                }
+            }
+        }
+        if (band_y + 3 > DAG_MAX_ROWS)
+        {
+            break;
+        }
+
+        int before_max_y = d->max_y;
+        dc_put(d, band_x, band_y + 1, lead, d->pal->fg_accent, d->pal->bg_panel, CS_ATTR_BOLD);
+        dc_draw_harrow(d, band_x + lcols, band_y, "", d->pal->fg_conn);
+        occ_mark(d, band_x, band_x + lcols + 2, band_y + 1, band_y + 1);
+        dc_layout_band(d, d->folds[fi].beam, band_x + lcols + 3, band_y, 1, d->folds[fi].depth);
+
+        /* Record/update rightmost occupied column on band_y if it remained a 3-row strip */
+        if (d->max_y <= ((before_max_y > band_y + 2) ? before_max_y : (band_y + 2)))
+        {
+            int row_end = band_x + lcols + 3;
+            for (int xscan = d->wrap_w - 1; xscan >= row_end; xscan--)
+            {
+                if (!occ_is_free(d, xscan, xscan, band_y, band_y + 2))
+                {
+                    row_end = xscan + 1;
+                    break;
+                }
+            }
+            if (packed_slot >= 0)
+            {
+                fold_xends[packed_slot] = row_end;
+            }
+            else if (n_frows < DAG_MAX_FOLDS)
+            {
+                fold_ys[n_frows]    = band_y;
+                fold_xends[n_frows] = row_end;
+                n_frows++;
+            }
+        }
+    }
+
+    /* Pack any disconnected/unwired nodes horizontally below main tree so user can click & wire */
+    int ux = 1;
+    int uy = -1;
+    for (uint32_t i = 0; i < d->app->cfg.n_nodes; i++)
+    {
+        if (!d->visited[i])
+        {
+            const cacaosim_node_cfg_t *nd = &d->app->cfg.nodes[i];
+            char                       sub[40];
+            snprintf(sub, sizeof(sub), "UNWIRED %s", nd->in_beam);
+            int ubw = dc_chip_width(node_badge(nd), nd->id, sub);
+            if (uy < 0)
+            {
+                uy = d->max_y + 1;
+            }
+            else if (ux + ubw > d->wrap_w && ux > 1)
+            {
+                ux = 1;
+                uy = d->max_y + 1;
+            }
+            if (uy + 3 > DAG_MAX_ROWS)
+            {
+                break;
+            }
+            dc_draw_node_chip(d, ux, uy, (int) i + 1, node_badge(nd), nd->id, sub, d->pal->fg_error,
+                              "Unwired optical element -- press 'w' to connect");
+            ux += ubw + 2;
+        }
+    }
+}
+
+int cs_measure_dag_height(cs_tui_app_t *app, int w, int wide_spectra)
+{
+    if (app == NULL || w < 8)
+    {
+        return 3;
+    }
+    dag_draw_t md;
+    memset(&md, 0, sizeof(md));
+    md.app          = app;
+    md.pal          = cs_tui_get_palette(app->opts.theme);
+    md.vw           = w;
+    md.vh           = DAG_MAX_ROWS;
+    md.wrap_w       = (w >= 56) ? w : 56;
+    md.wide_spec    = wide_spectra;
+    md.measure_only = 1;
+    dc_run_layout(&md);
+    int rows = md.max_y + 1 + (!app->dag_valid ? 1 : 0);
+    return (rows < 3) ? 3 : rows;
+}
+
+/**
+ * cs_render_dag_canvas() - Auto-scroll and render the compact 2D optical bench schematic
  */
 void cs_render_dag_canvas(
     cs_tui_app_t *app,
@@ -1147,7 +1892,7 @@ void cs_render_dag_canvas(
     int           h,
     int           wide_spectra)
 {
-    if (w < 8 || h < 4)
+    if (w < 8 || h < 3)
     {
         return;
     }
@@ -1165,13 +1910,9 @@ void cs_render_dag_canvas(
         ch--;
     }
 
-    char tel_sub[40];
-    snprintf(tel_sub, sizeof(tel_sub), "%.1fm mV=%.1f %.0fHz", app->cfg.tel_diam_m,
-             app->cfg.star_mag, app->cfg.master_hz);
-    const char *root_beam = app->cfg.out_beam[0] ? app->cfg.out_beam : "b_pup";
+    int wrap_w = (w >= 56) ? w : 56;
 
-    /* Auto-follow selected element when schematic pane is not being manually scrolled */
-    if (app->focus != CS_FOCUS_SCHEM)
+    /* Pass 1: measure layout bounds and auto-follow selected element when not manually panning */
     {
         dag_draw_t md;
         memset(&md, 0, sizeof(md));
@@ -1179,28 +1920,37 @@ void cs_render_dag_canvas(
         md.pal          = pal;
         md.vw           = w;
         md.vh           = ch;
+        md.wrap_w       = wrap_w;
+        md.wide_spec    = wide_spectra;
         md.measure_only = 1;
-        md.next_row     = 1;
-        int mbw = dc_draw_node_chip(&md, 1, 0, 0, "TEL", app->cfg.name[0] ? app->cfg.name : "bench",
-                                    tel_sub, pal->fg_title, "");
-        dc_trace_beam(&md, root_beam, 1 + mbw + 6, 0, 0);
-        for (uint32_t i = 0; i < app->cfg.n_nodes; i++)
+        dc_run_layout(&md);
+
+        /* Clamp scroll offsets to actual content bounds so viewport never shows empty void */
+        int max_sx = (md.max_x + 2 > w) ? (md.max_x + 2 - w) : 0;
+        int max_sy = (md.max_y + 1 > ch) ? (md.max_y + 1 - ch) : 0;
+        if (app->schem_scroll_x > max_sx)
         {
-            if (!md.visited[i])
-            {
-                int                        urow = md.next_row++;
-                const cacaosim_node_cfg_t *nd   = &app->cfg.nodes[i];
-                dc_draw_node_chip(&md, 2, urow * 5, (int) i + 1, node_badge(nd), nd->id, "",
-                                  pal->fg_error, "");
-            }
+            app->schem_scroll_x = max_sx;
         }
-        if (md.sel_found)
+        if (app->schem_scroll_x < 0)
         {
-            /* Keep +28 cols horizontal and +9 rows vertical lookahead around selected card */
-            int rx_need = md.sel_lx + md.sel_bw + 28;
+            app->schem_scroll_x = 0;
+        }
+        if (app->schem_scroll_y > max_sy)
+        {
+            app->schem_scroll_y = max_sy;
+        }
+        if (app->schem_scroll_y < 0)
+        {
+            app->schem_scroll_y = 0;
+        }
+
+        if (app->focus != CS_FOCUS_SCHEM && md.sel_found)
+        {
+            int rx_need = md.sel_lx + md.sel_bw + 12;
             if (md.sel_lx < app->schem_scroll_x)
             {
-                app->schem_scroll_x = (md.sel_lx > 2) ? (md.sel_lx - 2) : 0;
+                app->schem_scroll_x = (md.sel_lx > 1) ? (md.sel_lx - 1) : 0;
             }
             else if (rx_need > app->schem_scroll_x + w)
             {
@@ -1210,7 +1960,12 @@ void cs_render_dag_canvas(
                     app->schem_scroll_x = (md.sel_lx > 1) ? (md.sel_lx - 1) : 0;
                 }
             }
-            int ry_need = md.sel_ly + 9;
+            if (app->schem_scroll_x > max_sx)
+            {
+                app->schem_scroll_x = max_sx;
+            }
+
+            int ry_need = md.sel_ly + md.sel_bh + 1;
             if (md.sel_ly < app->schem_scroll_y)
             {
                 app->schem_scroll_y = md.sel_ly;
@@ -1223,9 +1978,14 @@ void cs_render_dag_canvas(
                     app->schem_scroll_y = md.sel_ly;
                 }
             }
+            if (app->schem_scroll_y > max_sy)
+            {
+                app->schem_scroll_y = max_sy;
+            }
         }
     }
 
+    /* Pass 2: live draw onto virtual screen backbuffer */
     dag_draw_t d;
     memset(&d, 0, sizeof(d));
     d.app       = app;
@@ -1234,28 +1994,9 @@ void cs_render_dag_canvas(
     d.vy        = cy;
     d.vw        = w;
     d.vh        = ch;
+    d.wrap_w    = wrap_w;
     d.wide_spec = wide_spectra;
-    d.next_row  = 1;
-
-    int         bw        = dc_draw_node_chip(
-        &d, 1, 0, 0, "TEL", app->cfg.name[0] ? app->cfg.name : "bench", tel_sub, pal->fg_title,
-        "Click to inspect [bench] telescope, pupil & guide star");
-    dc_draw_harrow(&d, 1 + bw, 0, root_beam, pal->fg_conn);
-    dc_trace_beam(&d, root_beam, 1 + bw + 6, 0, 0);
-
-    /* Render any disconnected/unwired nodes below main tree so user can click & rewire them */
-    for (uint32_t i = 0; i < app->cfg.n_nodes; i++)
-    {
-        if (!d.visited[i])
-        {
-            int                        urow = d.next_row++;
-            const cacaosim_node_cfg_t *nd   = &app->cfg.nodes[i];
-            char                       sub[40];
-            snprintf(sub, sizeof(sub), "UNWIRED in=%s", nd->in_beam);
-            dc_draw_node_chip(&d, 2, urow * 5, (int) i + 1, node_badge(nd), nd->id, sub,
-                              pal->fg_error, "Unwired optical element -- press 'w' to connect");
-        }
-    }
+    dc_run_layout(&d);
 }
 
 /* ── F2:BUILDER 3-Pane View (Elements + 2D Schematic + Inspector) ─────────── */
@@ -1371,7 +2112,7 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
                    "Drag vertical divider to resize Elements pane");
 
     /* Action toolbar inside Elements pane (progressively elides right pills on narrow panes) */
-    int bx = x + 2;
+    int bx = x + 1;
     int by = y + 1;
     bx += draw_btn(app, bx, by, "[+Add]", CS_HIT_ACT_ADD, 0, pal->fg_active, pal->bg_panel_alt,
                    "Add optical element [a]") +
@@ -1385,7 +2126,7 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
     bx += draw_btn(app, bx, by, "[Dn]", CS_HIT_ACT_DOWN, 0, pal->fg_text, pal->bg_panel_alt,
                    "Move element downstream [J / Shift+Down]") +
           1;
-    if (bx + 6 <= x + lw - 1)
+    if (bx + 5 <= x + lw - 1)
     {
         bx += draw_btn(app, bx, by, "[Swp]", CS_HIT_ACT_SWAP, 0, pal->fg_proc, pal->bg_panel_alt,
                        "Swap splitter/coro output arms [x]") +
@@ -1397,12 +2138,11 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
                  "Remove selected element [d / Del]");
     }
 
-    /* Reserve bottom rows of the left pane for the 16x16 pupil & optical scale dock */
-    int show_pup_dock = (h >= 24 && lw >= 30);
-    int tall_pup_dock = (h >= 28 && lw >= 30);
-    int dock_rows     = tall_pup_dock ? 15 : 10;
+    /* Compact 10-row 16x16 pupil & optical scale dock (saves 5 rows for elements vs 15-row dock) */
+    int show_pup_dock = (h >= 22 && lw >= 30);
+    int dock_rows     = (h >= 26) ? 10 : 9;
     int list_top      = y + 3;
-    int list_bot      = show_pup_dock ? (y + h - dock_rows) : (y + h - 1);
+    int list_bot      = show_pup_dock ? (y + h - 1 - dock_rows) : (y + h - 1);
     int list_rows     = list_bot - list_top;
     int total_items   = 1 + (int) app->cfg.n_nodes;
 
@@ -1416,8 +2156,8 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
         app->elem_scroll = app->sel_item - list_rows + 1;
     }
 
-    cs_printf_at(&app->scr, x + 2, y + 2, lw - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
-                 " #  TYPE  ID / SPEC");
+    cs_printf_at(&app->scr, x + 2, y + 2, lw - 3, pal->fg_dim, pal->bg_panel, 0u, 1,
+                 " # TYPE ID         SPEC");
 
     for (int r = 0; r < list_rows; r++)
     {
@@ -1437,8 +2177,8 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
         if (item == 0)
         {
             /* Item 0 always represents the `[bench]` telescope pupil & stellar source */
-            cs_printf_at(&app->scr, x + 3, ry, lw - 5, sel ? pal->fg_bright : pal->fg_title, row_bg,
-                         CS_ATTR_BOLD, 1, "[0] TEL   %-10.10s %.1fm mV=%.1f",
+            cs_printf_at(&app->scr, x + 2, ry, lw - 3, sel ? pal->fg_bright : pal->fg_title, row_bg,
+                         CS_ATTR_BOLD, 1, "%2d TEL  %-10.10s %.1fm V%.1f", 0,
                          app->cfg.name[0] ? app->cfg.name : "bench", app->cfg.tel_diam_m,
                          app->cfg.star_mag);
             cs_tui_add_hit(app, CS_HIT_ELEM_ROW, 0, x + 1, ry, lw - 2, 1,
@@ -1448,22 +2188,27 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
         {
             const cacaosim_node_cfg_t *nd = &app->cfg.nodes[item - 1];
             char                       spec[32];
-            node_short_spec(&app->cfg, nd, spec, sizeof(spec));
+            node_short_spec(&app->cfg, nd, app->scr.ascii_only, spec, sizeof(spec));
             cs_tui_rgb_t nc = node_color(nd, pal);
-            cs_printf_at(&app->scr, x + 3, ry, 9, sel ? pal->fg_bright : nc, row_bg, CS_ATTR_BOLD,
-                         1, "[%d] %-4s", item, node_badge(nd));
-            cs_printf_at(&app->scr, x + 12, ry, lw - 15, sel ? pal->fg_bright : pal->fg_text,
-                         row_bg, sel ? CS_ATTR_BOLD : 0u, 1, "%-10.10s %s", nd->id, spec);
+            cs_printf_at(&app->scr, x + 2, ry, 7, sel ? pal->fg_bright : nc, row_bg, CS_ATTR_BOLD,
+                         1, "%2d %-4s", item, node_badge(nd));
+            int live     = node_primary_shm_live(app, nd);
+            int has_dot  = (live >= 0 && lw >= 28);
+            int spec_max = lw - 10 - (has_dot ? 2 : 1);
+            if (spec_max > 0)
+            {
+                cs_printf_at(&app->scr, x + 10, ry, spec_max, sel ? pal->fg_bright : pal->fg_text,
+                             row_bg, sel ? CS_ATTR_BOLD : 0u, 1, "%-10.10s %s", nd->id, spec);
+            }
 
             /* Trailing SHM liveness indicator: active green (2), present cyan (1), missing (0) */
-            int live = node_primary_shm_live(app, nd);
-            if (live >= 0 && lw >= 28)
+            if (has_dot)
             {
                 const char  *dot = (live > 0) ? (app->scr.ascii_only ? "*" : "\xe2\x97\x8f")
                                               : (app->scr.ascii_only ? "o" : "\xe2\x97\x8b");
                 cs_tui_rgb_t dfg = (live == 2) ? pal->fg_active
                                                : (live == 1 ? pal->fg_stream : pal->fg_dim);
-                cs_put_str(&app->scr, x + lw - 3, ry, 1, dot, dfg, row_bg, 0u, 1);
+                cs_put_str(&app->scr, x + lw - 2, ry, 1, dot, dfg, row_bg, 0u, 1);
             }
             char rtip[96];
             snprintf(rtip, sizeof(rtip), "Select [%s.%s] (in=%s)", node_badge(nd), nd->id,
@@ -1473,98 +2218,77 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
     }
 
     /*
-     * Render the 16x16 anti-aliased pupil preview and physical optical scale dock.
-     * In tall terminals (`h >= 28`), pupil/source summary lines sit beside the 16x8 half-block
-     * aperture while full-width physical sampling (`m/pix`, `l/D/pix`, `arcsec/pix`) renders
-     * underneath; in compact terminals (`24 <= h < 28`), sampling metrics pack beside the pupil.
+     * Compact 16x16 anti-aliased pupil preview and physical optical scale dock (9-10 rows total,
+     * zero blank filler lines, zero duplicated dimensions).
      */
     if (show_pup_dock)
     {
         cs_optical_scales_t sc;
         cs_tui_compute_scales(&app->cfg, app->sel_item, &sc);
 
-        int py = y + h - (tall_pup_dock ? 14 : 9);
+        int py = list_bot + 1;
         for (int cx = x + 1; cx < x + lw - 1; cx++)
         {
-            cs_put_cell(&app->scr, cx, py - 1, app->scr.ascii_only ? "-" : "\xe2\x94\x80",
+            cs_put_cell(&app->scr, cx, list_bot, app->scr.ascii_only ? "-" : "\xe2\x94\x80",
                         pal->fg_border, pal->bg_panel, 0u, 1);
         }
-        cs_draw_pupil16(&app->scr, x + 2, py, app->pup16, pal);
-        int tx = x + 19;
-        int tw = lw - 20;
+        cs_draw_pupil16(&app->scr, x + 1, py, app->pup16, pal);
+        int tx = x + 18;
+        int tw = lw - 19;
         if (tw > 6)
         {
-            if (tall_pup_dock)
+            cs_printf_at(&app->scr, tx, py, tw, pal->fg_title, pal->bg_panel, CS_ATTR_BOLD, 1,
+                         "%ux%u pix %.0f%%", app->cfg.nwf, app->cfg.nwf,
+                         app->cfg.pup_diam * 100.0f);
+            cs_printf_at(&app->scr, tx, py + 1, tw, pal->fg_text, pal->bg_panel, 0u, 1,
+                         "Beam %.1f pix", sc.d_beam_px);
+            cs_printf_at(&app->scr, tx, py + 2, tw, pal->fg_muted, pal->bg_panel, 0u, 1,
+                         "D=%.1fm obs=%.0f%%", app->cfg.tel_diam_m, app->cfg.cobs * 100.0f);
+            cs_printf_at(&app->scr, tx, py + 3, tw, pal->fg_stream, pal->bg_panel, 0u, 1,
+                         "%.4f m/pix", sc.pup_m_pix);
+            cs_printf_at(&app->scr, tx, py + 4, tw, pal->fg_accent, pal->bg_panel, 0u, 1,
+                         "%.3f l/D/pix", sc.foc_ld_pix);
+            if (app->dag_valid && app->ctx.n_beams > 0u)
             {
-                cs_printf_at(&app->scr, tx, py, tw, pal->fg_title, pal->bg_panel, CS_ATTR_BOLD, 1,
-                             "PUPIL %ux%u", app->cfg.nwf, app->cfg.nwf);
-                cs_printf_at(&app->scr, tx, py + 1, tw, pal->fg_text, pal->bg_panel, 0u, 1,
-                             "D=%.1fm obs=%.0f%%", app->cfg.tel_diam_m, app->cfg.cobs * 100.0f);
-                cs_printf_at(&app->scr, tx, py + 2, tw, pal->fg_muted, pal->bg_panel, 0u, 1,
-                             "%d spiders", app->cfg.nspider);
-                cs_printf_at(&app->scr, tx, py + 4, tw, pal->fg_accent, pal->bg_panel, 0u, 1,
-                             "mV=%.1f %.0fK", app->cfg.star_mag, app->cfg.star_teff);
-                if (app->dag_valid && app->ctx.n_beams > 0u)
-                {
-                    char f0[24];
-                    fmt_flux_compact(cacaosim_spec_total(&app->ctx.beams[0].spec), f0, sizeof(f0));
-                    cs_printf_at(&app->scr, tx, py + 5, tw, pal->fg_stream, pal->bg_panel, 0u, 1,
-                                 "%s ph/s", f0);
-                }
-                draw_btn(app, tx, py + 7, "[g:InitSHM]", CS_HIT_ACT_MKPUP, 0, pal->fg_stream,
-                         pal->bg_panel_alt,
-                         "Generate pupil & static WFE streams in MILK_SHM_DIR [g]");
+                char f0[20];
+                fmt_flux_compact(cacaosim_spec_total(&app->ctx.beams[0].spec), f0, sizeof(f0));
+                cs_printf_at(&app->scr, tx, py + 5, tw, pal->fg_accent, pal->bg_panel, 0u, 1,
+                             "V%.1f %s/s", app->cfg.star_mag, f0);
             }
             else
             {
-                cs_printf_at(&app->scr, tx, py, tw, pal->fg_title, pal->bg_panel, CS_ATTR_BOLD, 1,
-                             "%ux%u pix", app->cfg.nwf, app->cfg.nwf);
-                cs_printf_at(&app->scr, tx, py + 1, tw, pal->fg_text, pal->bg_panel, 0u, 1,
-                             "Beam %.1f pix", sc.d_beam_px);
-                cs_printf_at(&app->scr, tx, py + 2, tw, pal->fg_stream, pal->bg_panel, 0u, 1,
-                             "%.4f m/pix", sc.pup_m_pix);
-                cs_printf_at(&app->scr, tx, py + 3, tw, pal->fg_accent, pal->bg_panel, 0u, 1,
-                             "%.3f l/D/pix", sc.foc_ld_pix);
-                cs_printf_at(&app->scr, tx, py + 4, tw, pal->fg_muted, pal->bg_panel, 0u, 1,
-                             "%.4f arcsec/pix", sc.foc_arcsec_pix);
-                cs_printf_at(&app->scr, tx, py + 5, tw, pal->fg_dim, pal->bg_panel, 0u, 1,
-                             "@%.2fum D=%.1fm", sc.ref_lam_um, app->cfg.tel_diam_m);
-                draw_btn(app, tx, py + 7, "[g:InitSHM]", CS_HIT_ACT_MKPUP, 0, pal->fg_stream,
-                         pal->bg_panel_alt,
-                         "Generate pupil & static WFE streams in MILK_SHM_DIR [g]");
+                cs_printf_at(&app->scr, tx, py + 5, tw, pal->fg_accent, pal->bg_panel, 0u, 1,
+                             "mV=%.1f %.0fK", app->cfg.star_mag, app->cfg.star_teff);
             }
+            cs_printf_at(&app->scr, tx, py + 6, tw, pal->fg_dim, pal->bg_panel, 0u, 1,
+                         "%.0fK %dsp", app->cfg.star_teff, app->cfg.nspider);
+            draw_btn(app, tx, py + 7, "[g:InitSHM]", CS_HIT_ACT_MKPUP, 0, pal->fg_stream,
+                     pal->bg_panel_alt,
+                     "Generate pupil & static WFE streams in MILK_SHM_DIR [g]");
         }
-        if (tall_pup_dock)
+        if (dock_rows >= 10)
         {
-            int fw = lw - 4;
-            cs_printf_at(&app->scr, x + 2, py + 8, fw, pal->fg_text, pal->bg_panel, 0u, 1,
-                         "Array: %ux%u pix", app->cfg.nwf, app->cfg.nwf);
-            cs_printf_at(&app->scr, x + 2, py + 9, fw, pal->fg_text, pal->bg_panel, 0u, 1,
-                         "Beam : %.1f pix (%.1f%%)", sc.d_beam_px, app->cfg.pup_diam * 100.0f);
-            cs_printf_at(&app->scr, x + 2, py + 10, fw, pal->fg_stream, pal->bg_panel, 0u, 1,
-                         "Pupil: %.4f m/pix", sc.pup_m_pix);
-            cs_printf_at(&app->scr, x + 2, py + 11, fw, pal->fg_accent, pal->bg_panel, 0u, 1,
-                         "Focal: %.3f l/D/pix (%.8s)", sc.foc_ld_pix, sc.foc_src);
-            cs_printf_at(&app->scr, x + 2, py + 12, fw, pal->fg_muted, pal->bg_panel, 0u, 1,
-                         "Sky  : %.4f arcsec/pix @%.2fum", sc.foc_arcsec_pix, sc.ref_lam_um);
+            cs_printf_at(&app->scr, x + 1, py + 8, lw - 2, pal->fg_muted, pal->bg_panel, 0u, 1,
+                         "%.4f arcsec/pix @%.2fum (%.6s)", sc.foc_arcsec_pix, sc.ref_lam_um,
+                         sc.foc_src);
         }
     }
 
     /* 2. Top-Right Pane: 2D Interactive Optical Schematic (compact mode if width < 88 cols) */
     int f_sc = (app->focus == CS_FOCUS_SCHEM);
     cs_draw_box(&app->scr, rx, y, rw, sh, f_sc, "2D OPTICAL SCHEMATIC & PHOTOMETRY",
-                app->dag_valid ? "CLICK NODE TO INSPECT" : "CHECK WIRING",
+                app->dag_valid ? "Click:Inspect" : "CHECK WIRING",
                 f_sc ? pal->fg_border_focus : pal->fg_border, pal->fg_title,
                 app->dag_valid ? pal->fg_muted : pal->fg_error, pal->bg_panel);
-    cs_render_dag_canvas(app, rx + 1, y + 1, rw - 2, sh - 2, rw >= 88);
+    cs_render_dag_canvas(app, rx + 1, y + 1, rw - 2, sh - 2, rw >= 96);
 
-    /* 3. Bottom-Right Pane: Declarative Parameter Inspector + horizontal resize handle */
+    /* 3. Bottom-Right Pane: Declarative Parameter Inspector (subtabs embedded in top border) */
     int iy   = y + sh;
     int f_pa = (app->focus == CS_FOCUS_PARAMS);
-    char ititle[96];
+    char ititle[64];
     if (app->sel_item <= 0 || (uint32_t) (app->sel_item - 1) >= app->cfg.n_nodes)
     {
-        snprintf(ititle, sizeof(ititle), "INSPECTOR: [bench] %s", app->cfg.name);
+        snprintf(ititle, sizeof(ititle), "INSPECTOR [bench]");
     }
     else
     {
@@ -1606,47 +2330,57 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
         {
             kname = "optic";
         }
-        snprintf(ititle, sizeof(ititle), "INSPECTOR: [%s.%s]", kname, nd->id);
+        snprintf(ititle, sizeof(ititle), "INSPECTOR [%s.%s]", kname, nd->id);
     }
-    cs_draw_box(&app->scr, rx, iy, rw, ih, f_pa, ititle, "Enter:Edit  <-/->:Step",
+    cs_draw_box(&app->scr, rx, iy, rw, ih, f_pa, ititle,
+                (rw >= 96) ? "Enter:Edit <-/->" : NULL,
                 f_pa ? pal->fg_border_focus : pal->fg_border, pal->fg_title, pal->fg_muted,
                 pal->bg_panel);
     cs_tui_add_hit(app, CS_HIT_SPLIT_SCHEM, 0, rx, iy, rw, 1,
                    "Drag horizontal divider to resize Schematic / Inspector");
 
-    /* Inspector category subtabs (`1:OPTICS`, `2:DYN/DET`, `3:SHM/WIRING`) + Wire shortcut */
-    static const char *const st_names[3] = { " 1:OPTICS ", " 2:DYN/DET ", " 3:SHM/WIRING " };
-    int                      stx         = rx + 2;
+    /* Embed Inspector category subtabs along top border (per milk-CTRL convention) to save 1 row */
+    static const char *const st_names[3] = { "1:OPTICS", "2:DYN/DET", "3:SHM/WIRE" };
+    int                      stx         = rx + 4 + (int) strlen(ititle) + 1;
+    int                      st_max      = rx + rw - ((rw >= 96) ? 20 : 2);
+    int                      inline_tabs = (stx + 32 <= st_max);
+    int                      tab_y       = inline_tabs ? iy : (iy + 1);
+    if (!inline_tabs)
+    {
+        stx    = rx + 2;
+        st_max = rx + rw - 2;
+    }
     for (int st = 0; st < 3; st++)
     {
         int          act = (app->subtab == st);
         cs_tui_rgb_t sfg = act ? pal->fg_bright : pal->fg_muted;
         cs_tui_rgb_t sbg = act ? pal->bg_selected : pal->bg_panel_alt;
-        int          len = cs_put_str(&app->scr, stx, iy + 1, 20, st_names[st], sfg, sbg,
+        int          len = cs_put_str(&app->scr, stx, tab_y, 14, st_names[st], sfg, sbg,
                                       act ? CS_ATTR_BOLD : 0u, 1);
-        cs_tui_add_hit(app, CS_HIT_SUBTAB, st, stx, iy + 1, len, 1,
+        cs_tui_add_hit(app, CS_HIT_SUBTAB, st, stx, tab_y, len, 1,
                        "Switch parameter category [1 / 2 / 3]");
         stx += len + 1;
     }
-    if (stx + 11 < rx + rw - 1)
+    if (stx + 9 <= st_max)
     {
-        const char  *albl = app->show_advanced ? "[v:Adv:ON]" : "[v:Adv]";
+        const char  *albl = app->show_advanced ? "[v:Adv+]" : "[v:Adv]";
         cs_tui_rgb_t afg  = app->show_advanced ? pal->fg_active : pal->fg_muted;
         cs_tui_rgb_t abg  = app->show_advanced ? pal->bg_selected : pal->bg_panel_alt;
-        stx += draw_btn(app, stx + 1, iy + 1, albl, CS_HIT_ACT_ADVANCED, 0, afg, abg,
+        stx += draw_btn(app, stx, tab_y, albl, CS_HIT_ACT_ADVANCED, 0, afg, abg,
                         "Toggle Advanced .bench options in Inspector [v]") +
                1;
     }
-    if (app->sel_item > 0 && stx + 14 < rx + rw - 1)
+    if (app->sel_item > 0 && stx + 8 <= st_max)
     {
-        draw_btn(app, stx + 1, iy + 1, "[w:Wire Beam]", CS_HIT_ACT_WIRE, 0, pal->fg_stream,
+        draw_btn(app, stx, tab_y, "[w:Wire]", CS_HIT_ACT_WIRE, 0, pal->fg_stream,
                  pal->bg_panel_alt, "Pick upstream optical beam for this element [w]");
     }
 
-    int p_top  = iy + 3;
+    int hdr_y  = inline_tabs ? (iy + 1) : (iy + 2);
+    int p_top  = hdr_y + 1;
     int p_rows = (iy + ih - 1) - p_top;
-    cs_printf_at(&app->scr, rx + 2, iy + 2, rw - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
-                 "%-14s %-18s %-18s %-6s %s", "KEY", "PARAMETER", "VALUE", "UNIT", "NOTES");
+    cs_printf_at(&app->scr, rx + 2, hdr_y, rw - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
+                 "%-13s %-16s %-16s %-5s %s", "KEY", "PARAMETER", "VALUE", "UNIT", "NOTES");
 
     /* Clamp and auto-scroll parameter selection when switching nodes or subtabs */
     if (app->param_sel >= app->n_params && app->n_params > 0)
@@ -1682,46 +2416,46 @@ static void render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
         char vbuf[96];
         cs_param_format_val(&app->cfg, app->sel_item, pd, vbuf, sizeof(vbuf));
 
-        cs_printf_at(&app->scr, rx + 2, py, 14, pal->fg_fps, rbg, 0u, 1, "%-14.14s", pd->key);
-        cs_printf_at(&app->scr, rx + 17, py, 18, sel ? pal->fg_bright : pal->fg_text, rbg,
-                     sel ? CS_ATTR_BOLD : 0u, 1, "%-18.18s", pd->label);
+        cs_printf_at(&app->scr, rx + 2, py, 13, pal->fg_fps, rbg, 0u, 1, "%-13.13s", pd->key);
+        cs_printf_at(&app->scr, rx + 16, py, 16, sel ? pal->fg_bright : pal->fg_text, rbg,
+                     sel ? CS_ATTR_BOLD : 0u, 1, "%-16.16s", pd->label);
 
         /* Render value cell as live input cursor, `< discrete >` stepper, or scalar/path */
         if (sel && app->editing)
         {
-            cs_fill_rect(&app->scr, rx + 36, py, 18, 1, pal->fg_bright, pal->bg_input);
-            cs_printf_at(&app->scr, rx + 36, py, 17, pal->fg_accent, pal->bg_input, CS_ATTR_BOLD, 1,
+            cs_fill_rect(&app->scr, rx + 33, py, 16, 1, pal->fg_bright, pal->bg_input);
+            cs_printf_at(&app->scr, rx + 33, py, 15, pal->fg_accent, pal->bg_input, CS_ATTR_BOLD, 1,
                          "%s_", app->edit_buf);
         }
         else if (pd->type == CS_PTYPE_ENUM || pd->type == CS_PTYPE_BOOL ||
                  pd->type == CS_PTYPE_BEAM)
         {
             char disp[32];
-            snprintf(disp, sizeof(disp), "< %.26s >", vbuf[0] ? vbuf : "-");
+            snprintf(disp, sizeof(disp), "< %.24s >", vbuf[0] ? vbuf : "-");
             cs_tui_rgb_t vfg = (pd->type == CS_PTYPE_BOOL && strcmp(vbuf, "ON") == 0)
                                    ? pal->fg_active
                                    : pal->fg_accent;
-            cs_printf_at(&app->scr, rx + 36, py, 18, vfg, rbg, CS_ATTR_BOLD, 1, "%-18.18s", disp);
+            cs_printf_at(&app->scr, rx + 33, py, 16, vfg, rbg, CS_ATTR_BOLD, 1, "%-16.16s", disp);
         }
         else
         {
-            /* Preserve FITS/SHM filename suffix (`.../basename`) when long paths exceed 18 cols */
+            /* Preserve FITS/SHM filename suffix (`.../basename`) when long paths exceed 16 cols */
             char        pdisp[32];
             const char *vshow = vbuf[0] ? vbuf : "\"\"";
-            if (strlen(vbuf) > 18u && strchr(vbuf, '/') != NULL)
+            if (strlen(vbuf) > 16u && strchr(vbuf, '/') != NULL)
             {
                 const char *bn = strrchr(vbuf, '/');
-                snprintf(pdisp, sizeof(pdisp), ".../%.14s", (bn != NULL) ? (bn + 1) : vbuf);
+                snprintf(pdisp, sizeof(pdisp), ".../%.12s", (bn != NULL) ? (bn + 1) : vbuf);
                 vshow = pdisp;
             }
-            cs_printf_at(&app->scr, rx + 36, py, 18, sel ? pal->fg_bright : pal->fg_stream, rbg,
-                         sel ? CS_ATTR_BOLD : 0u, 1, "%-18.18s", vshow);
+            cs_printf_at(&app->scr, rx + 33, py, 16, sel ? pal->fg_bright : pal->fg_stream, rbg,
+                         sel ? CS_ATTR_BOLD : 0u, 1, "%-16.16s", vshow);
         }
 
-        cs_printf_at(&app->scr, rx + 55, py, 6, pal->fg_muted, rbg, 0u, 1, "%-6.6s", pd->unit);
-        if (rw > 66)
+        cs_printf_at(&app->scr, rx + 50, py, 5, pal->fg_muted, rbg, 0u, 1, "%-5.5s", pd->unit);
+        if (rw > 58)
         {
-            cs_printf_at(&app->scr, rx + 62, py, rw - 64, pal->fg_dim, rbg, 0u, 1, "%s", pd->tip);
+            cs_printf_at(&app->scr, rx + 56, py, rw - 58, pal->fg_dim, rbg, 0u, 1, "%s", pd->tip);
         }
         cs_tui_add_hit(app, CS_HIT_PARAM_ROW, pi, rx + 1, py, rw - 2, 1, pd->tip);
     }
@@ -1799,10 +2533,10 @@ static void render_header_and_tabs(cs_tui_app_t *app)
                    pal->bg_bar, CS_ATTR_BOLD, 1);
     }
 
-    /* Row 1: F2..F6 View Tabs + Action Pills */
+    /* Row 1: Compact F2..F6 View Tabs + Progressive Right-Side Action Pills */
     cs_fill_rect(&app->scr, 0, 1, W, 1, pal->fg_text, pal->bg_bar);
     static const char *const vtabs[CACAOSIM_TUI_VIEW_COUNT] = {
-        " F2:BUILDER ", " F3:SCHEMATIC ", " F4:TABLES ", " F5:STATUS ", " F6:SOURCE "
+        "F2:BUILDER", "F3:SCHEMATIC", "F4:TABLES", "F5:STATUS", "F6:SOURCE"
     };
     static const char *const vtips[CACAOSIM_TUI_VIEW_COUNT] = {
         "Interactive 3-pane hardware builder & inspector [F2]",
@@ -1818,33 +2552,46 @@ static void render_header_and_tabs(cs_tui_app_t *app)
         int          act = (app->view == v);
         cs_tui_rgb_t fg  = act ? pal->fg_bright : pal->fg_muted;
         cs_tui_rgb_t bg  = act ? pal->bg_selected : pal->bg_panel_alt;
-        int          len = cs_put_str(&app->scr, tx, 1, 20, vtabs[v], fg, bg,
+        int          len = cs_put_str(&app->scr, tx, 1, 16, vtabs[v], fg, bg,
                                       act ? CS_ATTR_BOLD : 0u, 1);
         cs_tui_add_hit(app, CS_HIT_VIEW_TAB, v, tx, 1, len, 1, vtips[v]);
         tx += len + 1;
     }
 
-    /* Quick right-side action pills on Row 1 */
-    int rx = W - 56;
-    if (rx > tx + 2)
+    /* Quick right-side action pills packed tightly so all 6 remain visible down to ~112 cols */
+    typedef struct
     {
-        rx += draw_btn(app, rx, 1, "[P:Presets]", CS_HIT_ACT_PRESET, 0, pal->fg_accent,
-                       pal->bg_panel_alt, "Load built-in optical bench template [P]") +
-              1;
-        rx += draw_btn(app, rx, 1, "[s:Save]", CS_HIT_ACT_SAVE, 0, pal->fg_stream,
-                       pal->bg_panel_alt, "Save .bench configuration to disk [s]") +
-              1;
-        rx += draw_btn(app, rx, 1, "[f:Run]", CS_HIT_ACT_DEPLOY_F, 0, pal->fg_active,
-                       pal->bg_panel_alt, "Deploy & start fused htsim bench [f]") +
-              1;
-        rx += draw_btn(app, rx, 1, "[S:Stop]", CS_HIT_ACT_STOP, 0, pal->fg_error,
-                       pal->bg_panel_alt, "Stop running cacaosim FPS units [S]") +
-              1;
-        rx += draw_btn(app, rx, 1, "[?:Opts]", CS_HIT_ACT_OPTREF, 0, pal->fg_proc,
-                       pal->bg_panel_alt, "Search all .bench & simulator options [?]") +
-              1;
-        draw_btn(app, rx, 1, "[h:HELP]", CS_HIT_HELP_BTN, 0, pal->fg_bright, pal->bg_selected,
-                 "Show keyboard & mouse shortcuts [h / F1]");
+        const char   *lbl;
+        cs_hit_kind_t hk;
+        cs_tui_rgb_t  fg;
+        cs_tui_rgb_t  bg;
+        const char   *tip;
+    } top_act_t;
+    top_act_t acts[6] = {
+        { "[P:Pre]", CS_HIT_ACT_PRESET, pal->fg_accent, pal->bg_panel_alt,
+          "Load built-in optical bench template [P]" },
+        { "[s:Save]", CS_HIT_ACT_SAVE, pal->fg_stream, pal->bg_panel_alt,
+          "Save .bench configuration to disk [s]" },
+        { "[f:Run]", CS_HIT_ACT_DEPLOY_F, pal->fg_active, pal->bg_panel_alt,
+          "Deploy & start fused htsim bench [f]" },
+        { "[S:Stop]", CS_HIT_ACT_STOP, pal->fg_error, pal->bg_panel_alt,
+          "Stop running cacaosim FPS units [S]" },
+        { "[?:Opts]", CS_HIT_ACT_OPTREF, pal->fg_proc, pal->bg_panel_alt,
+          "Search all .bench & simulator options [?]" },
+        { "[h:Help]", CS_HIT_HELP_BTN, pal->fg_bright, pal->bg_selected,
+          "Show keyboard & mouse shortcuts [h / F1]" },
+    };
+    int rx_cur = W - 1;
+    for (int a = 5; a >= 0; a--)
+    {
+        int alen = (int) strlen(acts[a].lbl);
+        if (rx_cur - alen <= tx + 1)
+        {
+            break;
+        }
+        rx_cur -= alen;
+        draw_btn(app, rx_cur, 1, acts[a].lbl, acts[a].hk, 0, acts[a].fg, acts[a].bg, acts[a].tip);
+        rx_cur -= 1;
     }
 }
 
