@@ -45,6 +45,7 @@
 
 #include "milk_help.h"
 #include "bench/cacaosim_tui.h"
+#include "common/cacaosim_cli_util.h"
 
 /* Standardized one-line and multi-line descriptions queried by milk_help (-h1 / -h2) */
 static const char g_desc_short[] =
@@ -58,64 +59,6 @@ static const char g_desc_long[] =
     "wavefront sensors, focal-plane science cameras, SGR mouse, and live MILK_SHM_DIR\n"
     "telemetry.";
 
-/**
- * print_opt_line() - Format and print a single CLI flag entry in the help screen
- * @c:    Non-zero to emit ANSI color escapes (`MH_OPT`, `MH_ARG`, `MH_RST`); 0 for monochrome
- * @opt:  Short/long flag string (non-NULL, e.g., `"-c, --config"`)
- * @arg:  Optional argument placeholder (e.g., `"<file.bench>"`), or NULL / empty for boolean flags
- * @desc: Human-readable summary printed inline or indented on the following line (non-NULL)
- *
- * Role:
- *   Renders one aligned CLI option row inside `print_help_full()`, switching between single-line
- *   aligned columns for parameterless flags and two-line indented descriptions for flags taking
- *   value arguments.
- *
- * Rationale:
- *   Factoring ANSI color vs. monochrome (`-hm` / `NO_COLOR`) formatting and two-line wrapping for
- *   parameterized flags into one helper keeps help output under 80 columns on narrow SSH terminals
- *   while matching `milk-CTRL` visual conventions.
- */
-static void print_opt_line(int c, const char *opt, const char *arg, const char *desc)
-{
-    if (c)
-    {
-        if (arg != NULL && arg[0] != '\0')
-        {
-            printf("  " MH_OPT "%s" MH_RST " " MH_ARG "%s" MH_RST "\n      %s\n", opt, arg, desc);
-        }
-        else
-        {
-            printf("  " MH_OPT "%-22s" MH_RST " %s\n", opt, desc);
-        }
-    }
-    else
-    {
-        if (arg != NULL && arg[0] != '\0')
-        {
-            printf("  %s %s\n      %s\n", opt, arg, desc);
-        }
-        else
-        {
-            printf("  %-22s %s\n", opt, desc);
-        }
-    }
-}
-
-/**
- * print_help_full() - Render the complete categorized CLI reference banner to stdout
- * @prog:  Invoking program path or name (`argv[0]`, non-NULL)
- * @color: Non-zero for ANSI-colored output (`-h` / `--help`); 0 for plain text (`-hm`)
- *
- * Role:
- *   Emits the `milk_help` banner, synopsis, categorized option groups (Workspace & File, Display
- *   & Theme, Help), and cross-references (`cacaosim-bench-view`, `cacaosim-bench`, `milk-CTRL`).
- *
- * Rationale:
- *   Grouping options by workflow task (file/deployment vs. terminal rendering vs. help queries)
- *   and surfacing companion CLI tools in `See Also` lets users discover both one-shot schematic
- *   rendering (`cacaosim-bench-view`) and scripted bench orchestration (`cacaosim-bench`) directly
- *   from `-h`.
- */
 static void print_help_full(const char *prog, int color)
 {
     milk_help_banner(prog, g_desc_short, color);
@@ -133,33 +76,35 @@ static void print_help_full(const char *prog, int color)
     }
 
     milk_help_section("Workspace & File Options", color);
-    print_opt_line(color, "-c, --config", "<file.bench>",
-                   "Load or create .bench file (defaults to active SHM bench or template)");
-    print_opt_line(color, "-s, --status", NULL,
-                   "Start directly on F5:STATUS live MILK_SHM_DIR monitor tab");
-    print_opt_line(color, "--schematic", NULL,
-                   "Start directly on F3:SCHEMATIC full-screen optical diagram tab");
-    print_opt_line(color, "--mode", "<fused|modular>",
-                   "Default deployment engine mode (default: fused)");
-    print_opt_line(color, "--atmturb", NULL,
-                   "Enable milk-fpsexec-atmturb-mkwfs launch on deploy");
-    print_opt_line(color, "--seeing", "<arcsec>",
-                   "Atmospheric seeing [arcsec] when --atmturb is active (default: 0.8)");
+    cacaosim_cli_print_opt(color, "-c, --config", "<file.bench>",
+                           "Load or create .bench file (defaults to active SHM bench or template)");
+    cacaosim_cli_print_opt(color, "-s, --status", NULL,
+                           "Start directly on F5:STATUS live MILK_SHM_DIR monitor tab");
+    cacaosim_cli_print_opt(color, "--schematic", NULL,
+                           "Start directly on F3:SCHEMATIC full-screen optical diagram tab");
+    cacaosim_cli_print_opt(color, "--mode", "<fused|modular>",
+                           "Default deployment engine mode (default: fused)");
+    cacaosim_cli_print_opt(color, "--atmturb", NULL,
+                           "Enable milk-fpsexec-atmturb-mkwfs launch on deploy");
+    cacaosim_cli_print_opt(color, "--seeing", "<arcsec>",
+                           "Atmospheric seeing [arcsec] when --atmturb is active (default: 0.8)");
     printf("\n");
 
     milk_help_section("Display & Theme Options", color);
-    print_opt_line(color, "--theme", "<name>",
-                   "milk palette: dark (default), night, accessible, light, nordic");
-    print_opt_line(color, "--ascii", NULL, "Pure 7-bit ASCII borders, arrows, and spectrum bars");
-    print_opt_line(color, "-p, --pretty", NULL, "Force 24-bit TrueColor ANSI output");
-    print_opt_line(color, "-t, --text", NULL, "Monochrome terminal output (no color escapes)");
+    cacaosim_cli_print_opt(color, "--theme", "<name>",
+                           "milk palette: dark (default), night, accessible, light, nordic");
+    cacaosim_cli_print_opt(color, "--ascii", NULL,
+                           "Pure 7-bit ASCII borders, arrows, and spectrum bars");
+    cacaosim_cli_print_opt(color, "-p, --pretty", NULL, "Force 24-bit TrueColor ANSI output");
+    cacaosim_cli_print_opt(color, "-t, --text", NULL,
+                           "Monochrome terminal output (no color escapes)");
     printf("\n");
 
     milk_help_section("Help Options", color);
-    print_opt_line(color, "-h, --help", NULL, "Show full help message");
-    print_opt_line(color, "-h1", NULL, "One-line summary");
-    print_opt_line(color, "-h2", NULL, "Verbose description");
-    print_opt_line(color, "-hm", NULL, "Monochrome help (no ANSI color)");
+    cacaosim_cli_print_opt(color, "-h, --help", NULL, "Show full help message");
+    cacaosim_cli_print_opt(color, "-h1", NULL, "One-line summary");
+    cacaosim_cli_print_opt(color, "-h2", NULL, "Verbose description");
+    cacaosim_cli_print_opt(color, "-hm", NULL, "Monochrome help (no ANSI color)");
     printf("\n");
 
     const char *see_also[] = {
@@ -168,119 +113,6 @@ static void print_help_full(const char *prog, int color)
         "milk-CTRL:Live milk shared-memory & FPS overview monitor",
     };
     milk_help_see_also(see_also, 3, color);
-}
-
-/**
- * get_exe_dir() - Determine the directory containing the running `cacaosim-CTRL` executable
- * @argv0:   Fallback `argv[0]` string if `/proc/self/exe` is unavailable (nullable)
- * @out_dir: Destination buffer receiving the parent directory path (non-NULL)
- * @cap:     Capacity of @out_dir in bytes
- *
- * Role:
- *   Populates `cacaosim_tui_opts_t.exe_dir` so the TUI and CLI path resolver can locate sibling
- *   helper executables (`milk-fpsexec-cacaosim-htsim`, `milk-fpsexec-cacaosim-mkpupil`, etc.) and
- *   relative `examples/` directories.
- *
- * Rationale:
- *   Developers frequently run `./_build/cacaosim-CTRL` directly from a CMake build directory
- *   without installing or adding `_build` to `$PATH`. Querying Linux `/proc/self/exe` resolves
- *   symlinks and `$PATH` lookups to the true binary directory, falling back cleanly to
- *   `dirname(argv0)` on non-procfs environments.
- */
-static void get_exe_dir(const char *argv0, char *out_dir, size_t cap)
-{
-    /* Prefer Linux /proc/self/exe so symlinks and bare PATH invocations resolve accurately */
-    char    link_buf[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", link_buf, sizeof(link_buf) - 1);
-    if (n > 0)
-    {
-        link_buf[n] = '\0';
-        snprintf(out_dir, cap, "%s", dirname(link_buf));
-        return;
-    }
-    /* Fallback to dirname(argv[0]) when /proc is not mounted */
-    char tmp[PATH_MAX];
-    snprintf(tmp, sizeof(tmp), "%s", (argv0 != NULL) ? argv0 : ".");
-    snprintf(out_dir, cap, "%s", dirname(tmp));
-}
-
-/**
- * resolve_bench_arg() - Resolve an optional CLI `.bench` specifier into a concrete file path
- * @spec:    User-supplied `.bench` path or bare filename, or NULL / empty when omitted
- * @exe_dir: Directory containing `cacaosim-CTRL` (from `get_exe_dir()`, non-NULL)
- * @out:     Destination buffer receiving resolved path, or `""` when starting from a built-in
- *           in-memory preset (non-NULL)
- * @cap:     Capacity of @out in bytes
- *
- * Role:
- *   Maps optional CLI arguments to the exact `.bench` file that `cacaosim_tui_run()` should load
- *   or create on save.
- *
- * Rationale:
- *   Supports three distinct operator workflows without extra flags:
- *     1. Live RTC inspection (`spec == NULL`): checks `$MILK_SHM_DIR/csim_active.bench` (written
- *        whenever a bench is deployed) so running `cacaosim-CTRL` attaches automatically to the
- *        currently active hardware simulation, or returns `""` to open a clean in-memory preset.
- *     2. Explicit file editing: returns `spec` verbatim if it is already readable in CWD or starts
- *        with `/` (allowing creation of new absolute paths).
- *     3. Quick example browsing: searches `$CACAOSIM_SRC_DIR/examples/`, installed
- *        `<prefix>/share/cacaosim/examples/`, and build-tree `<build>/../examples/` before
- *        treating a non-existent relative name as a new `.bench` file to create in CWD.
- */
-static void resolve_bench_arg(const char *spec, const char *exe_dir, char *out, size_t cap)
-{
-    /* Tier 1: No file specified -> attach to active deployed SHM bench if present */
-    if (spec == NULL || spec[0] == '\0')
-    {
-        const char *sd = getenv("MILK_SHM_DIR");
-        char        cand[PATH_MAX];
-        snprintf(cand, sizeof(cand), "%s/csim_active.bench",
-                 (sd != NULL && sd[0] != '\0') ? sd : "/milk/shm");
-        if (access(cand, R_OK) == 0)
-        {
-            snprintf(out, cap, "%s", cand);
-        }
-        else
-        {
-            out[0] = '\0';
-        }
-        return;
-    }
-
-    /* Tier 2: Existing local path or explicit absolute target path */
-    if (access(spec, R_OK) == 0 || spec[0] == '/')
-    {
-        snprintf(out, cap, "%s", spec);
-        return;
-    }
-
-    /* Tier 3: Search source, installed share/, and build-tree example directories */
-    char cand[PATH_MAX];
-    const char *src_env = getenv("CACAOSIM_SRC_DIR");
-    if (src_env != NULL && src_env[0] != '\0')
-    {
-        snprintf(cand, sizeof(cand), "%.1500s/examples/%.512s", src_env, spec);
-        if (access(cand, R_OK) == 0)
-        {
-            snprintf(out, cap, "%s", cand);
-            return;
-        }
-    }
-    snprintf(cand, sizeof(cand), "%.1500s/../share/cacaosim/examples/%.512s", exe_dir, spec);
-    if (access(cand, R_OK) == 0)
-    {
-        snprintf(out, cap, "%s", cand);
-        return;
-    }
-    snprintf(cand, sizeof(cand), "%.1500s/../examples/%.512s", exe_dir, spec);
-    if (access(cand, R_OK) == 0)
-    {
-        snprintf(out, cap, "%s", cand);
-        return;
-    }
-
-    /* Tier 4: Treat unmatched relative name as a new .bench file to create on save */
-    snprintf(out, cap, "%s", spec);
 }
 
 /**
@@ -319,7 +151,7 @@ int main(int argc, char **argv)
 
     cacaosim_tui_opts_t opts;
     cacaosim_tui_opts_defaults(&opts);
-    get_exe_dir(argv[0], opts.exe_dir, sizeof(opts.exe_dir));
+    cacaosim_cli_get_exe_dir(argv[0], opts.exe_dir, sizeof(opts.exe_dir));
 
     const char *bench_arg = NULL;
 
@@ -387,6 +219,6 @@ int main(int argc, char **argv)
     }
 
     char resolved[PATH_MAX];
-    resolve_bench_arg(bench_arg, opts.exe_dir, resolved, sizeof(resolved));
+    cacaosim_cli_resolve_bench(bench_arg, opts.exe_dir, 1, resolved, sizeof(resolved));
     return cacaosim_tui_run(resolved[0] ? resolved : NULL, &opts);
 }

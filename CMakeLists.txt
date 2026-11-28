@@ -35,7 +35,7 @@ else()
     find_library(CBLAS_LIBRARIES NAMES openblas cblas blas REQUIRED)
 endif()
 
-set(SOURCEFILES
+set(COMMON_SOURCES
     src/milkcacaosim.c
     src/common/cacaosim_rng.c
     src/common/cacaosim_detector.c
@@ -45,6 +45,11 @@ set(SOURCEFILES
     src/common/cacaosim_wfstat_core.c
     src/common/cacaosim_perturb.c
     src/common/cacaosim_cuda_stub.c
+    src/common/cacaosim_term_theme.c
+    src/common/cacaosim_cli_util.c
+)
+
+set(PHYSICS_SOURCES
     src/adc/cacaosim_adc.c
     src/adc/cacaosim_adc_FPS.c
     src/optic/cacaosim_optic.c
@@ -67,6 +72,10 @@ set(SOURCEFILES
     src/zwfs/cacaosim_zwfs_FPS.c
     src/fpcam/cacaosim_fpcam_engine.c
     src/fpcam/cacaosim_fpcam_FPS.c
+    src/fused/cacaosim_htsim_FPS.c
+)
+
+set(BENCH_TUI_SOURCES
     src/bench/cacaosim_bench_cfg.c
     src/bench/cacaosim_bench_edit.c
     src/bench/cacaosim_bench_dag.c
@@ -79,7 +88,25 @@ set(SOURCEFILES
     src/bench/cacaosim_tui_render.c
     src/bench/cacaosim_tui_views.c
     src/bench/cacaosim_tui.c
-    src/fused/cacaosim_htsim_FPS.c
+)
+
+set(SOURCEFILES
+    ${COMMON_SOURCES}
+    ${PHYSICS_SOURCES}
+    ${BENCH_TUI_SOURCES}
+)
+
+set(VALIDATE_SOURCES
+    tests/validate/main.c
+    tests/validate/test_core_optics.c
+    tests/validate/test_adc_transmissive.c
+    tests/validate/test_dm.c
+    tests/validate/test_wfs_cam.c
+    tests/validate/test_chromatic.c
+    tests/validate/test_coro_core.c
+    tests/validate/test_coro_lowfs.c
+    tests/validate/test_bench_tui.c
+    tests/validate/test_loop_wfstat.c
 )
 
 set(INCLUDEFILES
@@ -94,6 +121,8 @@ set(INCLUDEFILES
     src/common/cacaosim_wfstat_core.h
     src/common/cacaosim_perturb.h
     src/common/cacaosim_cuda.h
+    src/common/cacaosim_term_theme.h
+    src/common/cacaosim_cli_util.h
     src/adc/cacaosim_adc.h
     src/adc/cacaosim_adc_FPS.h
     src/optic/cacaosim_optic.h
@@ -450,57 +479,36 @@ int main(int argc, char *argv[])
     ")
 
     # ── Standalone Visualizer, Validation & Benchmark Executables ────────────
-    add_executable(cacaosim-bench-view src/bench/cacaosim_view_main.c)
-    target_compile_definitions(cacaosim-bench-view PRIVATE MILK_NO_CLI)
-    target_compile_options(cacaosim-bench-view PRIVATE ${CACAOSIM_C_OPT_FLAGS})
-    target_include_directories(cacaosim-bench-view PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_include_directories(cacaosim-bench-view SYSTEM PRIVATE ${MILK_STANDALONE_INCLUDES})
-    target_link_libraries(cacaosim-bench-view PRIVATE
-        ${LIBNAME}
-        ${MILK_LIBRARIES}
-        ${CACAOSIM_MATH_LIBS}
-    )
-    set_target_properties(cacaosim-bench-view PROPERTIES
-        BUILD_RPATH "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_INSTALL_RPATH}"
-        INSTALL_RPATH "$ORIGIN/../lib;${CMAKE_INSTALL_RPATH}"
-    )
-    install(TARGETS cacaosim-bench-view DESTINATION bin)
+    function(cacaosim_add_standalone_exe target_name)
+        add_executable(${target_name} ${ARGN})
+        target_compile_definitions(${target_name} PRIVATE MILK_NO_CLI)
+        target_compile_options(${target_name} PRIVATE ${CACAOSIM_C_OPT_FLAGS})
+        target_include_directories(${target_name} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests
+        )
+        target_include_directories(${target_name} SYSTEM PRIVATE
+            ${MILK_STANDALONE_INCLUDES}
+            ${CBLAS_INCLUDE_DIRS}
+        )
+        target_link_libraries(${target_name} PRIVATE
+            ${LIBNAME}
+            ${MILK_LIBRARIES}
+            ${CACAOSIM_MATH_LIBS}
+        )
+        set_target_properties(${target_name} PROPERTIES
+            BUILD_RPATH "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_INSTALL_RPATH}"
+            INSTALL_RPATH "$ORIGIN/../lib;${CMAKE_INSTALL_RPATH}"
+        )
+        install(TARGETS ${target_name} DESTINATION bin)
+    endfunction()
 
-    add_executable(cacaosim-CTRL src/bench/cacaosim_ctrl_main.c)
-    target_compile_definitions(cacaosim-CTRL PRIVATE MILK_NO_CLI)
-    target_compile_options(cacaosim-CTRL PRIVATE ${CACAOSIM_C_OPT_FLAGS})
-    target_include_directories(cacaosim-CTRL PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_include_directories(cacaosim-CTRL SYSTEM PRIVATE ${MILK_STANDALONE_INCLUDES})
-    target_link_libraries(cacaosim-CTRL PRIVATE
-        ${LIBNAME}
-        ${MILK_LIBRARIES}
-        ${CACAOSIM_MATH_LIBS}
-    )
-    set_target_properties(cacaosim-CTRL PROPERTIES
-        BUILD_RPATH "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_INSTALL_RPATH}"
-        INSTALL_RPATH "$ORIGIN/../lib;${CMAKE_INSTALL_RPATH}"
-    )
-    install(TARGETS cacaosim-CTRL DESTINATION bin)
+    cacaosim_add_standalone_exe(cacaosim-bench-view src/bench/cacaosim_view_main.c)
+    cacaosim_add_standalone_exe(cacaosim-CTRL src/bench/cacaosim_ctrl_main.c)
 
     enable_testing()
 
-    add_executable(cacaosim-validate tests/cacaosim_validate.c)
-    target_compile_definitions(cacaosim-validate PRIVATE MILK_NO_CLI)
-    target_compile_options(cacaosim-validate PRIVATE ${CACAOSIM_C_OPT_FLAGS})
-    target_include_directories(cacaosim-validate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_include_directories(cacaosim-validate SYSTEM PRIVATE
-        ${MILK_STANDALONE_INCLUDES}
-        ${CBLAS_INCLUDE_DIRS}
-    )
-    target_link_libraries(cacaosim-validate PRIVATE
-        ${LIBNAME}
-        ${MILK_LIBRARIES}
-        ${CACAOSIM_MATH_LIBS}
-    )
-    set_target_properties(cacaosim-validate PROPERTIES
-        BUILD_RPATH "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_INSTALL_RPATH}"
-        INSTALL_RPATH "$ORIGIN/../lib;${CMAKE_INSTALL_RPATH}"
-    )
+    cacaosim_add_standalone_exe(cacaosim-validate ${VALIDATE_SOURCES})
     add_test(NAME cacaosim-validate COMMAND cacaosim-validate)
     add_test(
         NAME cacaosim-integration
@@ -515,39 +523,9 @@ int main(int argc, char *argv[])
         cacaosim-validate cacaosim-integration
         PROPERTIES ENVIRONMENT "${_CTEST_ENV}"
     )
-    install(TARGETS cacaosim-validate DESTINATION bin)
 
-    add_executable(cacaosim-benchmark tests/cacaosim_benchmark.c)
-    target_compile_definitions(cacaosim-benchmark PRIVATE MILK_NO_CLI)
-    target_compile_options(cacaosim-benchmark PRIVATE ${CACAOSIM_C_OPT_FLAGS})
-    target_include_directories(cacaosim-benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_include_directories(cacaosim-benchmark SYSTEM PRIVATE ${MILK_STANDALONE_INCLUDES})
-    target_link_libraries(cacaosim-benchmark PRIVATE
-        ${LIBNAME}
-        ${MILK_LIBRARIES}
-        ${CACAOSIM_MATH_LIBS}
-    )
-    set_target_properties(cacaosim-benchmark PROPERTIES
-        BUILD_RPATH "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_INSTALL_RPATH}"
-        INSTALL_RPATH "$ORIGIN/../lib;${CMAKE_INSTALL_RPATH}"
-    )
-    install(TARGETS cacaosim-benchmark DESTINATION bin)
-
-    add_executable(cacaosim-dm-poke-sim tests/cacaosim_dm_poke_sim.c)
-    target_compile_definitions(cacaosim-dm-poke-sim PRIVATE MILK_NO_CLI)
-    target_compile_options(cacaosim-dm-poke-sim PRIVATE ${CACAOSIM_C_OPT_FLAGS})
-    target_include_directories(cacaosim-dm-poke-sim PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_include_directories(cacaosim-dm-poke-sim SYSTEM PRIVATE ${MILK_STANDALONE_INCLUDES})
-    target_link_libraries(cacaosim-dm-poke-sim PRIVATE
-        ${LIBNAME}
-        ${MILK_LIBRARIES}
-        ${CACAOSIM_MATH_LIBS}
-    )
-    set_target_properties(cacaosim-dm-poke-sim PROPERTIES
-        BUILD_RPATH "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_INSTALL_RPATH}"
-        INSTALL_RPATH "$ORIGIN/../lib;${CMAKE_INSTALL_RPATH}"
-    )
-    install(TARGETS cacaosim-dm-poke-sim DESTINATION bin)
+    cacaosim_add_standalone_exe(cacaosim-benchmark tests/cacaosim_benchmark.c)
+    cacaosim_add_standalone_exe(cacaosim-dm-poke-sim tests/cacaosim_dm_poke_sim.c)
 endif()
 
 # ── Export and install machine-readable options schema JSON ──────────────────

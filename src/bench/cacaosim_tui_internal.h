@@ -42,6 +42,7 @@
 #include <sys/types.h>
 
 #include "bench/cacaosim_tui.h"
+#include "common/cacaosim_term_theme.h"
 
 /* ── Cell Attributes & RGB Palettes ───────────────────────────────────────── */
 
@@ -54,26 +55,17 @@
 #define CS_ATTR_REV       0x08u /**< Reverse video / swap fg & bg (`\033[7m`) */
 /** @} */
 
-/**
- * @brief 24-bit sRGB color triplet `[0..255]` per channel.
- *
- * Stored at full 8-bit-per-channel precision in palettes and screen cells so TrueColor terminals
- * render exact colors while 256-color and 16-color terminals quantize only at flush time.
- */
-typedef struct
-{
-    uint8_t r; /**< Red channel `[0..255]` */
-    uint8_t g; /**< Green channel `[0..255]` */
-    uint8_t b; /**< Blue channel `[0..255]` */
-} cs_tui_rgb_t;
+/** 24-bit sRGB color triplet shared with `cacaosim_term_theme.h`. */
+typedef cs_term_rgb_t cs_tui_rgb_t;
+
+/** Semantic color palette shared with `cacaosim_term_theme.h`. */
+typedef cs_term_palette_t cs_tui_pal_t;
 
 /**
  * @brief Single character cell in the `cs_screen_t` front and back 2D grids.
  *
  * Holds one single-column ASCII character or single-width UTF-8 codepoint (up to 4 UTF-8 bytes
  * plus NUL terminator) together with 24-bit foreground/background colors and SGR attribute bits.
- * Keeping `ch[5]` inline avoids per-cell heap pointers and lets cell equality reduce to a fast
- * fixed-size comparison during delta flushing.
  */
 typedef struct
 {
@@ -83,41 +75,6 @@ typedef struct
     uint8_t      attrs;  /**< Bitwise OR of `CS_ATTR_*` SGR style flags */
     uint8_t      has_bg; /**< 1 to emit explicit background fill (`color_level >= 2`), 0 default */
 } cs_cell_t;
-
-/**
- * @brief Semantic color palette defining a `milk-CTRL`-compatible visual theme.
- *
- * Decouples widget and schematic rendering logic from hardcoded RGB values so all five built-in
- * themes (Dark Slate, Observatory Red night-vision, Okabe-Ito colorblind-safe, Paper Light, and
- * Nordic) share identical layout and contrast hierarchy.
- */
-typedef struct
-{
-    const char  *name;            /**< Short CLI theme identifier (e.g., `"dark"`, `"night"`) */
-    const char  *label;           /**< Human-readable title shown in the Theme Picker modal */
-    cs_tui_rgb_t bg_bar;          /**< Top tab bar and bottom status/action bar background */
-    cs_tui_rgb_t bg_panel;        /**< Primary pane interior background */
-    cs_tui_rgb_t bg_panel_alt;    /**< Alternating table row / secondary card background */
-    cs_tui_rgb_t bg_selected;     /**< Highlighted / active selection row background */
-    cs_tui_rgb_t bg_hover;        /**< Mouse-hover highlight background */
-    cs_tui_rgb_t bg_popup;        /**< Floating modal dialog and tooltip background */
-    cs_tui_rgb_t bg_input;        /**< Inline text-edit field background */
-    cs_tui_rgb_t fg_border;       /**< Unfocused pane border and separator line color */
-    cs_tui_rgb_t fg_border_focus; /**< Focused pane double-border highlight color */
-    cs_tui_rgb_t fg_title;        /**< Pane header title foreground color */
-    cs_tui_rgb_t fg_text;         /**< Standard body and parameter label text color */
-    cs_tui_rgb_t fg_bright;       /**< High-emphasis value and active tab foreground color */
-    cs_tui_rgb_t fg_dim;          /**< De-emphasized hints, inactive glyphs, and grid dots */
-    cs_tui_rgb_t fg_muted;        /**< Secondary metadata, units, and unfocused tab labels */
-    cs_tui_rgb_t fg_stream;       /**< SHM image stream names and active pupil glyph color */
-    cs_tui_rgb_t fg_fps;          /**< `milk` FPS process names and control badges */
-    cs_tui_rgb_t fg_proc;         /**< Compute unit / optical processor category accent */
-    cs_tui_rgb_t fg_active;       /**< Healthy / live / running status indicator (green/teal) */
-    cs_tui_rgb_t fg_warn;         /**< Unsaved-dirty, degraded, or caution indicator (amber) */
-    cs_tui_rgb_t fg_error;        /**< Invalid DAG, missing stream, or error indicator (red) */
-    cs_tui_rgb_t fg_accent;       /**< Hotkey mnemonics, cursor badges, and Strehl highlights */
-    cs_tui_rgb_t fg_conn;         /**< Optical beam routing wires and connector arrows */
-} cs_tui_pal_t;
 
 /**
  * @brief Double-buffered 2D virtual terminal canvas and delta-flush presenter state.

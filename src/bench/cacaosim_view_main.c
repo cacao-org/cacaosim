@@ -62,6 +62,7 @@
 #include "bench/cacaosim_bench_schema.h"
 #include "bench/cacaosim_bench_view.h"
 #include "bench/cacaosim_tui.h"
+#include "common/cacaosim_cli_util.h"
 
 /** Saved original STDIN termios attributes restored upon exiting raw watch/TUI mode or signal. */
 static struct termios        g_orig_termios;
@@ -177,44 +178,9 @@ static const char g_desc_long[] =
     "preview, spectral sparklines, live MILK_SHM_DIR stream status, and interactive\n"
     "edit/deploy/stop TUI controls.";
 
-/**
- * print_opt_line() - Format a single CLI option flag, optional metavariable, and description
- * @c:    Non-zero to emit milk_help ANSI highlight macros (MH_OPT, MH_ARG), 0 for plain monochrome
- * @opt:  Option flag synopsis (e.g. "-w, --watch" or "--theme")
- * @arg:  Optional argument placeholder (e.g. "<name>" or NULL when flag takes no value)
- * @desc: Concise human-readable description of the option's effect
- *
- * Role: Helper used by print_help_full() to align flag tables consistently across colored (-h)
- * and monochrome (-hm / non-TTY) help outputs.
- *
- * Rationale: Options carrying argument metavariables wrap their description onto an indented
- * continuation line so long "<fused|modular>" or "<file.bench>" placeholders never overflow 80-col
- * terminals, whereas boolean flags stay compact on a single 22-column-aligned line.
- */
 static void print_opt_line(int c, const char *opt, const char *arg, const char *desc)
 {
-    if (c)
-    {
-        if (arg != NULL && arg[0] != '\0')
-        {
-            printf("  " MH_OPT "%s" MH_RST " " MH_ARG "%s" MH_RST "\n      %s\n", opt, arg, desc);
-        }
-        else
-        {
-            printf("  " MH_OPT "%-22s" MH_RST " %s\n", opt, desc);
-        }
-    }
-    else
-    {
-        if (arg != NULL && arg[0] != '\0')
-        {
-            printf("  %s %s\n      %s\n", opt, arg, desc);
-        }
-        else
-        {
-            printf("  %-22s %s\n", opt, desc);
-        }
-    }
+    cacaosim_cli_print_opt(c, opt, arg, desc);
 }
 
 /**
@@ -338,111 +304,14 @@ static void print_help_full(const char *prog, int color)
     milk_help_see_also(see_also, 3, color);
 }
 
-/**
- * get_exe_dir() - Resolve the directory containing the running cacaosim-bench-view binary
- * @argv0:   Fallback program path from main()'s argv[0] (may be NULL)
- * @out_dir: Destination buffer receiving NUL-terminated directory path (non-NULL)
- * @cap:     Capacity of @out_dir in bytes
- *
- * Role: Locates the binary's build or install prefix so sibling scripts (cacaosim-bench) and
- * bundled example benches (../share/cacaosim/examples, ../examples) can be discovered without
- * requiring manual environment variable setup.
- *
- * Rationale: Resolves Linux /proc/self/exe first because PATH-dispatched invocations set argv[0]
- * to a bare command name ("cacaosim-bench-view") whose dirname() would Collapse to ".", breaking
- * relative asset lookup when run outside the build/install directory.
- */
 static void get_exe_dir(const char *argv0, char *out_dir, size_t cap)
 {
-    char link_buf[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", link_buf, sizeof(link_buf) - 1);
-    if (n > 0)
-    {
-        link_buf[n] = '\0';
-        char *d     = dirname(link_buf);
-        snprintf(out_dir, cap, "%s", d);
-        return;
-    }
-    char tmp[PATH_MAX];
-    snprintf(tmp, sizeof(tmp), "%s", (argv0 != NULL) ? argv0 : ".");
-    snprintf(out_dir, cap, "%s", dirname(tmp));
+    cacaosim_cli_get_exe_dir(argv0, out_dir, cap);
 }
 
-/**
- * resolve_bench_file() - Locate a .bench file across local, source, install, and SHM search roots
- * @spec:    User-supplied file path or bare example filename (e.g. "two_stage_ao.bench")
- * @exe_dir: Directory of the running executable from get_exe_dir() (non-NULL)
- * @out:     Destination buffer receiving resolved readable path (or @spec fallback on miss)
- * @cap:     Capacity of @out in bytes
- *
- * Role: Resolves shorthand .bench names across six ordered candidate locations:
- *   1. Direct relative/absolute path @spec in the current working directory.
- *   2. $CACAOSIM_SRC_DIR/examples/<spec> (developer source checkout).
- *   3. <exe_dir>/../share/cacaosim/examples/<spec> (installed FHS prefix).
- *   4. <exe_dir>/../examples/<spec> (uninstalled CMake _build/ directory).
- *   5. $MILK_ROOT/share/cacaosim/examples/<spec> (active milk prefix).
- *   6. $MILK_SHM_DIR/<spec> (runtime-generated .bench files stored alongside active SHM loops).
- *
- * Rationale: Letting operators type "cacaosim-bench-view two_stage_ao.bench" from any working
- * directory eliminates tedious path lookups while still copying @spec verbatim into @out on miss
- * so downstream cacaosim_bench_render_file() or cacaosim-CTRL can report the exact missing path or
- * create a new file there.
- *
- * Return: 0 if an existing readable file was resolved into @out, -1 if @spec is empty or not found.
- */
 static int resolve_bench_file(const char *spec, const char *exe_dir, char *out, size_t cap)
 {
-    if (spec == NULL || spec[0] == '\0')
-    {
-        return -1;
-    }
-    if (access(spec, R_OK) == 0)
-    {
-        snprintf(out, cap, "%s", spec);
-        return 0;
-    }
-    if (spec[0] != '/')
-    {
-        const char *src_env = getenv("CACAOSIM_SRC_DIR");
-        if (src_env != NULL && src_env[0] != '\0')
-        {
-            snprintf(out, cap, "%.1500s/examples/%.512s", src_env, spec);
-            if (access(out, R_OK) == 0)
-            {
-                return 0;
-            }
-        }
-        snprintf(out, cap, "%.1500s/../share/cacaosim/examples/%.512s", exe_dir, spec);
-        if (access(out, R_OK) == 0)
-        {
-            return 0;
-        }
-        snprintf(out, cap, "%.1500s/../examples/%.512s", exe_dir, spec);
-        if (access(out, R_OK) == 0)
-        {
-            return 0;
-        }
-        const char *milk_root = getenv("MILK_ROOT");
-        if (milk_root != NULL && milk_root[0] != '\0')
-        {
-            snprintf(out, cap, "%.1500s/share/cacaosim/examples/%.512s", milk_root, spec);
-            if (access(out, R_OK) == 0)
-            {
-                return 0;
-            }
-        }
-        const char *shm_dir = getenv("MILK_SHM_DIR");
-        if (shm_dir != NULL && shm_dir[0] != '\0')
-        {
-            snprintf(out, cap, "%.1500s/%.512s", shm_dir, spec);
-            if (access(out, R_OK) == 0)
-            {
-                return 0;
-            }
-        }
-    }
-    snprintf(out, cap, "%.2048s", spec);
-    return -1;
+    return cacaosim_cli_resolve_bench(spec, exe_dir, 0, out, cap);
 }
 
 /**
@@ -552,67 +421,6 @@ static int write_starter_template(const char *dest_path)
     return 0;
 }
 
-/**
- * find_bench_script() - Locate the executable cacaosim-bench orchestration script
- * @exe_dir: Directory containing the running binary (non-NULL)
- * @out:     Destination buffer receiving resolved script path or PATH command name (non-NULL)
- * @cap:     Capacity of @out in bytes
- *
- * Role: Finds the companion cacaosim-bench launcher across installed bin/, $CACAOSIM_SRC_DIR,
- * uninstalled ../scripts/, or $PATH fallback so --deploy and interactive start/stop actions work
- * identically in build trees and installed prefixes.
- *
- * Rationale: Checking sibling <exe_dir>/cacaosim-bench before falling back to $PATH guarantees
- * that testing a local build invokes the matching local launcher rather than a stale system-wide
- * installation.
- *
- * Return: Always 0 (@out is populated with either a verified executable path or "cacaosim-bench").
- */
-static int find_bench_script(const char *exe_dir, char *out, size_t cap)
-{
-    snprintf(out, cap, "%.1500s/cacaosim-bench", exe_dir);
-    if (access(out, X_OK) == 0)
-    {
-        return 0;
-    }
-    const char *src_env = getenv("CACAOSIM_SRC_DIR");
-    if (src_env != NULL && src_env[0] != '\0')
-    {
-        snprintf(out, cap, "%.1500s/scripts/cacaosim-bench", src_env);
-        if (access(out, X_OK) == 0)
-        {
-            return 0;
-        }
-    }
-    snprintf(out, cap, "%.1500s/../scripts/cacaosim-bench", exe_dir);
-    if (access(out, X_OK) == 0)
-    {
-        return 0;
-    }
-    snprintf(out, cap, "cacaosim-bench");
-    return 0;
-}
-
-/**
- * run_bench_action() - Invoke cacaosim-bench start or stop and capture a concise status summary
- * @exe_dir:      Directory of the running executable used to locate cacaosim-bench (non-NULL)
- * @subcmd:       Subcommand string ("start" or "stop")
- * @bench_path:   Path to .bench configuration file (used when @subcmd != "stop")
- * @mode:         Deployment engine mode ("fused" or "modular")
- * @with_atmturb: Non-zero to append "--atmturb" so atmospheric turbulence starts alongside bench
- * @seeing:       Seeing FWHM in arcseconds passed to "--seeing"
- * @status_out:   Output buffer receiving single-line human-readable outcome message (non-NULL)
- * @status_cap:   Capacity of @status_out in bytes
- *
- * Role: Executes process orchestration via cacaosim-bench (--no-view) over a pipe and distills
- * its stdout/stderr stream into its final non-empty diagnostic line for UI/CLI display.
- *
- * Rationale: Passing "--no-view" prevents recursive invocation of cacaosim-bench-view by the
- * shell script, while capturing stdout+stderr via popen() keeps subprocess chatter from corrupting
- * the alternate screen buffer during interactive deployments.
- *
- * Return: 0 if cacaosim-bench exited with status 0, -1 on popen() failure or non-zero exit code.
- */
 static int run_bench_action(
     const char *exe_dir,
     const char *subcmd,
@@ -623,90 +431,13 @@ static int run_bench_action(
     char       *status_out,
     size_t      status_cap)
 {
-    char script[PATH_MAX];
-    find_bench_script(exe_dir, script, sizeof(script));
-
-    char cmd[4608];
-    if (strcmp(subcmd, "stop") == 0)
-    {
-        snprintf(cmd, sizeof(cmd), "\"%.1800s\" stop --no-view 2>&1", script);
-    }
-    else
-    {
-        snprintf(cmd, sizeof(cmd),
-                 "\"%.1800s\" start --restart --config \"%.1800s\" --mode %.32s %s --seeing %.2f"
-                 " --no-view 2>&1",
-                 script, bench_path, mode, with_atmturb ? "--atmturb" : "", seeing);
-    }
-
-    FILE *pp = popen(cmd, "r");
-    if (pp == NULL)
-    {
-        snprintf(status_out, status_cap, "Failed to invoke cacaosim-bench");
-        return -1;
-    }
-
-    /* Drain subprocess output and retain the last non-blank status/error line */
-    char last_line[256] = { 0 };
-    char line[256];
-    while (fgets(line, sizeof(line), pp) != NULL)
-    {
-        size_t l = strlen(line);
-        while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r'))
-        {
-            line[--l] = '\0';
-        }
-        if (l > 0)
-        {
-            snprintf(last_line, sizeof(last_line), "%s", line);
-        }
-    }
-    int rc = pclose(pp);
-    if (rc == 0)
-    {
-        if (strcmp(subcmd, "stop") == 0)
-        {
-            snprintf(status_out, status_cap, "Stopped running bench units in MILK_SHM_DIR.");
-        }
-        else
-        {
-            snprintf(status_out, status_cap, "Deployed & running (%.16s%s): %.200s", mode,
-                     with_atmturb ? " + atmturb" : "",
-                     last_line[0] ? last_line : bench_path);
-        }
-        return 0;
-    }
-    snprintf(status_out, status_cap, "Action failed (rc=%d): %.220s", WEXITSTATUS(rc),
-             last_line[0] ? last_line : cmd);
-    return -1;
+    return cacaosim_cli_run_bench_action(exe_dir, subcmd, bench_path, mode, with_atmturb, seeing,
+                                         status_out, status_cap);
 }
 
-/**
- * launch_editor() - Open @bench_path synchronously in the user's preferred terminal text editor
- * @bench_path: Path to the .bench file to edit (non-NULL)
- *
- * Role: Spawns $VISUAL, $EDITOR, or POSIX fallback "vi" when the user presses 'e' inside
- * run_watch_or_tui().
- *
- * Rationale: Respecting the standard Unix VISUAL -> EDITOR -> vi precedence lets operators edit
- * raw INI/TOML comments and parameters in their own configured editor and immediately see the
- * updated schematic upon quitting.
- */
 static void launch_editor(const char *bench_path)
 {
-    const char *ed = getenv("VISUAL");
-    if (ed == NULL || ed[0] == '\0')
-    {
-        ed = getenv("EDITOR");
-    }
-    if (ed == NULL || ed[0] == '\0')
-    {
-        ed = "vi";
-    }
-    char cmd[4608];
-    snprintf(cmd, sizeof(cmd), "%.256s \"%.2048s\"", ed, bench_path);
-    int rc = system(cmd);
-    (void) rc;
+    cacaosim_cli_launch_editor(bench_path);
 }
 
 /**

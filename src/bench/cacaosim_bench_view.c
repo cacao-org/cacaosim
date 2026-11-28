@@ -65,195 +65,13 @@
 
 #include "bench/cacaosim_bench_view.h"
 #include "common/cacaosim_mask.h"
+#include "common/cacaosim_term_theme.h"
 #include "pupil/cacaosim_pupil.h"
 
-/**
- * struct cs_rgb_t - 24-bit sRGB color triplet used throughout palette and spectral rendering
- * @r: Red channel intensity in [0..255]
- * @g: Green channel intensity in [0..255]
- * @b: Blue channel intensity in [0..255]
- *
- * Role: Canonical internal color representation prior to terminal capability quantization
- * (TrueColor 24-bit CSI, xterm-256 index, ANSI-16 SGR code, or monochrome suppression).
- */
-typedef struct
-{
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-} cs_rgb_t;
+/** Local aliases for shared terminal color/palette types from `cacaosim_term_theme.h`. */
+typedef cs_term_rgb_t     cs_rgb_t;
+typedef cs_term_palette_t cs_palette_t;
 
-/**
- * struct cs_palette_t - Semantic 15-color theme palette synchronized with milk's overview TUI
- * @name:      Canonical lowercase CLI identifier ("dark", "night", "accessible", "light",
- *             "nordic")
- * @bg_panel:  Nominal panel interior background used as the zero-amplitude blend endpoint for
- *             anti-aliased 2D pupil half-block rendering and soft pill tinting
- * @bg_header: Elevated header/banner background color matching milk TUI title bars
- * @fg_title:  Primary panel border and banner badge accent color
- * @fg_text:   Standard body text color for hardware parameters and numeric scales
- * @fg_bright: High-emphasis foreground for node IDs, file paths, and peak photon rates
- * @fg_dim:    Low-contrast structural foreground for separators, empty spectrum bins, and axes
- * @fg_muted:  Secondary label foreground for parameter keys, units, and auxiliary notes
- * @fg_stream: Highlight color for ImageStreamIO SHM stream names and illuminated pupil amplitude
- * @fg_fps:    Accent color for deformable mirrors, FPS compute badges, and schematic headers
- * @fg_proc:   Accent color for Tip-Tilt mirrors, coronagraphs, and Zernike WFS phase-contrast
- *             nodes
- * @fg_active: Positive status color for valid DAG pills, live SHM indicators, WFS pills, and
- *             shot-noise-limited sensor regimes
- * @fg_warn:   Advisory color for beamsplitters, static WFE nodes, non-identity 2D registrations,
- *             and RON/mixed noise regimes
- * @fg_error:  High-salience alert color for invalid .bench configuration diagnostic panels
- * @fg_accent: Warm highlight color for named optical beams, focal-plane science cameras, and
- *             master clock rates
- * @fg_conn:   Optical axis, tree branch connector, and secondary panel border color
- *
- * Role: Decouples optical schematic semantics (beams, streams, DMs, sensors, warnings, errors)
- * from raw RGB values so switching themes re-colors every panel, badge, and pupil preview
- * coherently.
- */
-typedef struct
-{
-    const char *name;
-    cs_rgb_t    bg_panel;
-    cs_rgb_t    bg_header;
-    cs_rgb_t    fg_title;
-    cs_rgb_t    fg_text;
-    cs_rgb_t    fg_bright;
-    cs_rgb_t    fg_dim;
-    cs_rgb_t    fg_muted;
-    cs_rgb_t    fg_stream;
-    cs_rgb_t    fg_fps;
-    cs_rgb_t    fg_proc;
-    cs_rgb_t    fg_active;
-    cs_rgb_t    fg_warn;
-    cs_rgb_t    fg_error;
-    cs_rgb_t    fg_accent;
-    cs_rgb_t    fg_conn;
-} cs_palette_t;
-
-/**
- * g_palettes - Static lookup table of built-in semantic color palettes
- *
- * Exact RGB triplets match milk's src/cli/overview/render/overview_theme_palettes.c so cacaosim
- * schematics blend seamlessly alongside milk-stream-graph and milk overview dashboards:
- *   - dark:       High-contrast cool slate with cyan streams, periwinkle DMs, and gold beams.
- *   - night:      Long-wavelength red/amber ramp minimizing blue/green scotopic rhodopsin
- *                 bleaching in darkened observatory control rooms.
- *   - accessible: Wong / Okabe-Ito colorblind-safe hues with distinct luminance steps.
- *   - light:      Saturated dark ink tones legible against white/paper terminal backgrounds.
- *   - nordic:     Polar-night slate with muted frost cyan and aurora accents for reduced eye
- *                 strain during extended loop monitoring.
- */
-static const cs_palette_t g_palettes[CACAOSIM_THEME_COUNT] = {
-    /* CACAOSIM_THEME_DARK (default milk dark slate) */
-    {
-        .name      = "dark",
-        .bg_panel  = { 30, 32, 40 },
-        .bg_header = { 40, 44, 58 },
-        .fg_title  = { 130, 170, 255 },
-        .fg_text   = { 200, 205, 215 },
-        .fg_bright = { 240, 245, 255 },
-        .fg_dim    = { 100, 105, 120 },
-        .fg_muted  = { 135, 142, 160 },
-        .fg_stream = { 80, 200, 220 },
-        .fg_fps    = { 130, 170, 255 },
-        .fg_proc   = { 180, 140, 255 },
-        .fg_active = { 80, 220, 80 },
-        .fg_warn   = { 255, 180, 0 },
-        .fg_error  = { 240, 60, 60 },
-        .fg_accent = { 255, 215, 80 },
-        .fg_conn   = { 100, 130, 180 },
-    },
-    /* CACAOSIM_THEME_NIGHT (Observatory Red — night-vision safe) */
-    {
-        .name      = "night",
-        .bg_panel  = { 24, 8, 8 },
-        .bg_header = { 42, 12, 12 },
-        .fg_title  = { 255, 90, 60 },
-        .fg_text   = { 210, 65, 45 },
-        .fg_bright = { 255, 120, 85 },
-        .fg_dim    = { 115, 35, 28 },
-        .fg_muted  = { 155, 48, 36 },
-        .fg_stream = { 245, 95, 65 },
-        .fg_fps    = { 255, 80, 50 },
-        .fg_proc   = { 225, 65, 70 },
-        .fg_active = { 255, 115, 60 },
-        .fg_warn   = { 255, 95, 40 },
-        .fg_error  = { 255, 45, 45 },
-        .fg_accent = { 255, 130, 70 },
-        .fg_conn   = { 145, 42, 32 },
-    },
-    /* CACAOSIM_THEME_ACCESSIBLE (Okabe-Ito colorblind-safe) */
-    {
-        .name      = "accessible",
-        .bg_panel  = { 26, 28, 34 },
-        .bg_header = { 38, 42, 52 },
-        .fg_title  = { 86, 180, 233 },
-        .fg_text   = { 215, 220, 228 },
-        .fg_bright = { 250, 252, 255 },
-        .fg_dim    = { 110, 116, 128 },
-        .fg_muted  = { 150, 158, 172 },
-        .fg_stream = { 86, 180, 233 },
-        .fg_fps    = { 0, 114, 178 },
-        .fg_proc   = { 204, 121, 167 },
-        .fg_active = { 0, 158, 115 },
-        .fg_warn   = { 230, 159, 0 },
-        .fg_error  = { 213, 94, 0 },
-        .fg_accent = { 240, 228, 66 },
-        .fg_conn   = { 115, 145, 175 },
-    },
-    /* CACAOSIM_THEME_LIGHT (Paper Light) */
-    {
-        .name      = "light",
-        .bg_panel  = { 236, 239, 244 },
-        .bg_header = { 220, 226, 236 },
-        .fg_title  = { 25, 75, 175 },
-        .fg_text   = { 35, 40, 50 },
-        .fg_bright = { 10, 15, 25 },
-        .fg_dim    = { 130, 136, 150 },
-        .fg_muted  = { 95, 102, 118 },
-        .fg_stream = { 0, 118, 142 },
-        .fg_fps    = { 30, 85, 185 },
-        .fg_proc   = { 125, 55, 175 },
-        .fg_active = { 20, 135, 55 },
-        .fg_warn   = { 185, 105, 0 },
-        .fg_error  = { 195, 30, 35 },
-        .fg_accent = { 165, 95, 0 },
-        .fg_conn   = { 105, 125, 160 },
-    },
-    /* CACAOSIM_THEME_NORDIC (Nord frost & aurora) */
-    {
-        .name      = "nordic",
-        .bg_panel  = { 46, 52, 64 },
-        .bg_header = { 59, 66, 82 },
-        .fg_title  = { 136, 192, 208 },
-        .fg_text   = { 216, 222, 233 },
-        .fg_bright = { 236, 239, 244 },
-        .fg_dim    = { 108, 118, 138 },
-        .fg_muted  = { 144, 156, 178 },
-        .fg_stream = { 143, 188, 187 },
-        .fg_fps    = { 129, 161, 193 },
-        .fg_proc   = { 180, 142, 173 },
-        .fg_active = { 163, 190, 140 },
-        .fg_warn   = { 235, 203, 139 },
-        .fg_error  = { 191, 97, 106 },
-        .fg_accent = { 235, 203, 139 },
-        .fg_conn   = { 94, 129, 172 },
-    },
-};
-
-/**
- * cacaosim_view_opts_defaults() - Populate default milk-styled visualization options
- * @opts: Destination rendering options structure (safe no-op if NULL)
- *
- * Role: Initializes @opts with standard auto-detection sentinels (color_level = -1, width = 0)
- * and enables full rich output (dark theme, UTF-8 box-drawing, live SHM checks, hardware tables,
- * and workflow hints footer).
- *
- * Rationale: Providing a single canonical defaults initializer lets callers override one or two
- * fields (e.g. disabling footer in watch mode) without enumerating every rendering knob.
- */
 void cacaosim_view_opts_defaults(cacaosim_view_opts_t *opts)
 {
     if (opts == NULL)
@@ -269,149 +87,27 @@ void cacaosim_view_opts_defaults(cacaosim_view_opts_t *opts)
     opts->width       = 0;
 }
 
-/**
- * cacaosim_view_theme_name() - Return human-readable canonical name for a theme index
- * @theme: Palette index from enum cacaosim_view_theme_t
- *
- * Role: Resolves a theme enum value to its lowercase string label in g_palettes[].
- *
- * Rationale: Safely clamps out-of-range indices to "dark" so UI status bars never dereference
- * invalid memory even if an unvalidated integer is passed.
- *
- * Return: Static NUL-terminated theme name ("dark" if @theme < 0 or >= CACAOSIM_THEME_COUNT).
- */
 const char *cacaosim_view_theme_name(int theme)
 {
-    if (theme < 0 || theme >= CACAOSIM_THEME_COUNT)
-    {
-        return "dark";
-    }
-    return g_palettes[theme].name;
+    return cacaosim_term_theme_name(theme);
 }
 
-/**
- * cacaosim_view_theme_from_name() - Parse a case-insensitive theme name or alias
- * @name: Candidate theme string (e.g. "dark", "night", "red", "accessible", "light", "nordic",
- *        "nord"); may be NULL
- *
- * Role: Converts CLI --theme strings into validated cacaosim_view_theme_t indices.
- *
- * Rationale: Accepts ergonomic observatory/community aliases ("red" for night-vision mode and
- * "nord" for nordic) while returning -1 on unknown strings so CLI argument parsers can report
- * explicit valid choices.
- *
- * Return: Theme index in [0..CACAOSIM_THEME_COUNT-1], or -1 if @name is NULL or unrecognized.
- */
 int cacaosim_view_theme_from_name(const char *name)
 {
-    if (name == NULL)
-    {
-        return -1;
-    }
-    for (int i = 0; i < CACAOSIM_THEME_COUNT; i++)
-    {
-        if (strcasecmp(name, g_palettes[i].name) == 0)
-        {
-            return i;
-        }
-    }
-    if (strcasecmp(name, "red") == 0)
-    {
-        return CACAOSIM_THEME_NIGHT;
-    }
-    if (strcasecmp(name, "nord") == 0)
-    {
-        return CACAOSIM_THEME_NORDIC;
-    }
-    return -1;
+    return cacaosim_term_theme_from_name(name);
 }
 
-/**
- * resolve_color_level() - Determine effective ANSI color capability for destination stream @fp
- * @opts: Caller rendering options (NULL or opts->color_level < 0 triggers auto-detection)
- * @fp:   Target output FILE stream (inspected via fileno() + isatty(); may be NULL or memstream)
- *
- * Role: Resolves the effective SGR color emission tier:
- *   0 = monochrome (no CSI color/bold escapes),
- *   1 = 16-color standard ANSI SGR (30..37, 90..97, 40..47),
- *   2 = xterm-256 indexed palette (38;5;N / 48;5;N),
- *   3 = 24-bit TrueColor RGB (38;2;R;G;B / 48;2;R;G;B).
- *
- * Rationale: Mirrors milk's ov_detect_color_level() rules verbatim: explicit caller overrides
- * (--pretty / --text) win first; otherwise any non-empty NO_COLOR environment variable
- * (https://no-color.org), non-TTY output stream (pipes, files, open_memstream with fileno == -1),
- * or TERM=dumb drops cleanly to monochrome so redirected logs never contain raw escape garbage.
- *
- * Return: Effective color level integer in [0..3].
- */
 static int resolve_color_level(const cacaosim_view_opts_t *opts, FILE *fp)
 {
-    if (opts != NULL && opts->color_level >= 0)
-    {
-        return (opts->color_level > 3) ? 3 : opts->color_level;
-    }
-    const char *nocolor = getenv("NO_COLOR");
-    if (nocolor != NULL && nocolor[0] != '\0')
-    {
-        return 0;
-    }
-    int fd = (fp != NULL) ? fileno(fp) : -1;
-    if (fd < 0 || !isatty(fd))
-    {
-        return 0;
-    }
-    const char *term = getenv("TERM");
-    if (term == NULL || term[0] == '\0' || strcmp(term, "dumb") == 0)
-    {
-        return 0;
-    }
-    const char *colorterm = getenv("COLORTERM");
-    if (colorterm != NULL &&
-        (strstr(colorterm, "truecolor") != NULL || strstr(colorterm, "24bit") != NULL))
-    {
-        return 3;
-    }
-    if (strstr(term, "256color") != NULL)
-    {
-        return 2;
-    }
-    return 1;
+    int req    = (opts != NULL) ? opts->color_level : -1;
+    int fd     = (fp != NULL) ? fileno(fp) : -1;
+    int is_tty = (fd >= 0 && isatty(fd)) ? 1 : 0;
+    return cacaosim_term_detect_color(req, is_tty);
 }
 
-/**
- * resolve_ascii_mode() - Decide whether to restrict glyphs to pure 7-bit ASCII
- * @opts: Caller rendering options (NULL-safe)
- *
- * Role: Selects between rich UTF-8 rounded box-drawing / block sparklines (0) and 7-bit ASCII
- * fallback glyphs (1).
- *
- * Rationale: Minimal container environments, CI runners, and legacy serial/SSH sessions often run
- * under LC_ALL=C or POSIX locales where multi-byte UTF-8 box characters render as mojibake ("???").
- * Checking LC_ALL -> LC_CTYPE -> LANG hierarchy automatically degrades to crisp 7-bit ASCII
- * whenever UTF-8 locale support is absent.
- *
- * Return: 1 for pure 7-bit ASCII output, 0 for UTF-8 box-drawing and block glyphs.
- */
 static int resolve_ascii_mode(const cacaosim_view_opts_t *opts)
 {
-    if (opts != NULL && opts->ascii_only)
-    {
-        return 1;
-    }
-    const char *lc = getenv("LC_ALL");
-    if (lc == NULL || lc[0] == '\0')
-    {
-        lc = getenv("LC_CTYPE");
-    }
-    if (lc == NULL || lc[0] == '\0')
-    {
-        lc = getenv("LANG");
-    }
-    if (lc != NULL && (strcmp(lc, "C") == 0 || strcmp(lc, "POSIX") == 0))
-    {
-        return 1;
-    }
-    return 0;
+    return cacaosim_term_detect_ascii((opts != NULL) ? opts->ascii_only : 0);
 }
 
 /**
@@ -457,131 +153,24 @@ static int resolve_panel_width(const cacaosim_view_opts_t *opts, FILE *fp)
     return cols;
 }
 
-/**
- * rgb_to_256() - Quantize a 24-bit sRGB color into the closest xterm-256 palette index
- * @c: Input 24-bit RGB color triplet
- *
- * Role: Maps arbitrary theme and spectral colors onto xterm's 256-color table (indices 16..255)
- * when rendering on color_level == 2 terminals (e.g. TERM=xterm-256color without COLORTERM).
- *
- * Rationale: Matches milk's overview_theme_draw.h quantizer. Near-neutral grays (|R-G| < 10 and
- * |G-B| < 10) are routed to the 24-step grayscale ramp (indices 232..255, plus pure black 16 and
- * white 231) so slate borders and muted text never acquire unwanted color casts from the coarse
- * 6x6x6 color cube (indices 16..231).
- *
- * Return: xterm-256 palette index in [16..255].
- */
 static int rgb_to_256(cs_rgb_t c)
 {
-    int dr = (int) c.r - (int) c.g;
-    int dg = (int) c.g - (int) c.b;
-    if (dr < 0)
-    {
-        dr = -dr;
-    }
-    if (dg < 0)
-    {
-        dg = -dg;
-    }
-    /* Route achromatic / near-neutral slate tones onto the 24-step grayscale ramp */
-    if (dr < 10 && dg < 10)
-    {
-        if (c.r < 8)
-        {
-            return 16;
-        }
-        if (c.r > 248)
-        {
-            return 231;
-        }
-        return 232 + (((int) c.r - 8) * 24) / 247;
-    }
-    /* Quantize chromatic colors onto the 6x6x6 xterm RGB cube */
-    int r6 = ((int) c.r * 5 + 127) / 255;
-    int g6 = ((int) c.g * 5 + 127) / 255;
-    int b6 = ((int) c.b * 5 + 127) / 255;
-    return 16 + 36 * r6 + 6 * g6 + b6;
+    return cacaosim_term_rgb_to_256(c);
 }
 
-/**
- * rgb_to_16() - Quantize a 24-bit sRGB color into a 4-bit ANSI-16 color index
- * @c: Input 24-bit RGB color triplet
- *
- * Role: Maps RGB colors onto standard 16-color ANSI indices [0..15] (0..7 normal, 8..15 bright)
- * for legacy color_level == 1 terminals.
- *
- * Rationale: Uses ITU-R BT.601 perceived luminance (0.299*R + 0.587*G + 0.114*B) to select the
- * high-intensity bit (+8) and lifts dim grays (base == 0, lum > 55) to bright-black / dark-gray
- * (index 8) so dimmed borders and muted labels remain legible instead of collapsing to black (0).
- *
- * Return: ANSI-16 color index in [0..15].
- */
 static int rgb_to_16(cs_rgb_t c)
 {
-    int lum    = (299 * (int) c.r + 587 * (int) c.g + 114 * (int) c.b) / 1000;
-    int bright = (lum > 150) ? 8 : 0;
-    int base   = ((c.r >= 110) ? 1 : 0) | ((c.g >= 110) ? 2 : 0) | ((c.b >= 110) ? 4 : 0);
-    if (base == 0 && lum > 55)
-    {
-        return 8;
-    }
-    return base + bright;
+    return cacaosim_term_rgb_to_16(c);
 }
 
-/**
- * rgb_on() - Choose a high-contrast dark or light foreground ink for solid pill background @bg
- * @bg: Solid badge background color
- *
- * Role: Computes readable text foreground color for inverted solid pills (sb_pill()).
- *
- * Rationale: Comparing BT.601 weighted luma (299*R + 587*G + 114*B) against a mid-perceptual
- * threshold (140000 out of 255000) automatically switches between near-black ink on bright/warm
- * pills (e.g. gold/cyan/green) and crisp off-white ink on deep red/blue pills across all 5 themes.
- *
- * Return: High-contrast foreground cs_rgb_t triplet.
- */
 static cs_rgb_t rgb_on(cs_rgb_t bg)
 {
-    int lum = 299 * (int) bg.r + 587 * (int) bg.g + 114 * (int) bg.b;
-    if (lum > 140000)
-    {
-        cs_rgb_t dark = { 18, 20, 26 };
-        return dark;
-    }
-    cs_rgb_t light = { 245, 248, 255 };
-    return light;
+    return cacaosim_term_rgb_on(bg);
 }
 
-/**
- * rgb_lerp() - Linearly interpolate between two 24-bit sRGB colors with clamping
- * @a: Start color (returned when @t <= 0.0f)
- * @b: End color (returned when @t >= 1.0f)
- * @t: Blend fraction clamped to [0.0f..1.0f]
- *
- * Role: Core color-blending primitive used for anti-aliased pupil amplitude shading, soft-tinted
- * badge backgrounds, and continuous piecewise-linear spectral wavelength color ramps.
- *
- * Rationale: Clamping @t in-place guards against out-of-band wavelengths (< 0.40 um or > 2.40 um)
- * or numerical overshoot in pupil anti-aliasing without requiring callers to pre-clamp.
- *
- * Return: Interpolated and rounded cs_rgb_t color triplet.
- */
 static cs_rgb_t rgb_lerp(cs_rgb_t a, cs_rgb_t b, float t)
 {
-    if (t < 0.0f)
-    {
-        t = 0.0f;
-    }
-    if (t > 1.0f)
-    {
-        t = 1.0f;
-    }
-    cs_rgb_t out = {
-        .r = (uint8_t) ((float) a.r + t * ((float) b.r - (float) a.r) + 0.5f),
-        .g = (uint8_t) ((float) a.g + t * ((float) b.g - (float) a.g) + 0.5f),
-        .b = (uint8_t) ((float) a.b + t * ((float) b.b - (float) a.b) + 0.5f),
-    };
-    return out;
+    return cacaosim_term_rgb_lerp(a, b, t);
 }
 
 /**
@@ -851,48 +440,7 @@ static void sb_soft_pill(sbuf_t *sb, int lvl, cs_rgb_t bg_panel, cs_rgb_t fg, co
  */
 static int vis_cols(const char *s)
 {
-    int                  cols = 0;
-    const unsigned char *p    = (const unsigned char *) s;
-    while (*p != '\0')
-    {
-        /* Skip zero-width ECMA-48 CSI escape sequences: ESC '[' <params> <final 0x40..0x7E> */
-        if (*p == 0x1B && p[1] == '[')
-        {
-            p += 2;
-            while (*p != '\0' && (*p < 0x40 || *p > 0x7E))
-            {
-                p++;
-            }
-            if (*p != '\0')
-            {
-                p++;
-            }
-            continue;
-        }
-        /* Advance across 1-, 2-, 3-, or 4-byte UTF-8 codepoint sequences as 1 display column */
-        if ((*p & 0x80u) == 0)
-        {
-            p += 1;
-        }
-        else if ((*p & 0xE0u) == 0xC0u && p[1] != '\0')
-        {
-            p += 2;
-        }
-        else if ((*p & 0xF0u) == 0xE0u && p[1] != '\0' && p[2] != '\0')
-        {
-            p += 3;
-        }
-        else if ((*p & 0xF8u) == 0xF0u && p[1] != '\0' && p[2] != '\0' && p[3] != '\0')
-        {
-            p += 4;
-        }
-        else
-        {
-            p += 1;
-        }
-        cols++;
-    }
-    return cols;
+    return cacaosim_term_utf8_cols(s);
 }
 
 /**
@@ -1279,66 +827,7 @@ static void sb_stream_tag(sbuf_t *sb, const view_env_t *ev, const char *name)
  */
 static cs_rgb_t lambda_color(const view_env_t *ev, float lam_um)
 {
-    /* Night-vision override: monotonic amber-red to deep-crimson ramp across 0.40..2.40 um */
-    if (ev->theme_idx == CACAOSIM_THEME_NIGHT)
-    {
-        float    t  = (lam_um - 0.40f) / 2.00f;
-        cs_rgb_t c0 = { 255, 115, 70 };
-        cs_rgb_t c1 = { 165, 35, 30 };
-        return rgb_lerp(c0, c1, t);
-    }
-    /* Accessible override: quantized Okabe-Ito astronomical passband colors (Vis, I/Y, J, H, K) */
-    if (ev->theme_idx == CACAOSIM_THEME_ACCESSIBLE)
-    {
-        if (lam_um < 0.70f)
-        {
-            cs_rgb_t c = { 86, 180, 233 };
-            return c;
-        }
-        if (lam_um < 1.05f)
-        {
-            cs_rgb_t c = { 0, 158, 115 };
-            return c;
-        }
-        if (lam_um < 1.45f)
-        {
-            cs_rgb_t c = { 240, 228, 66 };
-            return c;
-        }
-        if (lam_um < 1.90f)
-        {
-            cs_rgb_t c = { 230, 159, 0 };
-            return c;
-        }
-        cs_rgb_t c = { 213, 94, 0 };
-        return c;
-    }
-
-    /* Continuous 7-knot visible + false-color NIR chromaticity ramp */
-    cs_rgb_t stops[7] = {
-        { 115, 115, 255 }, /* 0.40 um Violet-Blue */
-        { 65, 205, 235 },  /* 0.50 um Cyan-Green  */
-        { 130, 230, 95 },  /* 0.58 um Yellow-Green */
-        { 255, 180, 65 },  /* 0.70 um Orange-Red  */
-        { 245, 95, 85 },   /* 0.95 um Far-Red / Y */
-        { 235, 130, 155 }, /* 1.45 um J/H-band    */
-        { 185, 95, 215 },  /* 2.40 um K-band      */
-    };
-    float knots[7] = { 0.40f, 0.50f, 0.58f, 0.70f, 0.95f, 1.45f, 2.40f };
-
-    if (lam_um <= knots[0])
-    {
-        return stops[0];
-    }
-    for (int i = 0; i < 6; i++)
-    {
-        if (lam_um <= knots[i + 1])
-        {
-            float t = (lam_um - knots[i]) / (knots[i + 1] - knots[i]);
-            return rgb_lerp(stops[i], stops[i + 1], t);
-        }
-    }
-    return stops[6];
+    return cacaosim_term_lambda_rgb(lam_um, ev->theme_idx);
 }
 
 /**
@@ -2607,7 +2096,7 @@ static void init_view_env(
 
     ev->fp        = fp;
     ev->theme_idx = tidx;
-    ev->pal       = &g_palettes[tidx];
+    ev->pal       = cacaosim_term_palette(tidx);
     ev->lvl       = resolve_color_level(opts, fp);
     ev->ascii     = resolve_ascii_mode(opts);
     ev->check_shm = opts->check_shm;
