@@ -94,6 +94,7 @@ typedef struct
     float         *d_lam_um;
     float         *d_disp_sx;
     float         *d_disp_sy;
+    float         *d_disp_z;
     float         *d_lowfs_pup_mask;
     cuComplex     *d_pup_mask;
     cuComplex     *d_lyot_cplx;
@@ -162,6 +163,8 @@ __global__ static void k_coro_build_epup_batch(
     const float *__restrict__     lam_um,
     const float *__restrict__     disp_sx,
     const float *__restrict__     disp_sy,
+    const float *__restrict__     disp_z,
+    float                         inv_rpup,
     uint32_t                      nwf,
     uint64_t                      npix_wf,
     int32_t                       eff_nlam,
@@ -190,10 +193,18 @@ __global__ static void k_coro_build_epup_batch(
         return;
     }
 
-    uint32_t ix       = (uint32_t) (p % nwf);
-    uint32_t iy       = (uint32_t) (p / nwf);
-    float    p0_xy    = 0.5f * (float) (nwf - 1u);
-    float    disp_opd = disp_sx[c] * ((float) ix - p0_xy) + disp_sy[c] * ((float) iy - p0_xy);
+    uint32_t     ix       = (uint32_t) (p % nwf);
+    uint32_t     iy       = (uint32_t) (p / nwf);
+    float        p0_xy    = 0.5f * (float) (nwf - 1u);
+    float        dx       = (float) ix - p0_xy;
+    float        dy       = (float) iy - p0_xy;
+    float        disp_opd = disp_sx[c] * dx + disp_sy[c] * dy;
+    const float *zc       = &disp_z[c * CACAOSIM_DISP_NZERN];
+    if (zc[0] != 0.0f || zc[1] != 0.0f || zc[2] != 0.0f || zc[3] != 0.0f || zc[4] != 0.0f ||
+        zc[5] != 0.0f)
+    {
+        disp_opd += cacaosim_disp_eval_z6_opd(zc, dx * inv_rpup, dy * inv_rpup);
+    }
     float    kc       = CACAOSIM_TWO_PI_F / lam_um[c];
     float    pr       = 0.0f;
     float    pi       = 0.0f;
@@ -856,6 +867,8 @@ extern "C" int cacaosim_coro_cuda_init(cacaosim_coro_ctx_t *ctx, void *ext_strea
     if (cudaMalloc((void **) &cs->d_lam_um, nlam * sizeof(float)) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_disp_sx, nlam * sizeof(float)) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_disp_sy, nlam * sizeof(float)) != cudaSuccess ||
+        cudaMalloc((void **) &cs->d_disp_z, nlam * CACAOSIM_DISP_NZERN * sizeof(float)) !=
+            cudaSuccess ||
         cudaMalloc((void **) &cs->d_lowfs_pup_mask, wf_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_lyot_cplx, poly_c) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_in_opd, stg_f) != cudaSuccess ||
@@ -884,6 +897,8 @@ extern "C" int cacaosim_coro_cuda_init(cacaosim_coro_ctx_t *ctx, void *ext_strea
                     cs->stream);
     cudaMemcpyAsync(cs->d_disp_sy, ctx->disp_sy, nlam * sizeof(float), cudaMemcpyHostToDevice,
                     cs->stream);
+    cudaMemcpyAsync(cs->d_disp_z, ctx->disp_z, nlam * CACAOSIM_DISP_NZERN * sizeof(float),
+                    cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_lowfs_pup_mask, ctx->lowfs_pup_mask, wf_bytes, cudaMemcpyHostToDevice,
                     cs->stream);
     cudaMemcpyAsync(cs->d_lyot_cplx, ctx->lyot_cplx, poly_c, cudaMemcpyHostToDevice, cs->stream);
@@ -1004,6 +1019,7 @@ extern "C" void cacaosim_coro_cuda_free(cacaosim_coro_ctx_t *ctx)
     cudaFree(cs->d_lam_um);
     cudaFree(cs->d_disp_sx);
     cudaFree(cs->d_disp_sy);
+    cudaFree(cs->d_disp_z);
     cudaFree(cs->d_lowfs_pup_mask);
     cudaFree(cs->d_pup_mask);
     cudaFree(cs->d_lyot_cplx);
@@ -1050,8 +1066,10 @@ extern "C" void cacaosim_coro_cuda_upload_disp(cacaosim_coro_ctx_t *ctx)
         return;
     }
     size_t lam_bytes = (size_t) ctx->eff_nlam * sizeof(float);
+    size_t z_bytes   = (size_t) ctx->eff_nlam * CACAOSIM_DISP_NZERN * sizeof(float);
     cudaMemcpyAsync(cs->d_disp_sx, ctx->disp_sx, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_disp_sy, ctx->disp_sy, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
+    cudaMemcpyAsync(cs->d_disp_z, ctx->disp_z, z_bytes, cudaMemcpyHostToDevice, cs->stream);
 }
 
 /**
@@ -1256,9 +1274,13 @@ extern "C" void cacaosim_coro_cuda_step_poly(
     const uint32_t bl_wf   = (uint32_t) ((npix_wf + 255ULL) / 256ULL);
     dim3           grd_wf(bl_wf, (unsigned int) eff_nlam, 1);
 
+    const float pfrac    = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+    const float inv_rpup = 2.0f / ((float) ctx->cfg.nwf * pfrac);
+
     k_coro_build_epup_batch<<<grd_wf, 256, 0, cs->stream>>>(
         din_opd, din_amp, dev_map, dev_in_stride, cs->d_pup_mask, cs->d_lam_um, cs->d_disp_sx,
-        cs->d_disp_sy, ctx->cfg.nwf, npix_wf, eff_nlam, ctx->in_poly_mode, cs->d_epup);
+        cs->d_disp_sy, cs->d_disp_z, inv_rpup, ctx->cfg.nwf, npix_wf, eff_nlam, ctx->in_poly_mode,
+        cs->d_epup);
 
     if (ctx->skip_fpm)
     {

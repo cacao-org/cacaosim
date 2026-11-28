@@ -47,6 +47,8 @@ set(SOURCEFILES
     src/common/cacaosim_cuda_stub.c
     src/adc/cacaosim_adc.c
     src/adc/cacaosim_adc_FPS.c
+    src/optic/cacaosim_optic.c
+    src/optic/cacaosim_optic_FPS.c
     src/pupil/cacaosim_pupil.c
     src/pupil/cacaosim_mkpupil_FPS.c
     src/beam/cacaosim_mkbeam_FPS.c
@@ -94,6 +96,8 @@ set(INCLUDEFILES
     src/common/cacaosim_cuda.h
     src/adc/cacaosim_adc.h
     src/adc/cacaosim_adc_FPS.h
+    src/optic/cacaosim_optic.h
+    src/optic/cacaosim_optic_FPS.h
     src/pupil/cacaosim_pupil.h
     src/pupil/cacaosim_mkpupil_FPS.h
     src/beam/cacaosim_mkbeam_FPS.h

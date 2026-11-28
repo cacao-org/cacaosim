@@ -197,11 +197,16 @@ static void MILK_HOT shwfs_propagate_cpu(
 
             for (int32_t c = 0; c < nlam; c++)
             {
-                const float opd_to_rad = ctx->k_rad[c];
-                const float sx_c       = ctx->disp_sx[c];
-                const float sy_c       = ctx->disp_sy[c];
-                const float p0_xy      = 0.5f * (float) (nwf - 1u);
-                const int   has_disp   = (sx_c != 0.0f || sy_c != 0.0f) ? 1 : 0;
+                const float  opd_to_rad = ctx->k_rad[c];
+                const float  sx_c       = ctx->disp_sx[c];
+                const float  sy_c       = ctx->disp_sy[c];
+                const float  p0_xy      = 0.5f * (float) (nwf - 1u);
+                const float  pfrac      = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+                const float  inv_rpup   = 2.0f / ((float) nwf * pfrac);
+                const int    has_disp   = (sx_c != 0.0f || sy_c != 0.0f) ? 1 : 0;
+                const float *z6_c       = ctx->disp_z_active
+                                              ? &ctx->disp_z[(size_t) c * CACAOSIM_DISP_NZERN]
+                                              : NULL;
                 __builtin_memset(work, 0, (size_t) npix_sfft * 2u * sizeof(float));
 
                 for (uint32_t ly = 0; ly < ny; ly++)
@@ -210,7 +215,9 @@ static void MILK_HOT shwfs_propagate_cpu(
                     float    sy_im = sh1d[2u * ly + 1u];
                     uint64_t p_row = (uint64_t) (y0 + ly) * nwf + x0;
                     float   *w_row = &work[(size_t) ly * nfft * 2u];
-                    float    dy    = has_disp ? (sy_c * ((float) (y0 + ly) - p0_xy)) : 0.0f;
+                    float    yf    = (float) (y0 + ly) - p0_xy;
+                    float    v_pup = yf * inv_rpup;
+                    float    dy    = has_disp ? (sy_c * yf) : 0.0f;
 
                     for (uint32_t lx = 0; lx < nx; lx++)
                     {
@@ -225,7 +232,12 @@ static void MILK_HOT shwfs_propagate_cpu(
                             continue;
                         }
 
-                        float opd = has_disp ? (sx_c * ((float) (x0 + lx) - p0_xy) + dy) : 0.0f;
+                        float xf  = (float) (x0 + lx) - p0_xy;
+                        float opd = has_disp ? (sx_c * xf + dy) : 0.0f;
+                        if (z6_c != NULL)
+                        {
+                            opd += cacaosim_disp_eval_z6_opd(z6_c, xf * inv_rpup, v_pup);
+                        }
                         if (wf_in != NULL)
                         {
                             opd += wf_to_opd * wf_in[p];
@@ -319,14 +331,19 @@ static void MILK_HOT shwfs_propagate_poly_cpu(
 
             for (int32_t c = 0; c < nlam; c++)
             {
-                uint32_t m0       = m0_arr[c];
-                uint32_t m1       = m1_arr[c];
-                float    w1       = al_arr[c];
-                float    w0       = 1.0f - w1;
-                float    kc       = ctx->k_rad[c];
-                float    sx_c     = ctx->disp_sx[c];
-                float    sy_c     = ctx->disp_sy[c];
-                int      has_disp = (sx_c != 0.0f || sy_c != 0.0f) ? 1 : 0;
+                uint32_t     m0       = m0_arr[c];
+                uint32_t     m1       = m1_arr[c];
+                float        w1       = al_arr[c];
+                float        w0       = 1.0f - w1;
+                float        kc       = ctx->k_rad[c];
+                float        sx_c     = ctx->disp_sx[c];
+                float        sy_c     = ctx->disp_sy[c];
+                int          has_disp = (sx_c != 0.0f || sy_c != 0.0f) ? 1 : 0;
+                float        pfrac    = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+                float        inv_rpup = 2.0f / ((float) nwf * pfrac);
+                const float *z6_c     = ctx->disp_z_active
+                                            ? &ctx->disp_z[(size_t) c * CACAOSIM_DISP_NZERN]
+                                            : NULL;
 
                 const float *o0 =
                     (beam_opd != NULL) ? (beam_opd + (uint64_t) m0 * chan_stride) : NULL;
@@ -346,7 +363,9 @@ static void MILK_HOT shwfs_propagate_poly_cpu(
                     float    sy_im = sh1d[2u * ly + 1u];
                     uint64_t p_row = (uint64_t) (y0 + ly) * nwf + x0;
                     float   *w_row = &work[(size_t) ly * nfft * 2u];
-                    float    dy    = has_disp ? (sy_c * ((float) (y0 + ly) - p0_xy)) : 0.0f;
+                    float    yf    = (float) (y0 + ly) - p0_xy;
+                    float    v_pup = yf * inv_rpup;
+                    float    dy    = has_disp ? (sy_c * yf) : 0.0f;
 
                     for (uint32_t lx = 0; lx < nx; lx++)
                     {
@@ -358,7 +377,12 @@ static void MILK_HOT shwfs_propagate_poly_cpu(
                             continue;
                         }
                         has_c          = 1;
-                        float disp_opd = has_disp ? (sx_c * ((float) (x0 + lx) - p0_xy) + dy) : 0.0f;
+                        float xf       = (float) (x0 + lx) - p0_xy;
+                        float disp_opd = has_disp ? (sx_c * xf + dy) : 0.0f;
+                        if (z6_c != NULL)
+                        {
+                            disp_opd += cacaosim_disp_eval_z6_opd(z6_c, xf * inv_rpup, v_pup);
+                        }
                         float nc       = ((ncpa_opd != NULL) ? ncpa_opd[p] : 0.0f) + disp_opd;
                         float pr       = 0.0f;
                         float pi       = 0.0f;
@@ -865,14 +889,16 @@ void cacaosim_shwfs_set_disp(
     }
     ctx->in_poly_mode = in_poly_mode;
 
-    if (disp == NULL || !disp->active)
+    if (disp == NULL || (!disp->active && !disp->wfe_active))
     {
-        if (ctx->disp_active)
+        if (ctx->disp_active || ctx->disp_z_active)
         {
             memset(ctx->disp_sx, 0, sizeof(ctx->disp_sx));
             memset(ctx->disp_sy, 0, sizeof(ctx->disp_sy));
-            ctx->disp_active = 0;
-            ctx->disp_gen    = 0ULL;
+            memset(ctx->disp_z, 0, sizeof(ctx->disp_z));
+            ctx->disp_active   = 0;
+            ctx->disp_z_active = 0;
+            ctx->disp_gen      = 0ULL;
             if (ctx->use_cuda)
             {
                 cacaosim_shwfs_cuda_upload_disp(ctx);
@@ -882,12 +908,14 @@ void cacaosim_shwfs_set_disp(
     }
 
     float diam = (tel_diam_m > 0.01f) ? tel_diam_m : 8.0f;
-    if (!ctx->disp_active || disp->gen != ctx->disp_gen ||
+    if ((!ctx->disp_active && !ctx->disp_z_active) || disp->gen != ctx->disp_gen ||
         fabsf(diam - ctx->disp_tel_diam) > 1e-4f)
     {
         cacaosim_disp_eval_slopes(disp, ctx->lam_um, (uint32_t) ctx->eff_nlam, diam, ctx->cfg.nwf,
                                   ctx->cfg.pup_diam, ctx->disp_sx, ctx->disp_sy);
-        ctx->disp_active   = 1;
+        cacaosim_disp_eval_zernikes(disp, ctx->lam_um, (uint32_t) ctx->eff_nlam, ctx->disp_z);
+        ctx->disp_active   = disp->active ? 1 : 0;
+        ctx->disp_z_active = disp->wfe_active ? 1 : 0;
         ctx->disp_gen      = disp->gen;
         ctx->disp_tel_diam = diam;
         if (ctx->use_cuda)

@@ -34,13 +34,15 @@
 /* Core leaf constants, enums, detector config, and aligned memory helpers */
 #include "cacaosim_types.h"
 
-/* Optical beam source, inline static WFE, ADC, and dichroic beamsplitter FPS runnables */
+/* Optical beam source, inline static WFE, ADC, transmissive optic, and beamsplitter runnables */
 #include "adc/cacaosim_adc.h"
 #include "adc/cacaosim_adc_FPS.h"
 #include "beam/cacaosim_beamsplit_FPS.h"
 #include "beam/cacaosim_mkbeam_FPS.h"
 #include "beam/cacaosim_wfe_FPS.h"
 #include "beam/cacaosim_wfstat_FPS.h"
+#include "optic/cacaosim_optic.h"
+#include "optic/cacaosim_optic_FPS.h"
 
 /* Declarative .bench parser/serializer, option schema, schematic viewer, and interactive TUI */
 #include "bench/cacaosim_bench.h"

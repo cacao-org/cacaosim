@@ -109,6 +109,7 @@ typedef struct
     float         *d_scale_c;
     float         *d_disp_sx;
     float         *d_disp_sy;
+    float         *d_disp_z;
 
     cuComplex     *d_mft_U;
     cuComplex     *d_mft_V;
@@ -155,6 +156,8 @@ __global__ static void k_fpcam_build_epup_batch(
     const float *__restrict__ lam_um,
     const float *__restrict__ disp_sx,
     const float *__restrict__ disp_sy,
+    const float *__restrict__ disp_z,
+    float                     inv_rpup,
     float                     wf_to_opd,
     uint32_t                  nwf,
     uint64_t                  npix_wf,
@@ -185,10 +188,18 @@ __global__ static void k_fpcam_build_epup_batch(
         return;
     }
 
-    uint32_t x        = (uint32_t) (p % nwf);
-    uint32_t y        = (uint32_t) (p / nwf);
-    float    p0_xy    = 0.5f * (float) (nwf - 1u);
-    float    disp_opd = disp_sx[c] * ((float) x - p0_xy) + disp_sy[c] * ((float) y - p0_xy);
+    uint32_t     x        = (uint32_t) (p % nwf);
+    uint32_t     y        = (uint32_t) (p / nwf);
+    float        p0_xy    = 0.5f * (float) (nwf - 1u);
+    float        dx       = (float) x - p0_xy;
+    float        dy       = (float) y - p0_xy;
+    float        disp_opd = disp_sx[c] * dx + disp_sy[c] * dy;
+    const float *zc       = &disp_z[c * CACAOSIM_DISP_NZERN];
+    if (zc[0] != 0.0f || zc[1] != 0.0f || zc[2] != 0.0f || zc[3] != 0.0f || zc[4] != 0.0f ||
+        zc[5] != 0.0f)
+    {
+        disp_opd += cacaosim_disp_eval_z6_opd(zc, dx * inv_rpup, dy * inv_rpup);
+    }
     float    common   = ((ncpa_opd != NULL) ? ncpa_opd[p] : 0.0f) -
                         ((dm_opd != NULL) ? dm_opd[p] : 0.0f) + disp_opd;
     float    kc       = CACAOSIM_TWO_PI_F / lam_um[c];
@@ -240,6 +251,8 @@ __global__ static void k_fpcam_build_fft_batch(
     const float *__restrict__ lam_um,
     const float *__restrict__ disp_sx,
     const float *__restrict__ disp_sy,
+    const float *__restrict__ disp_z,
+    float                     inv_rpup,
     float                     wf_to_opd,
     uint32_t                  nwf,
     uint32_t                  nfft,
@@ -280,8 +293,16 @@ __global__ static void k_fpcam_build_fft_batch(
         return;
     }
 
-    float p0_xy    = 0.5f * (float) (nwf - 1u);
-    float disp_opd = disp_sx[c] * ((float) x - p0_xy) + disp_sy[c] * ((float) y - p0_xy);
+    float        p0_xy    = 0.5f * (float) (nwf - 1u);
+    float        dx       = (float) x - p0_xy;
+    float        dy       = (float) y - p0_xy;
+    float        disp_opd = disp_sx[c] * dx + disp_sy[c] * dy;
+    const float *zc       = &disp_z[c * CACAOSIM_DISP_NZERN];
+    if (zc[0] != 0.0f || zc[1] != 0.0f || zc[2] != 0.0f || zc[3] != 0.0f || zc[4] != 0.0f ||
+        zc[5] != 0.0f)
+    {
+        disp_opd += cacaosim_disp_eval_z6_opd(zc, dx * inv_rpup, dy * inv_rpup);
+    }
     float common   = ((ncpa_opd != NULL) ? ncpa_opd[p] : 0.0f) -
                      ((dm_opd != NULL) ? dm_opd[p] : 0.0f) + disp_opd;
     float kc       = CACAOSIM_TWO_PI_F / lam_um[c];
@@ -623,6 +644,7 @@ extern "C" int cacaosim_fpcam_cuda_init(
     const uint64_t npix_cam  = ctx->npix_cam;
     const int32_t  nlam      = ctx->eff_nlam;
     const size_t   lam_bytes = (size_t) nlam * sizeof(float);
+    const size_t   z_bytes   = (size_t) nlam * CACAOSIM_DISP_NZERN * sizeof(float);
     const size_t   stg_bytes = (size_t) (2 * nlam) * npix_wf * sizeof(float);
 
     if (cudaMalloc((void **) &p->d_pup_amp, npix_wf * sizeof(float)) != cudaSuccess ||
@@ -635,6 +657,7 @@ extern "C" int cacaosim_fpcam_cuda_init(
         cudaMalloc((void **) &p->d_scale_c, lam_bytes) != cudaSuccess ||
         cudaMalloc((void **) &p->d_disp_sx, lam_bytes) != cudaSuccess ||
         cudaMalloc((void **) &p->d_disp_sy, lam_bytes) != cudaSuccess ||
+        cudaMalloc((void **) &p->d_disp_z, z_bytes) != cudaSuccess ||
         cudaMalloc((void **) &p->d_accum_int, npix_cam * sizeof(float)) != cudaSuccess ||
         cudaMalloc((void **) &p->d_exp_int, npix_cam * sizeof(float)) != cudaSuccess ||
         cudaMalloc((void **) &p->d_long_int, npix_cam * sizeof(float)) != cudaSuccess ||
@@ -671,6 +694,7 @@ extern "C" int cacaosim_fpcam_cuda_init(
     cudaMemcpyAsync(p->d_scale_c, ctx->scale_c, lam_bytes, cudaMemcpyHostToDevice, p->stream);
     cudaMemcpyAsync(p->d_disp_sx, ctx->disp_sx, lam_bytes, cudaMemcpyHostToDevice, p->stream);
     cudaMemcpyAsync(p->d_disp_sy, ctx->disp_sy, lam_bytes, cudaMemcpyHostToDevice, p->stream);
+    cudaMemcpyAsync(p->d_disp_z, ctx->disp_z, z_bytes, cudaMemcpyHostToDevice, p->stream);
     cudaMemsetAsync(p->d_accum_int, 0, npix_cam * sizeof(float), p->stream);
     cudaMemsetAsync(p->d_long_int, 0, npix_cam * sizeof(float), p->stream);
     cudaMemsetAsync(p->d_stats_u32, 0, 3u * sizeof(uint32_t), p->stream);
@@ -774,6 +798,7 @@ extern "C" void cacaosim_fpcam_cuda_free(cacaosim_fpcam_ctx_t *ctx)
     cudaFree(p->d_scale_c);
     cudaFree(p->d_disp_sx);
     cudaFree(p->d_disp_sy);
+    cudaFree(p->d_disp_z);
     cudaFree(p->d_mft_U);
     cudaFree(p->d_mft_V);
     cudaFree(p->d_epup_batch);
@@ -827,8 +852,11 @@ extern "C" void cacaosim_fpcam_cuda_upload_disp(cacaosim_fpcam_ctx_t *ctx)
         return;
     }
     size_t lam_bytes = (size_t) ctx->eff_nlam * sizeof(float);
+    size_t z_bytes   = (size_t) ctx->eff_nlam * CACAOSIM_DISP_NZERN * sizeof(float);
     cudaMemcpyAsync(p->d_disp_sx, ctx->disp_sx, lam_bytes, cudaMemcpyHostToDevice, p->stream);
     cudaMemcpyAsync(p->d_disp_sy, ctx->disp_sy, lam_bytes, cudaMemcpyHostToDevice, p->stream);
+    cudaMemcpyAsync(p->d_disp_z, ctx->disp_z, z_bytes, cudaMemcpyHostToDevice, p->stream);
+    cudaMemcpyAsync(p->d_disp_z, ctx->disp_z, z_bytes, cudaMemcpyHostToDevice, p->stream);
 }
 
 extern "C" void cacaosim_fpcam_cuda_reset_accum(cacaosim_fpcam_ctx_t *ctx)
@@ -868,6 +896,8 @@ static void fpcam_cuda_launch_prop_kernels(
     const uint32_t     nwf      = ctx->cfg.nwf;
     const uint32_t     ncam     = ctx->cfg.ncam;
     const int32_t      nlam     = ctx->eff_nlam;
+    const float        pfrac    = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+    const float        inv_rpup = 2.0f / ((float) nwf * pfrac);
 
     if (ctx->cfg.prop_mode == CACAOSIM_FPCAM_PROP_MFT)
     {
@@ -875,7 +905,8 @@ static void fpcam_cuda_launch_prop_kernels(
         dim3 grd((unsigned int) ((npix_wf + 255u) / 256u), (unsigned int) nlam, 1);
         k_fpcam_build_epup_batch<<<grd, blk, 0, p->stream>>>(
             d_pup, d_amp, d_wf, map, dev_stride, d_dm, p->d_ncpa_opd, p->d_lam_um, p->d_disp_sx,
-            p->d_disp_sy, wf_to_opd, nwf, npix_wf, nlam, poly_mode, p->d_epup_batch);
+            p->d_disp_sy, p->d_disp_z, inv_rpup, wf_to_opd, nwf, npix_wf, nlam, poly_mode,
+            p->d_epup_batch);
 
         const cuComplex one       = make_cuComplex(1.0f, 0.0f);
         const cuComplex zero      = make_cuComplex(0.0f, 0.0f);
@@ -905,7 +936,8 @@ static void fpcam_cuda_launch_prop_kernels(
 
         k_fpcam_build_fft_batch<<<grd1, blk1, 0, p->stream>>>(
             d_pup, d_amp, d_wf, map, dev_stride, d_dm, p->d_ncpa_opd, p->d_lam_um, p->d_disp_sx,
-            p->d_disp_sy, wf_to_opd, nwf, ctx->nfft, nlam, poly_mode, p->d_fft_in);
+            p->d_disp_sy, p->d_disp_z, inv_rpup, wf_to_opd, nwf, ctx->nfft, nlam, poly_mode,
+            p->d_fft_in);
 
         cufftExecC2C(p->fft_fwd, p->d_fft_in, p->d_fft_out, CUFFT_FORWARD);
 

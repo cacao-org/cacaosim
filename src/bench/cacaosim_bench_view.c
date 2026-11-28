@@ -2171,6 +2171,83 @@ static void render_beam_subtree(
         return;
     }
 
+    /* Case 1d: Single inline Transmissive Optical Element (OPTIC) -> keep vertical axis */
+    if (n_cons == 1 && ctx->nodes[consumers[0]].cfg.kind == CACAOSIM_NODE_OPTIC)
+    {
+        const cacaosim_bench_node_t *nd  = &ctx->nodes[consumers[0]];
+        const char                  *sep = ev->ascii ? " | " : " │ ";
+
+        sbuf_t c1;
+        sb_init(&c1);
+        sb_fg(&c1, ev->lvl, ev->pal->fg_conn);
+        sb_puts(&c1, prefix);
+        sb_puts(&c1, vbar);
+        panel_row(ev, ev->pal->fg_conn, c1.data);
+
+        sbuf_t line;
+        sb_init(&line);
+        sb_fg(&line, ev->lvl, ev->pal->fg_conn);
+        sb_puts(&line, prefix);
+        sb_puts(&line, darr);
+        sb_puts(&line, " ");
+        sb_soft_pill(&line, ev->lvl, ev->pal->bg_panel,
+                     nd->cfg.optic.enabled ? ev->pal->fg_proc : ev->pal->fg_dim, "OPTIC");
+        sb_puts(&line, " ");
+        sb_bold(&line, ev->lvl);
+        sb_fg(&line, ev->lvl,
+              nd->cfg.optic.enabled ? ev->pal->fg_bright : ev->pal->fg_dim);
+        sb_printf(&line, "%-13s", nd->cfg.id);
+        sb_rst(&line, ev->lvl);
+
+        sb_fg(&line, ev->lvl, nd->cfg.optic.enabled ? ev->pal->fg_text : ev->pal->fg_dim);
+        sb_printf(&line, " %s [%s]", cacaosim_optic_preset_name(nd->cfg.optic.preset),
+                  nd->cfg.optic.enabled ? "IN" : "OUT");
+        sb_fg(&line, ev->lvl, ev->pal->fg_dim);
+        sb_puts(&line, sep);
+        sb_fg(&line, ev->lvl, ev->pal->fg_muted);
+        if (nd->cfg.optic.enabled)
+        {
+            double sp_mas =
+                cacaosim_disp_band_span_mas(&nd->optic_ctx.cached_optic_disp, 0.75, 1.65);
+            double z4_nm =
+                cacaosim_disp_zern_span_nm(&nd->optic_ctx.cached_optic_disp, 0, 0.75, 1.65);
+            double z6_nm =
+                cacaosim_disp_zern_span_nm(&nd->optic_ctx.cached_optic_disp, 1, 0.75, 1.65);
+            sb_printf(&line, "%.2fmm %s @%.1fdeg  0.75-1.65u: %.1fmas Z4=%.1fnm Z6=%.1fnm",
+                      nd->cfg.optic.thick1_mm,
+                      nd->cfg.optic.mat1[0] ? nd->cfg.optic.mat1 : "-", nd->cfg.optic.aoi1_deg,
+                      sp_mas, z4_nm, z6_nm);
+        }
+        else
+        {
+            sb_printf(&line, "retracted / bypass (T=100%%, 0 disp)");
+        }
+        panel_row(ev, ev->pal->fg_conn, line.data);
+
+        if (nd->out_idx >= 0)
+        {
+            float bt = cacaosim_spec_total(&ctx->beams[nd->out_idx].spec);
+            float pc = (src_tot > 0.0f) ? (100.0f * bt / src_tot) : 0.0f;
+
+            sbuf_t bl;
+            sb_init(&bl);
+            sb_fg(&bl, ev->lvl, ev->pal->fg_conn);
+            sb_puts(&bl, prefix);
+            sb_puts(&bl, vbar);
+            sb_fg(&bl, ev->lvl, ev->pal->fg_dim);
+            sb_printf(&bl, "   beam ");
+            sb_fg(&bl, ev->lvl, ev->pal->fg_accent);
+            sb_puts(&bl, ctx->beams[nd->out_idx].name);
+            sb_fg(&bl, ev->lvl, ev->pal->fg_dim);
+            sb_printf(&bl, " (%.1f%%, %.2e ph/s)", pc, bt);
+            panel_row(ev, ev->pal->fg_conn, bl.data);
+
+            render_beam_subtree(ev, ctx, nd->out_idx, prefix, src_tot, src_peak, visited_beam,
+                                depth + 1);
+        }
+        return;
+    }
+
     /* Case 2: Single Dichroic or Gray Beamsplitter -> branch into refl and trans arms */
     if (n_cons == 1 && ctx->nodes[consumers[0]].cfg.kind == CACAOSIM_NODE_SPLITTER)
     {
@@ -3229,14 +3306,14 @@ void cacaosim_bench_render(
         {
             cacaosim_node_kind_t k = ctx->nodes[i].cfg.kind;
             if (k == CACAOSIM_NODE_SPLITTER || k == CACAOSIM_NODE_CORO || k == CACAOSIM_NODE_WFE ||
-                k == CACAOSIM_NODE_ADC)
+                k == CACAOSIM_NODE_ADC || k == CACAOSIM_NODE_OPTIC)
             {
                 n_aux++;
             }
         }
         if (n_aux > 0)
         {
-            panel_top(&ev, "ADC, BEAMSPLITTERS, CORONAGRAPHS & STATIC WFE", ev.pal->fg_conn,
+            panel_top(&ev, "ADC, OPTICS, BEAMSPLITTERS, CORONAGRAPHS & STATIC WFE", ev.pal->fg_conn,
                       ev.pal->fg_proc);
 
             sbuf_t th;
@@ -3255,7 +3332,7 @@ void cacaosim_bench_render(
                 const cacaosim_bench_node_t *nd = &ctx->nodes[i];
                 if (nd->cfg.kind != CACAOSIM_NODE_SPLITTER &&
                     nd->cfg.kind != CACAOSIM_NODE_CORO && nd->cfg.kind != CACAOSIM_NODE_WFE &&
-                    nd->cfg.kind != CACAOSIM_NODE_ADC)
+                    nd->cfg.kind != CACAOSIM_NODE_ADC && nd->cfg.kind != CACAOSIM_NODE_OPTIC)
                 {
                     continue;
                 }
@@ -3295,6 +3372,11 @@ void cacaosim_bench_render(
                     sb_pad_col(&rline, nd->cfg.in_beam, 13);
                     sb_fg(&rline, ev.lvl, ev.pal->fg_muted);
                     sb_printf(&rline, "R:%s  T:%s", nd->cfg.out_refl, nd->cfg.out_trans);
+                    if (nd->cfg.trans_optic.enabled)
+                    {
+                        sb_printf(&rline, "  sub:%s",
+                                  cacaosim_optic_preset_name(nd->cfg.trans_optic.preset));
+                    }
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_CORO)
                 {
@@ -3364,6 +3446,33 @@ void cacaosim_bench_render(
                     {
                         sb_puts(&rline, "  SHM:");
                         sb_stream_tag(&rline, &ev, nd->cfg.out_state);
+                    }
+                }
+                else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
+                {
+                    sb_fg(&rline, ev.lvl,
+                          nd->cfg.optic.enabled ? ev.pal->fg_proc : ev.pal->fg_dim);
+                    sb_pad_col(&rline, "OPTIC", 9);
+                    snprintf(mspec, sizeof(mspec), "%s [%s]",
+                             cacaosim_optic_preset_name(nd->cfg.optic.preset),
+                             nd->cfg.optic.enabled ? "IN" : "OUT");
+                    sb_fg(&rline, ev.lvl, ev.pal->fg_text);
+                    sb_pad_col(&rline, mspec, 26);
+                    sb_fg(&rline, ev.lvl, ev.pal->fg_accent);
+                    sb_pad_col(&rline, nd->cfg.in_beam, 13);
+                    sb_fg(&rline, ev.lvl, ev.pal->fg_muted);
+                    if (nd->cfg.optic.enabled)
+                    {
+                        double sp_mas = cacaosim_disp_band_span_mas(
+                            &nd->optic_ctx.cached_optic_disp, 0.75, 1.65);
+                        double z4_nm = cacaosim_disp_zern_span_nm(&nd->optic_ctx.cached_optic_disp,
+                                                                  0, 0.75, 1.65);
+                        sb_printf(&rline, "Out:%s  %.1fmas dZ4=%.1fnm", nd->cfg.out_beam, sp_mas,
+                                  z4_nm);
+                    }
+                    else
+                    {
+                        sb_printf(&rline, "Out:%s  bypass", nd->cfg.out_beam);
                     }
                 }
                 else

@@ -237,9 +237,9 @@ void cacaosim_disp_fit_fn(
     }
 
     uint64_t next_gen = d->gen + 1ULL;
+    memset(d, 0, sizeof(*d));
     if (max_abs < 1.0e-15)
     {
-        memset(d, 0, sizeof(*d));
         d->active = 0;
         d->gen    = next_gen;
         return;
@@ -265,6 +265,118 @@ void cacaosim_disp_fit_fn(
 
     d->active = 1;
     d->gen    = next_gen;
+}
+
+void cacaosim_disp_fit_full_fn(
+    cacaosim_disp_t             *d,
+    cacaosim_disp_eval_full_fn_t fn,
+    void                        *ctx)
+{
+    if (d == NULL || fn == NULL)
+    {
+        return;
+    }
+
+    const int N = CACAOSIM_DISP_NCOEFF;
+    double    fx[CACAOSIM_DISP_NCOEFF];
+    double    fy[CACAOSIM_DISP_NCOEFF];
+    double    fz[CACAOSIM_DISP_NZERN][CACAOSIM_DISP_NCOEFF];
+    double    fpx[CACAOSIM_DISP_NCOEFF];
+    double    fpy[CACAOSIM_DISP_NCOEFF];
+    double    max_tilt = 0.0;
+    double    max_wfe  = 0.0;
+    double    max_pup  = 0.0;
+
+    for (int j = 0; j < N; j++)
+    {
+        double u   = cos(CACAOSIM_PI_D * ((double) j + 0.5) / (double) N);
+        double lam = u_to_lam(u);
+        double tx  = 0.0;
+        double ty  = 0.0;
+        double z6[CACAOSIM_DISP_NZERN];
+        double px = 0.0;
+        double py = 0.0;
+        memset(z6, 0, sizeof(z6));
+        fn(lam, ctx, &tx, &ty, z6, &px, &py);
+        fx[j]  = tx;
+        fy[j]  = ty;
+        fpx[j] = px;
+        fpy[j] = py;
+        if (fabs(tx) > max_tilt)
+        {
+            max_tilt = fabs(tx);
+        }
+        if (fabs(ty) > max_tilt)
+        {
+            max_tilt = fabs(ty);
+        }
+        if (fabs(px) > max_pup)
+        {
+            max_pup = fabs(px);
+        }
+        if (fabs(py) > max_pup)
+        {
+            max_pup = fabs(py);
+        }
+        for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+        {
+            fz[m][j] = z6[m];
+            if (fabs(z6[m]) > max_wfe)
+            {
+                max_wfe = fabs(z6[m]);
+            }
+        }
+    }
+
+    uint64_t next_gen = d->gen + 1ULL;
+    memset(d, 0, sizeof(*d));
+
+    const double inv_n = 2.0 / (double) N;
+    for (int k = 0; k < N; k++)
+    {
+        double sx  = 0.0;
+        double sy  = 0.0;
+        double spx = 0.0;
+        double spy = 0.0;
+        double sz[CACAOSIM_DISP_NZERN];
+        memset(sz, 0, sizeof(sz));
+        for (int j = 0; j < N; j++)
+        {
+            double ang = CACAOSIM_PI_D * (double) k * ((double) j + 0.5) / (double) N;
+            double w   = cos(ang);
+            sx += fx[j] * w;
+            sy += fy[j] * w;
+            spx += fpx[j] * w;
+            spy += fpy[j] * w;
+            for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+            {
+                sz[m] += fz[m][j] * w;
+            }
+        }
+        double scale = (k == 0) ? (0.5 * inv_n) : inv_n;
+        if (max_tilt >= 1.0e-15)
+        {
+            d->cx[k] = sx * scale;
+            d->cy[k] = sy * scale;
+        }
+        if (max_wfe >= 1.0e-12)
+        {
+            for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+            {
+                d->cz[m][k] = sz[m] * scale;
+            }
+        }
+        if (max_pup >= 1.0e-12)
+        {
+            d->cpx[k] = spx * scale;
+            d->cpy[k] = spy * scale;
+        }
+    }
+
+    d->active     = (max_tilt >= 1.0e-15) ? 1 : 0;
+    d->wfe_active = (max_wfe >= 1.0e-12) ? 1 : 0;
+    d->pup_active = (max_pup >= 1.0e-12) ? 1 : 0;
+    d->gen        = next_gen;
 }
 
 typedef struct
@@ -321,18 +433,21 @@ void cacaosim_disp_add(
     uint64_t next_gen = dst->gen + 1ULL;
     int      act_a    = (a != NULL && a->active) ? 1 : 0;
     int      act_b    = (b != NULL && b->active) ? 1 : 0;
-    if (!act_a && !act_b)
+    int      wfe_a    = (a != NULL && a->wfe_active) ? 1 : 0;
+    int      wfe_b    = (b != NULL && b->wfe_active) ? 1 : 0;
+    int      pup_a    = (a != NULL && a->pup_active) ? 1 : 0;
+    int      pup_b    = (b != NULL && b->pup_active) ? 1 : 0;
+    if (!act_a && !act_b && !wfe_a && !wfe_b && !pup_a && !pup_b)
     {
         memset(dst, 0, sizeof(*dst));
-        dst->active = 0;
-        dst->gen    = next_gen;
+        dst->gen = next_gen;
         return;
     }
     double max_c = 0.0;
     for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
     {
-        double vx = (act_a ? a->cx[k] : 0.0) + (act_b ? b->cx[k] : 0.0);
-        double vy = (act_a ? a->cy[k] : 0.0) + (act_b ? b->cy[k] : 0.0);
+        double vx  = (act_a ? a->cx[k] : 0.0) + (act_b ? b->cx[k] : 0.0);
+        double vy  = (act_a ? a->cy[k] : 0.0) + (act_b ? b->cy[k] : 0.0);
         dst->cx[k] = vx;
         dst->cy[k] = vy;
         if (fabs(vx) > max_c)
@@ -344,8 +459,39 @@ void cacaosim_disp_add(
             max_c = fabs(vy);
         }
     }
-    dst->active = (max_c >= 1.0e-15) ? 1 : 0;
-    dst->gen    = next_gen;
+    double max_z = 0.0;
+    for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+    {
+        for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+        {
+            double vz     = (wfe_a ? a->cz[m][k] : 0.0) + (wfe_b ? b->cz[m][k] : 0.0);
+            dst->cz[m][k] = vz;
+            if (fabs(vz) > max_z)
+            {
+                max_z = fabs(vz);
+            }
+        }
+    }
+    double max_p = 0.0;
+    for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+    {
+        double px   = (pup_a ? a->cpx[k] : 0.0) + (pup_b ? b->cpx[k] : 0.0);
+        double py   = (pup_a ? a->cpy[k] : 0.0) + (pup_b ? b->cpy[k] : 0.0);
+        dst->cpx[k] = px;
+        dst->cpy[k] = py;
+        if (fabs(px) > max_p)
+        {
+            max_p = fabs(px);
+        }
+        if (fabs(py) > max_p)
+        {
+            max_p = fabs(py);
+        }
+    }
+    dst->active     = (max_c >= 1.0e-15) ? 1 : 0;
+    dst->wfe_active = (max_z >= 1.0e-12) ? 1 : 0;
+    dst->pup_active = (max_p >= 1.0e-12) ? 1 : 0;
+    dst->gen        = next_gen;
 }
 
 void cacaosim_disp_apply_reg(
@@ -358,40 +504,92 @@ void cacaosim_disp_apply_reg(
         return;
     }
     uint64_t next_gen = out->gen + 1ULL;
-    if (in == NULL || !in->active)
+    if (in == NULL || (!in->active && !in->wfe_active && !in->pup_active))
     {
         memset(out, 0, sizeof(*out));
-        out->active = 0;
-        out->gen    = next_gen;
+        out->gen = next_gen;
         return;
     }
     if (cacaosim_reg_is_identity(reg))
     {
         if (out != in)
         {
-            memcpy(out->cx, in->cx, sizeof(out->cx));
-            memcpy(out->cy, in->cy, sizeof(out->cy));
+            *out = *in;
         }
-        out->active = 1;
-        out->gen    = next_gen;
+        out->gen = next_gen;
         return;
     }
 
     double sc   = (reg->scale > 1e-4f) ? (double) reg->scale : 1.0;
     double invs = 1.0 / sc;
+    double inv2 = invs * invs;
     double rad  = (double) reg->rot_deg * CACAOSIM_DEG2RAD;
-    double cs   = cos(rad) * invs;
-    double sn   = sin(rad) * invs;
+    double c1   = cos(rad);
+    double s1   = sin(rad);
+    double c2   = cos(2.0 * rad);
+    double s2   = sin(2.0 * rad);
+    double cs   = c1 * invs;
+    double sn   = s1 * invs;
+
+    int act = in->active;
+    int wfe = in->wfe_active;
+    int pup = in->pup_active;
 
     for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
     {
-        double vx  = in->cx[k];
-        double vy  = in->cy[k];
-        out->cx[k] = cs * vx - sn * vy;
-        out->cy[k] = sn * vx + cs * vy;
+        if (act)
+        {
+            double vx  = in->cx[k];
+            double vy  = in->cy[k];
+            out->cx[k] = cs * vx - sn * vy;
+            out->cy[k] = sn * vx + cs * vy;
+        }
+        else
+        {
+            out->cx[k] = 0.0;
+            out->cy[k] = 0.0;
+        }
+
+        if (wfe)
+        {
+            double z0  = in->cz[0][k];
+            double z1  = in->cz[1][k];
+            double z2  = in->cz[2][k];
+            double z3  = in->cz[3][k];
+            double z4  = in->cz[4][k];
+            double z5  = in->cz[5][k];
+            out->cz[0][k] = z0 * inv2;
+            out->cz[1][k] = (c2 * z1 - s2 * z2) * inv2;
+            out->cz[2][k] = (s2 * z1 + c2 * z2) * inv2;
+            out->cz[3][k] = (c1 * z3 - s1 * z4) * invs;
+            out->cz[4][k] = (s1 * z3 + c1 * z4) * invs;
+            out->cz[5][k] = z5 * inv2 * inv2;
+        }
+        else
+        {
+            for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+            {
+                out->cz[m][k] = 0.0;
+            }
+        }
+
+        if (pup)
+        {
+            double px   = in->cpx[k];
+            double py   = in->cpy[k];
+            out->cpx[k] = (c1 * px - s1 * py) * sc;
+            out->cpy[k] = (s1 * px + c1 * py) * sc;
+        }
+        else
+        {
+            out->cpx[k] = 0.0;
+            out->cpy[k] = 0.0;
+        }
     }
-    out->active = 1;
-    out->gen    = next_gen;
+    out->active     = act;
+    out->wfe_active = wfe;
+    out->pup_active = pup;
+    out->gen        = next_gen;
 }
 
 void MILK_HOT cacaosim_disp_eval_rad(
@@ -475,6 +673,127 @@ void cacaosim_disp_eval_slopes(
         out_sx[c] = (float) (tx * um_per_pix);
         out_sy[c] = (float) (ty * um_per_pix);
     }
+}
+
+static inline double cheb_eval_1d(const double c[CACAOSIM_DISP_NCOEFF], double u)
+{
+    double twoU = 2.0 * u;
+    double b1   = 0.0;
+    double b2   = 0.0;
+    for (int k = CACAOSIM_DISP_NCOEFF - 1; k >= 1; k--)
+    {
+        double b0 = twoU * b1 - b2 + c[k];
+        b2        = b1;
+        b1        = b0;
+    }
+    return u * b1 - b2 + c[0];
+}
+
+void MILK_HOT cacaosim_disp_eval_zernikes_at(
+    const cacaosim_disp_t *d,
+    double                 lam_um,
+    double                 out_z6_um[CACAOSIM_DISP_NZERN])
+{
+    if (out_z6_um == NULL)
+    {
+        return;
+    }
+    if (d == NULL || !d->wfe_active)
+    {
+        memset(out_z6_um, 0, CACAOSIM_DISP_NZERN * sizeof(double));
+        return;
+    }
+    double u = lam_to_u(lam_um);
+    for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+    {
+        out_z6_um[m] = cheb_eval_1d(d->cz[m], u);
+    }
+}
+
+void cacaosim_disp_eval_zernikes(
+    const cacaosim_disp_t *d,
+    const float           *lam_um,
+    uint32_t               nlam,
+    float                 *out_z6)
+{
+    if (out_z6 == NULL || nlam == 0u)
+    {
+        return;
+    }
+    if (d == NULL || !d->wfe_active || lam_um == NULL)
+    {
+        memset(out_z6, 0, (size_t) nlam * CACAOSIM_DISP_NZERN * sizeof(float));
+        return;
+    }
+    for (uint32_t c = 0u; c < nlam; c++)
+    {
+        double z6[CACAOSIM_DISP_NZERN];
+        cacaosim_disp_eval_zernikes_at(d, (double) lam_um[c], z6);
+        for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+        {
+            out_z6[(size_t) c * CACAOSIM_DISP_NZERN + m] = (float) z6[m];
+        }
+    }
+}
+
+void MILK_HOT cacaosim_disp_eval_pupshift_at(
+    const cacaosim_disp_t *d,
+    double                 lam_um,
+    double                *px_frac,
+    double                *py_frac)
+{
+    if (d == NULL || !d->pup_active)
+    {
+        if (px_frac != NULL)
+        {
+            *px_frac = 0.0;
+        }
+        if (py_frac != NULL)
+        {
+            *py_frac = 0.0;
+        }
+        return;
+    }
+    double u = lam_to_u(lam_um);
+    if (px_frac != NULL)
+    {
+        *px_frac = cheb_eval_1d(d->cpx, u);
+    }
+    if (py_frac != NULL)
+    {
+        *py_frac = cheb_eval_1d(d->cpy, u);
+    }
+}
+
+double cacaosim_disp_zern_span_nm(
+    const cacaosim_disp_t *d,
+    int                    mode,
+    double                 lam0_um,
+    double                 lam1_um)
+{
+    if (d == NULL || !d->wfe_active || mode < 0 || mode >= CACAOSIM_DISP_NZERN ||
+        lam1_um <= lam0_um)
+    {
+        return 0.0;
+    }
+    const int npts = 17;
+    double    vmin = 0.0;
+    double    vmax = 0.0;
+    for (int i = 0; i < npts; i++)
+    {
+        double lam = lam0_um + (lam1_um - lam0_um) * ((double) i / (double) (npts - 1));
+        double z6[CACAOSIM_DISP_NZERN];
+        cacaosim_disp_eval_zernikes_at(d, lam, z6);
+        if (i == 0 || z6[mode] < vmin)
+        {
+            vmin = z6[mode];
+        }
+        if (i == 0 || z6[mode] > vmax)
+        {
+            vmax = z6[mode];
+        }
+    }
+    return (vmax - vmin) * 1000.0;
 }
 
 double cacaosim_disp_band_span_mas(
@@ -604,14 +923,56 @@ void MILK_HOT cacaosim_beam_shm_write_disp(
     if (d == NULL || !d->active)
     {
         im->kw[base].value.numl = 0;
-        return;
+    }
+    else
+    {
+        im->kw[base].value.numl = 1;
+        for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+        {
+            im->kw[base + 1 + k].value.numf                        = d->cx[k];
+            im->kw[base + 1 + CACAOSIM_DISP_NCOEFF + k].value.numf = d->cy[k];
+        }
     }
 
-    im->kw[base].value.numl = 1;
-    for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+    /* Optional chromatic Zernike WFE block at fixed slots kw[80..152] when NBkw >= 153 */
+    const int zbase = CACAOSIM_BEAM_KW_WFE_BASE;
+    const int zneed = zbase + 1 + CACAOSIM_DISP_NZERN * CACAOSIM_DISP_NCOEFF; /* 80 + 73 = 153 */
+    if (im->md->NBkw >= zneed)
     {
-        im->kw[base + 1 + k].value.numf                        = d->cx[k];
-        im->kw[base + 1 + CACAOSIM_DISP_NCOEFF + k].value.numf = d->cy[k];
+        if (im->kw[zbase].type != 'L' || strcmp(im->kw[zbase].name, "CSIM_ZAC") != 0)
+        {
+            snprintf(im->kw[zbase].name, KEYWORD_MAX_STRING, "CSIM_ZAC");
+            im->kw[zbase].type = 'L';
+            snprintf(im->kw[zbase].comment, KEYWORD_MAX_COMMENT,
+                     "Chromatic Zernike WFE active (0/1)");
+            for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+            {
+                for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+                {
+                    int slot = zbase + 1 + m * CACAOSIM_DISP_NCOEFF + k;
+                    snprintf(im->kw[slot].name, KEYWORD_MAX_STRING, "CSIM_Z%d%02d", m, k);
+                    im->kw[slot].type = 'D';
+                    snprintf(im->kw[slot].comment, KEYWORD_MAX_COMMENT,
+                             "Chrom Z%d Cheb %d [um]", m, k);
+                }
+            }
+        }
+        if (d == NULL || !d->wfe_active)
+        {
+            im->kw[zbase].value.numl = 0;
+        }
+        else
+        {
+            im->kw[zbase].value.numl = 1;
+            for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+            {
+                for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+                {
+                    int slot               = zbase + 1 + m * CACAOSIM_DISP_NCOEFF + k;
+                    im->kw[slot].value.numf = d->cz[m][k];
+                }
+            }
+        }
     }
 }
 
@@ -625,35 +986,87 @@ int cacaosim_beam_shm_read_disp(
     }
     const int base = CACAOSIM_BEAM_KW_DISP_BASE;
     const int need = base + 1 + 2 * CACAOSIM_DISP_NCOEFF;
-    if (im == NULL || im->md == NULL || im->kw == NULL || im->md->NBkw < need ||
-        im->kw[base].type != 'L' || strcmp(im->kw[base].name, "CSIM_DSP") != 0 ||
-        im->kw[base].value.numl != 1)
+    if (im == NULL || im->md == NULL || im->kw == NULL || im->md->NBkw < need)
     {
-        if (d->active)
+        if (d->active || d->wfe_active || d->pup_active)
         {
             cacaosim_disp_zero(d);
         }
         return 0;
     }
 
-    int changed = (!d->active);
-    for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+    int changed   = 0;
+    int tilt_on   = (im->kw[base].type == 'L' && strcmp(im->kw[base].name, "CSIM_DSP") == 0 &&
+                     im->kw[base].value.numl == 1)
+                        ? 1
+                        : 0;
+    if (tilt_on)
     {
-        double vx = im->kw[base + 1 + k].value.numf;
-        double vy = im->kw[base + 1 + CACAOSIM_DISP_NCOEFF + k].value.numf;
-        if (vx != d->cx[k] || vy != d->cy[k])
+        if (!d->active)
         {
-            d->cx[k] = vx;
-            d->cy[k] = vy;
-            changed  = 1;
+            changed = 1;
         }
+        for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+        {
+            double vx = im->kw[base + 1 + k].value.numf;
+            double vy = im->kw[base + 1 + CACAOSIM_DISP_NCOEFF + k].value.numf;
+            if (vx != d->cx[k] || vy != d->cy[k])
+            {
+                d->cx[k] = vx;
+                d->cy[k] = vy;
+                changed  = 1;
+            }
+        }
+        d->active = 1;
     }
-    d->active = 1;
+    else if (d->active)
+    {
+        memset(d->cx, 0, sizeof(d->cx));
+        memset(d->cy, 0, sizeof(d->cy));
+        d->active = 0;
+        changed   = 1;
+    }
+
+    const int zbase  = CACAOSIM_BEAM_KW_WFE_BASE;
+    const int zneed  = zbase + 1 + CACAOSIM_DISP_NZERN * CACAOSIM_DISP_NCOEFF;
+    int       wfe_on = (im->md->NBkw >= zneed && im->kw[zbase].type == 'L' &&
+                        strcmp(im->kw[zbase].name, "CSIM_ZAC") == 0 &&
+                        im->kw[zbase].value.numl == 1)
+                           ? 1
+                           : 0;
+    if (wfe_on)
+    {
+        if (!d->wfe_active)
+        {
+            changed = 1;
+        }
+        for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+        {
+            for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+            {
+                int    slot = zbase + 1 + m * CACAOSIM_DISP_NCOEFF + k;
+                double vz   = im->kw[slot].value.numf;
+                if (vz != d->cz[m][k])
+                {
+                    d->cz[m][k] = vz;
+                    changed     = 1;
+                }
+            }
+        }
+        d->wfe_active = 1;
+    }
+    else if (d->wfe_active)
+    {
+        memset(d->cz, 0, sizeof(d->cz));
+        d->wfe_active = 0;
+        changed       = 1;
+    }
+
     if (changed)
     {
         d->gen++;
     }
-    return 1;
+    return (d->active || d->wfe_active) ? 1 : 0;
 }
 
 void cacaosim_beam_shm_write_poly_mode(

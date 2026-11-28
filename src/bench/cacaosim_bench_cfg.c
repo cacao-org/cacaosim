@@ -491,6 +491,7 @@ static void init_node_defaults(
         nd->split.roll_um    = 0.03f;
         nd->split.eff_refl   = 0.95f;
         nd->split.eff_trans  = 0.95f;
+        cacaosim_optic_cfg_defaults(&nd->trans_optic);
     }
     else if (kind == CACAOSIM_NODE_CORO)
     {
@@ -532,6 +533,13 @@ static void init_node_defaults(
         /* Subaru AO188 calibrated doublet-prism ADC (Egner 2009 Table 11, H-band LUT) */
         cacaosim_adc_cfg_defaults(&nd->adc);
         nd->tput = nd->adc.tput_base;
+    }
+    else if (kind == CACAOSIM_NODE_OPTIC)
+    {
+        /* Inline transmissive refractive optic (HWP, beamsplitter plate, DM window) */
+        cacaosim_optic_cfg_defaults(&nd->optic);
+        nd->optic.enabled = 1;
+        nd->tput          = nd->optic.tput;
     }
     else if (kind == CACAOSIM_NODE_PYRWFS)
     {
@@ -1030,6 +1038,10 @@ static int apply_node_kv(cacaosim_node_cfg_t *nd, const char *k, const char *v)
     if (strcmp(k, "tput") == 0)
     {
         nd->tput = strtof(v, NULL);
+        if (nd->kind == CACAOSIM_NODE_OPTIC)
+        {
+            nd->optic.tput = nd->tput;
+        }
         return 0;
     }
     if (strcmp(k, "shift_x") == 0)
@@ -1316,6 +1328,76 @@ static int apply_node_kv(cacaosim_node_cfg_t *nd, const char *k, const char *v)
         {
             copy_str(nd->pup_trans, sizeof(nd->pup_trans), v);
         }
+        else if (strcmp(k, "trans_enabled") == 0)
+        {
+            nd->trans_optic.enabled = parse_bool(v);
+        }
+        else if (strcmp(k, "trans_preset") == 0)
+        {
+            if (v[0] == '\0' || strcasecmp(v, "none") == 0 || strcasecmp(v, "off") == 0)
+            {
+                cacaosim_optic_cfg_defaults(&nd->trans_optic);
+                nd->trans_optic.enabled = 0;
+            }
+            else
+            {
+                int32_t p = cacaosim_optic_parse_preset(v);
+                if (p < 0)
+                {
+                    return -1;
+                }
+                cacaosim_optic_apply_preset(&nd->trans_optic, p, 1);
+                nd->trans_optic.tput = 1.0f;
+            }
+        }
+        else if (strcmp(k, "trans_mat") == 0)
+        {
+            copy_str(nd->trans_optic.mat1, sizeof(nd->trans_optic.mat1), v);
+        }
+        else if (strcmp(k, "trans_thick_mm") == 0)
+        {
+            nd->trans_optic.thick1_mm = strtof(v, NULL);
+            if (nd->trans_optic.thick1_mm > 0.0f)
+            {
+                nd->trans_optic.enabled = 1;
+            }
+        }
+        else if (strcmp(k, "trans_aoi_deg") == 0)
+        {
+            nd->trans_optic.aoi1_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "trans_azim_deg") == 0)
+        {
+            nd->trans_optic.azim1_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "trans_wedge_deg") == 0)
+        {
+            nd->trans_optic.wedge1_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "trans_wedge_azim_deg") == 0)
+        {
+            nd->trans_optic.wedge1_azim_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "trans_f_num") == 0)
+        {
+            nd->trans_optic.f_num = strtof(v, NULL);
+        }
+        else if (strcmp(k, "trans_z_foc_mm") == 0)
+        {
+            nd->trans_optic.z_foc_mm = strtof(v, NULL);
+        }
+        else if (strcmp(k, "trans_beam_diam_mm") == 0)
+        {
+            nd->trans_optic.beam_diam_mm = strtof(v, NULL);
+        }
+        else if (strcmp(k, "trans_ref_lam_um") == 0)
+        {
+            nd->trans_optic.ref_lam_um = strtof(v, NULL);
+        }
+        else if (strcmp(k, "trans_subtract_ref") == 0)
+        {
+            nd->trans_optic.subtract_ref = parse_bool(v);
+        }
         else
         {
             return -1;
@@ -1582,6 +1664,10 @@ static int apply_node_kv(cacaosim_node_cfg_t *nd, const char *k, const char *v)
         {
             nd->adc.alpha2_deg = strtof(v, NULL);
         }
+        else if (strcmp(k, "alpha_mid_deg") == 0)
+        {
+            nd->adc.alpha_mid_deg = strtof(v, NULL);
+        }
         else if (strcmp(k, "beam_mag") == 0)
         {
             nd->adc.beam_mag = strtof(v, NULL);
@@ -1658,6 +1744,109 @@ static int apply_node_kv(cacaosim_node_cfg_t *nd, const char *k, const char *v)
         else if (strcmp(k, "out_state") == 0)
         {
             copy_str(nd->out_state, sizeof(nd->out_state), v);
+        }
+        else
+        {
+            return -1;
+        }
+        return 0;
+    }
+
+    if (nd->kind == CACAOSIM_NODE_OPTIC)
+    {
+        if (strcmp(k, "enabled") == 0)
+        {
+            nd->optic.enabled = parse_bool(v);
+        }
+        else if (strcmp(k, "preset") == 0)
+        {
+            int32_t p = cacaosim_optic_parse_preset(v);
+            if (p < 0)
+            {
+                return -1;
+            }
+            cacaosim_optic_apply_preset(&nd->optic, p, -1);
+            nd->tput = nd->optic.tput;
+        }
+        else if (strcmp(k, "mat1") == 0 || strcmp(k, "mat") == 0)
+        {
+            copy_str(nd->optic.mat1, sizeof(nd->optic.mat1), v);
+        }
+        else if (strcmp(k, "thick1_mm") == 0 || strcmp(k, "thick_mm") == 0)
+        {
+            nd->optic.thick1_mm = strtof(v, NULL);
+        }
+        else if (strcmp(k, "aoi1_deg") == 0 || strcmp(k, "aoi_deg") == 0)
+        {
+            nd->optic.aoi1_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "azim1_deg") == 0 || strcmp(k, "azim_deg") == 0)
+        {
+            nd->optic.azim1_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "wedge1_deg") == 0 || strcmp(k, "wedge_deg") == 0)
+        {
+            nd->optic.wedge1_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "wedge1_azim_deg") == 0 || strcmp(k, "wedge_azim_deg") == 0)
+        {
+            nd->optic.wedge1_azim_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "mat2") == 0)
+        {
+            copy_str(nd->optic.mat2, sizeof(nd->optic.mat2), v);
+        }
+        else if (strcmp(k, "thick2_mm") == 0)
+        {
+            nd->optic.thick2_mm = strtof(v, NULL);
+        }
+        else if (strcmp(k, "aoi2_deg") == 0)
+        {
+            nd->optic.aoi2_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "azim2_deg") == 0)
+        {
+            nd->optic.azim2_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "wedge2_deg") == 0)
+        {
+            nd->optic.wedge2_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "wedge2_azim_deg") == 0)
+        {
+            nd->optic.wedge2_azim_deg = strtof(v, NULL);
+        }
+        else if (strcmp(k, "n_pass") == 0)
+        {
+            nd->optic.n_pass = atoi(v);
+        }
+        else if (strcmp(k, "f_num") == 0)
+        {
+            nd->optic.f_num = strtof(v, NULL);
+        }
+        else if (strcmp(k, "z_foc_mm") == 0)
+        {
+            nd->optic.z_foc_mm = strtof(v, NULL);
+        }
+        else if (strcmp(k, "beam_diam_mm") == 0)
+        {
+            nd->optic.beam_diam_mm = strtof(v, NULL);
+        }
+        else if (strcmp(k, "ref_lam_um") == 0)
+        {
+            nd->optic.ref_lam_um = strtof(v, NULL);
+        }
+        else if (strcmp(k, "subtract_ref") == 0)
+        {
+            nd->optic.subtract_ref = parse_bool(v);
+        }
+        else if (strcmp(k, "lambda_cut") == 0)
+        {
+            nd->optic.lambda_cut = strtof(v, NULL);
+        }
+        else if (strcmp(k, "roll_um") == 0)
+        {
+            nd->optic.roll_um = strtof(v, NULL);
         }
         else
         {
@@ -2108,6 +2297,10 @@ int cacaosim_bench_parse_str(
             else if (strcasecmp(type_str, "adc") == 0)
             {
                 kind = CACAOSIM_NODE_ADC;
+            }
+            else if (strcasecmp(type_str, "optic") == 0)
+            {
+                kind = CACAOSIM_NODE_OPTIC;
             }
             else
             {
@@ -2852,6 +3045,44 @@ int cacaosim_bench_format_str(
             {
                 cw_printf(&w, "pup_trans     = \"%s\"\n", nd->pup_trans);
             }
+            if (nd->trans_optic.enabled)
+            {
+                if (nd->trans_optic.preset > CACAOSIM_OPTIC_PRESET_CUSTOM)
+                {
+                    cw_printf(&w, "trans_preset  = \"%s\"\n",
+                              cacaosim_optic_preset_name(nd->trans_optic.preset));
+                }
+                else
+                {
+                    cw_printf(&w, "trans_mat     = \"%s\"\n", nd->trans_optic.mat1);
+                    cw_printf(&w, "trans_thick_mm = %.4g\n", nd->trans_optic.thick1_mm);
+                    cw_printf(&w, "trans_aoi_deg = %.4g\n", nd->trans_optic.aoi1_deg);
+                    if (fabsf(nd->trans_optic.azim1_deg) > 1e-5f)
+                    {
+                        cw_printf(&w, "trans_azim_deg = %.4g\n", nd->trans_optic.azim1_deg);
+                    }
+                    if (fabsf(nd->trans_optic.wedge1_deg) > 1e-5f)
+                    {
+                        cw_printf(&w, "trans_wedge_deg = %.4g\n", nd->trans_optic.wedge1_deg);
+                    }
+                    if (fabsf(nd->trans_optic.f_num) > 1e-5f)
+                    {
+                        cw_printf(&w, "trans_f_num   = %.5g\n", nd->trans_optic.f_num);
+                    }
+                    if (fabsf(nd->trans_optic.beam_diam_mm - 18.0f) > 1e-4f)
+                    {
+                        cw_printf(&w, "trans_beam_diam_mm = %.4g\n", nd->trans_optic.beam_diam_mm);
+                    }
+                }
+                if (fabsf(nd->trans_optic.ref_lam_um - 1.65f) > 1e-4f)
+                {
+                    cw_printf(&w, "trans_ref_lam_um = %.4g\n", nd->trans_optic.ref_lam_um);
+                }
+                if (!nd->trans_optic.subtract_ref)
+                {
+                    cw_printf(&w, "trans_subtract_ref = 0\n");
+                }
+            }
         }
         else if (nd->kind == CACAOSIM_NODE_CORO)
         {
@@ -3017,6 +3248,10 @@ int cacaosim_bench_format_str(
                 cw_printf(&w, "glass2        = \"%s\"\n", nd->adc.glass2);
                 cw_printf(&w, "alpha1_deg    = %.5g\n", nd->adc.alpha1_deg);
                 cw_printf(&w, "alpha2_deg    = %.5g\n", nd->adc.alpha2_deg);
+                if (fabsf(nd->adc.alpha_mid_deg) > 1e-6f)
+                {
+                    cw_printf(&w, "alpha_mid_deg = %.5g\n", nd->adc.alpha_mid_deg);
+                }
                 cw_printf(&w, "beam_mag      = %.5g\n", nd->adc.beam_mag);
             }
             if (fabsf(nd->adc.lut_scale_err) > 1e-6f)
@@ -3069,6 +3304,104 @@ int cacaosim_bench_format_str(
             if (nd->out_state[0] != '\0')
             {
                 cw_printf(&w, "out_state     = \"%s\"\n", nd->out_state);
+            }
+        }
+        else if (nd->kind == CACAOSIM_NODE_OPTIC)
+        {
+            cw_printf(&w, "[optic.%s]\n", nd->id);
+            cw_printf(&w, "in            = \"%s\"\n", nd->in_beam);
+            cw_printf(&w, "out           = \"%s\"\n", nd->out_beam);
+            cw_printf(&w, "preset        = \"%s\"\n",
+                      cacaosim_optic_preset_name(nd->optic.preset));
+            cw_printf(&w, "enabled       = %d\n", nd->optic.enabled ? 1 : 0);
+
+            cacaosim_optic_cfg_t ref;
+            cacaosim_optic_cfg_defaults(&ref);
+            if (nd->optic.preset > CACAOSIM_OPTIC_PRESET_CUSTOM)
+            {
+                cacaosim_optic_apply_preset(&ref, nd->optic.preset, nd->optic.enabled);
+            }
+            if (nd->optic.preset == CACAOSIM_OPTIC_PRESET_CUSTOM ||
+                strcmp(nd->optic.mat1, ref.mat1) != 0)
+            {
+                cw_printf(&w, "mat1          = \"%s\"\n", nd->optic.mat1);
+            }
+            if (nd->optic.preset == CACAOSIM_OPTIC_PRESET_CUSTOM ||
+                fabsf(nd->optic.thick1_mm - ref.thick1_mm) > 1e-5f)
+            {
+                cw_printf(&w, "thick1_mm     = %.5g\n", nd->optic.thick1_mm);
+            }
+            if (nd->optic.preset == CACAOSIM_OPTIC_PRESET_CUSTOM ||
+                fabsf(nd->optic.aoi1_deg - ref.aoi1_deg) > 1e-5f)
+            {
+                cw_printf(&w, "aoi1_deg      = %.5g\n", nd->optic.aoi1_deg);
+            }
+            if (fabsf(nd->optic.azim1_deg - ref.azim1_deg) > 1e-5f)
+            {
+                cw_printf(&w, "azim1_deg     = %.5g\n", nd->optic.azim1_deg);
+            }
+            if (fabsf(nd->optic.wedge1_deg - ref.wedge1_deg) > 1e-5f)
+            {
+                cw_printf(&w, "wedge1_deg    = %.5g\n", nd->optic.wedge1_deg);
+            }
+            if (fabsf(nd->optic.wedge1_azim_deg - ref.wedge1_azim_deg) > 1e-5f)
+            {
+                cw_printf(&w, "wedge1_azim_deg = %.5g\n", nd->optic.wedge1_azim_deg);
+            }
+            if (strcmp(nd->optic.mat2, ref.mat2) != 0 ||
+                fabsf(nd->optic.thick2_mm - ref.thick2_mm) > 1e-5f)
+            {
+                if (nd->optic.mat2[0] != '\0')
+                {
+                    cw_printf(&w, "mat2          = \"%s\"\n", nd->optic.mat2);
+                }
+                cw_printf(&w, "thick2_mm     = %.5g\n", nd->optic.thick2_mm);
+            }
+            if (fabsf(nd->optic.aoi2_deg - ref.aoi2_deg) > 1e-5f)
+            {
+                cw_printf(&w, "aoi2_deg      = %.5g\n", nd->optic.aoi2_deg);
+            }
+            if (fabsf(nd->optic.azim2_deg - ref.azim2_deg) > 1e-5f)
+            {
+                cw_printf(&w, "azim2_deg     = %.5g\n", nd->optic.azim2_deg);
+            }
+            if (fabsf(nd->optic.wedge2_deg - ref.wedge2_deg) > 1e-5f)
+            {
+                cw_printf(&w, "wedge2_deg    = %.5g\n", nd->optic.wedge2_deg);
+            }
+            if (nd->optic.n_pass != ref.n_pass)
+            {
+                cw_printf(&w, "n_pass        = %d\n", nd->optic.n_pass);
+            }
+            if (nd->optic.preset == CACAOSIM_OPTIC_PRESET_CUSTOM ||
+                fabsf(nd->optic.f_num - ref.f_num) > 1e-5f)
+            {
+                cw_printf(&w, "f_num         = %.5g\n", nd->optic.f_num);
+            }
+            if (fabsf(nd->optic.z_foc_mm - ref.z_foc_mm) > 1e-4f)
+            {
+                cw_printf(&w, "z_foc_mm      = %.5g\n", nd->optic.z_foc_mm);
+            }
+            if (fabsf(nd->optic.beam_diam_mm - ref.beam_diam_mm) > 1e-4f)
+            {
+                cw_printf(&w, "beam_diam_mm  = %.5g\n", nd->optic.beam_diam_mm);
+            }
+            if (fabsf(nd->optic.ref_lam_um - ref.ref_lam_um) > 1e-4f)
+            {
+                cw_printf(&w, "ref_lam_um    = %.4g\n", nd->optic.ref_lam_um);
+            }
+            if (nd->optic.subtract_ref != ref.subtract_ref)
+            {
+                cw_printf(&w, "subtract_ref  = %d\n", nd->optic.subtract_ref ? 1 : 0);
+            }
+            if (fabsf(nd->optic.tput - ref.tput) > 1e-4f)
+            {
+                cw_printf(&w, "tput          = %.4g\n", nd->optic.tput);
+            }
+            if (fabsf(nd->optic.lambda_cut - ref.lambda_cut) > 1e-4f)
+            {
+                cw_printf(&w, "lambda_cut    = %.4g\n", nd->optic.lambda_cut);
+                cw_printf(&w, "roll_um       = %.4g\n", nd->optic.roll_um);
             }
         }
         else if (nd->kind == CACAOSIM_NODE_PYRWFS)

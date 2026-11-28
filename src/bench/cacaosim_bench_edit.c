@@ -415,7 +415,7 @@ static int is_wfs_kind(cacaosim_node_kind_t k)
 static int is_inline_single_kind(cacaosim_node_kind_t k)
 {
     return (k == CACAOSIM_NODE_DM || k == CACAOSIM_NODE_CORO || k == CACAOSIM_NODE_WFE ||
-            k == CACAOSIM_NODE_ADC);
+            k == CACAOSIM_NODE_ADC || k == CACAOSIM_NODE_OPTIC);
 }
 
 /**
@@ -1029,7 +1029,7 @@ static void derive_auto_target_beam(
 
     const cacaosim_node_cfg_t *prev = &cfg->nodes[after_node_idx];
     if (prev->kind == CACAOSIM_NODE_DM || prev->kind == CACAOSIM_NODE_WFE ||
-        prev->kind == CACAOSIM_NODE_ADC)
+        prev->kind == CACAOSIM_NODE_ADC || prev->kind == CACAOSIM_NODE_OPTIC)
     {
         edit_copy_str(out_beam, cap, prev->out_beam[0] ? prev->out_beam : root);
         return;
@@ -1150,6 +1150,9 @@ int cacaosim_bench_add_node(
     case CACAOSIM_NODE_ADC:
         prefix = "adc";
         break;
+    case CACAOSIM_NODE_OPTIC:
+        prefix = "optic";
+        break;
     }
 
     char id[CACAOSIM_BENCH_NAME_LEN];
@@ -1193,6 +1196,12 @@ int cacaosim_bench_add_node(
         make_unique_beam(cfg, base_buf, nd.out_beam, sizeof(nd.out_beam));
         snprintf(base_buf, sizeof(base_buf), "%.44s_adc_state", id);
         make_unique_shm(cfg, base_buf, nd.out_state, sizeof(nd.out_state));
+        rewire_consumers_except(cfg, in_beam, nd.out_beam, -1, -1);
+    }
+    else if (kind == CACAOSIM_NODE_OPTIC)
+    {
+        snprintf(base_buf, sizeof(base_buf), "b_%.48s", id);
+        make_unique_beam(cfg, base_buf, nd.out_beam, sizeof(nd.out_beam));
         rewire_consumers_except(cfg, in_beam, nd.out_beam, -1, -1);
     }
     else if (kind == CACAOSIM_NODE_CORO)

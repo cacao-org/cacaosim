@@ -34,15 +34,35 @@ extern "C" {
 /** Number of Chebyshev wavenumber modes per axis (covers 0.40..2.40 um to < 1e-5 mas) */
 #define CACAOSIM_DISP_NCOEFF 12
 
+/** Number of chromatic low-order Zernike modes (Z4, Z6, Z5, Z8, Z7, Z11) */
+#define CACAOSIM_DISP_NZERN 6
+
+/** Chromatic Zernike mode indices (unnormalized polynomials on unit pupil disk r <= 1, [um OPD]) */
+#define CACAOSIM_DISP_Z_DEFOCUS 0 /**< Defocus (Noll Z4): 2*r^2 - 1 */
+#define CACAOSIM_DISP_Z_ASTIG0  1 /**< Astigmatism 0/90 (Noll Z6): u^2 - v^2 */
+#define CACAOSIM_DISP_Z_ASTIG45 2 /**< Astigmatism 45 (Noll Z5): 2*u*v */
+#define CACAOSIM_DISP_Z_COMAX   3 /**< Coma X (Noll Z8): (3*r^2 - 2)*u */
+#define CACAOSIM_DISP_Z_COMAY   4 /**< Coma Y (Noll Z7): (3*r^2 - 2)*v */
+#define CACAOSIM_DISP_Z_SPHER   5 /**< Primary spherical (Noll Z11): 6*r^4 - 6*r^2 + 1 */
+
 /** Minimum / maximum wavelength bounds [um] matching the 32-bin beam spectrum grid */
 #define CACAOSIM_DISP_LMIN_UM 0.40
 #define CACAOSIM_DISP_LMAX_UM 2.40
 
-/** Minimum SHM keyword count required to store spec (0..35) + poly (36..38) + disp (39..63) */
-#define CACAOSIM_BEAM_SHM_NBKW 80
+/** Minimum SHM keyword count: spec(0..35)+poly(36..38)+disp(39..63)+aux(64..73)+wfe(80..152) */
+#define CACAOSIM_BEAM_SHM_NBKW 160
 
 /** Fixed SHM keyword slot offset for `CSIM_DSP`, `CSIM_DX00..11`, `CSIM_DY00..11` */
 #define CACAOSIM_BEAM_KW_DISP_BASE (4 + CACAOSIM_NSPEC + 3)
+
+/** Fixed SHM keyword slot offset for chromatic Zernikes `CSIM_ZAC`, `CSIM_Z<m><kk>` */
+#define CACAOSIM_BEAM_KW_WFE_BASE 80
+
+#ifdef __CUDACC__
+#define CACAOSIM_DISP_HD __host__ __device__
+#else
+#define CACAOSIM_DISP_HD
+#endif
 
 /**
  * enum cacaosim_beam_poly_mode_t - Meaning of multi-wavelength slices in `cacaosim_beam_slot_t`
@@ -63,19 +83,51 @@ typedef enum
 } cacaosim_beam_poly_mode_t;
 
 /**
- * struct cacaosim_disp_t - Compact 12-mode Chebyshev chromatic angular dispersion descriptor
- * @active: `0` = achromatic zero-dispersion fast path; `1` = chromatic tilt active.
- * @gen:    Monotonic revision counter bumped whenever coefficients change (for GPU slope caches).
- * @cx:     Chebyshev coefficients of `theta_x(1/lambda)` `[rad on sky]`.
- * @cy:     Chebyshev coefficients of `theta_y(1/lambda)` `[rad on sky]`.
+ * struct cacaosim_disp_t - Compact 12-mode Chebyshev chromatic dispersion & wavefront descriptor
+ * @active:     `0` = zero chromatic tilt; `1` = chromatic sky tilt (`cx/cy`) active.
+ * @wfe_active: `0` = zero chromatic WFE; `1` = chromatic Zernikes (`cz[0..5]`) active.
+ * @pup_active: `0` = zero pupil shift; `1` = chromatic lateral pupil shift (`cpx/cpy`) active.
+ * @gen:        Monotonic revision counter bumped whenever coefficients change (for GPU caches).
+ * @cx:         Chebyshev coefficients of `theta_x(1/lambda)` `[rad on sky]`.
+ * @cy:         Chebyshev coefficients of `theta_y(1/lambda)` `[rad on sky]`.
+ * @cz:         Chebyshev coefficients of 6 chromatic Zernikes `[um OPD]` on unit pupil disk.
+ * @cpx:        Chebyshev coefficients of lateral chromatic pupil shift X `[pupil diam frac]`.
+ * @cpy:        Chebyshev coefficients of lateral chromatic pupil shift Y `[pupil diam frac]`.
  */
 typedef struct
 {
     int      active;
+    int      wfe_active;
+    int      pup_active;
     uint64_t gen;
     double   cx[CACAOSIM_DISP_NCOEFF];
     double   cy[CACAOSIM_DISP_NCOEFF];
+    double   cz[CACAOSIM_DISP_NZERN][CACAOSIM_DISP_NCOEFF];
+    double   cpx[CACAOSIM_DISP_NCOEFF];
+    double   cpy[CACAOSIM_DISP_NCOEFF];
 } cacaosim_disp_t;
+
+/** Return 1 if any chromatic tilt, Zernike WFE, or pupil shift component is active */
+static inline int cacaosim_disp_any_active(const cacaosim_disp_t *d)
+{
+    return (d != NULL && (d->active || d->wfe_active || d->pup_active)) ? 1 : 0;
+}
+
+/**
+ * cacaosim_disp_eval_z6_opd() - Evaluate 6-mode chromatic Zernike OPD `[um]` at unit pupil `(u, v)`
+ */
+static CACAOSIM_DISP_HD inline float cacaosim_disp_eval_z6_opd(
+    const float *z6,
+    float        u,
+    float        v)
+{
+    float u2 = u * u;
+    float v2 = v * v;
+    float r2 = u2 + v2;
+    return z6[0] * (2.0f * r2 - 1.0f) + z6[1] * (u2 - v2) + z6[2] * (2.0f * u * v) +
+           z6[3] * ((3.0f * r2 - 2.0f) * u) + z6[4] * ((3.0f * r2 - 2.0f) * v) +
+           z6[5] * (6.0f * r2 * r2 - 6.0f * r2 + 1.0f);
+}
 
 /**
  * struct cacaosim_atm_disp_cfg_t - Observing & atmospheric parameters for Maunakea refraction
@@ -108,6 +160,16 @@ typedef void (*cacaosim_disp_eval_fn_t)(
     void   *ctx,
     double *tx_rad,
     double *ty_rad);
+
+/** Callback sampling full chromatic tilt `[rad]`, 6 Zernikes `[um]`, & pupil shift `[D_pup]` */
+typedef void (*cacaosim_disp_eval_full_fn_t)(
+    double  lam_um,
+    void   *ctx,
+    double *tx_rad,
+    double *ty_rad,
+    double *z6_um,
+    double *px_frac,
+    double *py_frac);
 
 /** Initialize atmospheric dispersion defaults for Maunakea (disabled at z = 0 by default) */
 void cacaosim_atm_disp_cfg_defaults(cacaosim_atm_disp_cfg_t *cfg);
@@ -148,6 +210,12 @@ void cacaosim_disp_fit_fn(
     cacaosim_disp_t        *d,
     cacaosim_disp_eval_fn_t fn,
     void                   *ctx);
+
+/** Fit full 12-term Chebyshev tilt, 6 chromatic Zernikes, and pupil shift via DCT */
+void cacaosim_disp_fit_full_fn(
+    cacaosim_disp_t             *d,
+    cacaosim_disp_eval_full_fn_t fn,
+    void                        *ctx);
 
 /** Populate dispersion descriptor directly from atmospheric refraction parameters */
 void cacaosim_disp_set_atm(
@@ -196,6 +264,33 @@ void cacaosim_disp_eval_slopes(
     float                  pup_diam,
     float                 *out_sx,
     float                 *out_sy);
+
+/** Evaluate 6 chromatic Zernikes `[um OPD]` at a single wavelength `@lam_um` */
+void cacaosim_disp_eval_zernikes_at(
+    const cacaosim_disp_t *d,
+    double                 lam_um,
+    double                 out_z6_um[CACAOSIM_DISP_NZERN]);
+
+/** Evaluate 6 chromatic Zernikes `[um OPD]` for `nlam` channels into `[nlam * 6]` float array */
+void cacaosim_disp_eval_zernikes(
+    const cacaosim_disp_t *d,
+    const float           *lam_um,
+    uint32_t               nlam,
+    float                 *out_z6);
+
+/** Evaluate lateral chromatic pupil shift `[pupil diam frac]` at `@lam_um` */
+void cacaosim_disp_eval_pupshift_at(
+    const cacaosim_disp_t *d,
+    double                 lam_um,
+    double                *px_frac,
+    double                *py_frac);
+
+/** Compute peak-to-valley chromatic Zernike mode `@mode` span `[nm OPD]` across `[lam0, lam1]` */
+double cacaosim_disp_zern_span_nm(
+    const cacaosim_disp_t *d,
+    int                    mode,
+    double                 lam0_um,
+    double                 lam1_um);
 
 /** Compute peak-to-valley angular dispersion span `[mas]` across `[lam0_um, lam1_um]` */
 double cacaosim_disp_band_span_mas(

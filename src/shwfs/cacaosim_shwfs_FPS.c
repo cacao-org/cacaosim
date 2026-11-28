@@ -483,9 +483,9 @@ static MILK_HOT errno_t shwfs_compute(const MILK_RUNNABLE *self)
             const cacaosim_disp_t *eff_disp = &b_disp;
             if (reg_buf != NULL)
             {
-                if (b_disp.active)
+                if (cacaosim_disp_any_active(&b_disp))
                 {
-                    if (b_disp.gen != reg_dgen || !b_disp_reg.active)
+                    if (b_disp.gen != reg_dgen || !cacaosim_disp_any_active(&b_disp_reg))
                     {
                         cacaosim_disp_apply_reg(&b_disp, &reg, &b_disp_reg);
                         b_disp_reg.gen = b_disp.gen;
@@ -495,7 +495,9 @@ static MILK_HOT errno_t shwfs_compute(const MILK_RUNNABLE *self)
                 }
                 else
                 {
-                    b_disp_reg.active = 0;
+                    b_disp_reg.active     = 0;
+                    b_disp_reg.wfe_active = 0;
+                    b_disp_reg.pup_active = 0;
                 }
             }
             float   b_diam  = cacaosim_beam_shm_read_diam(img_beam.im, 8.0f);

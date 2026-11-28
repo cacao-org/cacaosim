@@ -181,13 +181,15 @@ typedef struct
     float                scale_c[CACAOSIM_FPCAM_MAX_LAMBDA];
     float                k_rad[CACAOSIM_FPCAM_MAX_LAMBDA];
 
-    /* Chromatic angular dispersion OPD slopes [um/pixel] and input multi-band mode */
+    /* Chromatic angular dispersion OPD slopes [um/pixel], Zernike WFE [um], and poly mode */
     int32_t              disp_active;
+    int32_t              disp_z_active;
     uint64_t             disp_gen;
     float                disp_tel_diam;
     int32_t              in_poly_mode;
     float                disp_sx[CACAOSIM_FPCAM_MAX_LAMBDA];
     float                disp_sy[CACAOSIM_FPCAM_MAX_LAMBDA];
+    float                disp_z[CACAOSIM_FPCAM_MAX_LAMBDA * CACAOSIM_DISP_NZERN];
 
     /* Precomputed MFT basis matrices: U [eff_nlam * ncam * nwf], V [eff_nlam * nwf * ncam] */
     float               *mft_U_cplx;

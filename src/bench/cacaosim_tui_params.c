@@ -262,7 +262,22 @@ enum
     PID_ADC_LUT_PA_ERR,
     PID_ADC_IDEAL_MECH,
     PID_ADC_TPUT_EN,
-    PID_ADC_TPUT_BASE
+    PID_ADC_TPUT_BASE,
+
+    /* Transmissive Optical Element ([optic.<id>]) parameters */
+    PID_OPT_ENABLED = 800,
+    PID_OPT_PRESET,
+    PID_OPT_MAT1,
+    PID_OPT_THICK1,
+    PID_OPT_AOI1,
+    PID_OPT_AZIM1,
+    PID_OPT_WEDGE1,
+    PID_OPT_NPASS,
+    PID_OPT_FNUM,
+    PID_OPT_BDIAM,
+    PID_OPT_REFLAM,
+    PID_OPT_SUBREF,
+    PID_OPT_TPUT
 };
 
 /**
@@ -437,7 +452,7 @@ static void add_enum_list_pd(
     const char *const names[],
     const char       *tip)
 {
-    if (*n >= max_n || n_enum <= 0 || n_enum > 8)
+    if (*n >= max_n || n_enum <= 0 || n_enum > 12)
     {
         return;
     }
@@ -709,6 +724,11 @@ int cs_params_build(
                    0, 0, "Optional [2x1] float32 SHM prism command/trim stream");
             add_pd(out, &n, max_out, PID_N_OUT_STATE, "out_state", "ADC State SHM", "shm",
                    CS_PTYPE_STR, 0, 0, 0, "Optional [10x1] float32 SHM live ADC telemetry stream");
+        }
+        else if (nd->kind == CACAOSIM_NODE_OPTIC)
+        {
+            add_pd(out, &n, max_out, PID_N_OUT_BEAM, "out", "Output Beam", "beam", CS_PTYPE_STR, 0,
+                   0, 0, "Downstream optical beam with transmissive optic dispersion/WFE applied");
         }
         else
         {
@@ -983,13 +1003,15 @@ int cs_params_build(
     {
         if (subtab == 0)
         {
-            static const char *const presets[3] = { "ao188", "ao188_nominal", "snell_doublet" };
+            static const char *const presets[4] = { "ao188", "ao188_nominal", "snell_doublet",
+                                                    "ao188_zemax" };
             static const char *const modes[5]   = { "retracted", "manual", "lut", "shm",
                                                     "lut_plus_shm" };
             static const char *const bands[8]   = { "whole", "H", "J", "z",
                                                     "K'",    "K", "vis", "custom" };
-            add_enum_list_pd(out, &n, max_out, PID_ADC_PRESET, "preset", "ADC Preset", 3, presets,
-                             "ao188 (Egner Table 11), ao188_nominal (Table 10), or snell_doublet");
+            add_enum_list_pd(out, &n, max_out, PID_ADC_PRESET, "preset", "ADC Preset", 4, presets,
+                             "ao188 (Table 11), ao188_nominal (Table 10), snell_doublet, or "
+                             "ao188_zemax");
             add_enum_list_pd(out, &n, max_out, PID_ADC_MODE, "mode", "Control Mode", 5, modes,
                              "retracted, manual, lut, shm, or lut_plus_shm");
             add_enum_list_pd(out, &n, max_out, PID_ADC_OPT_BAND, "opt_band", "LUT Band", 8, bands,
@@ -1025,6 +1047,48 @@ int cs_params_build(
                    CS_PTYPE_BOOL, 0, 1, 1, "Apply AR-coated prism spectral throughput");
             add_pd(out, &n, max_out, PID_ADC_TPUT_BASE, "tput_base", "Mid-Band Tput", "",
                    CS_PTYPE_FLOAT, 0.05, 1.0, 0.01, "Mid-band optical transmission when deployed");
+        }
+        return n;
+    }
+
+    if (nd->kind == CACAOSIM_NODE_OPTIC)
+    {
+        if (subtab == 0)
+        {
+            static const char *const presets[9] = {
+                "custom",          "ao188_hwp",     "ao188_bs_scexao",
+                "ao188_bs_ircs",   "ao188_bs_ltao", "ltao_pickoff_comp",
+                "nirwfs_v2",       "scexao_dm_window", "scexao_vis_ir_dichro"
+            };
+            add_pd(out, &n, max_out, PID_OPT_ENABLED, "enabled", "In Beam", "", CS_PTYPE_BOOL, 0,
+                   1, 1, "1 = optic inserted in beam; 0 = retracted/bypass");
+            add_enum_list_pd(out, &n, max_out, PID_OPT_PRESET, "preset", "Optic Preset", 9,
+                             presets, "Built-in Subaru AO188/LTAO/SCExAO transmissive preset");
+            add_pd(out, &n, max_out, PID_OPT_MAT1, "mat1", "Material 1", "", CS_PTYPE_STR, 0, 0, 0,
+                   "Primary slab material (SiO2, Quartz, MgF2, CaF2, BaF2, ...)");
+            add_pd(out, &n, max_out, PID_OPT_THICK1, "thick1_mm", "Thickness 1", "mm",
+                   CS_PTYPE_FLOAT, 0.0, 100.0, 0.5, "Primary slab center thickness [mm]");
+            add_pd(out, &n, max_out, PID_OPT_AOI1, "aoi1_deg", "Incidence AOI 1", "deg",
+                   CS_PTYPE_FLOAT, 0.0, 75.0, 1.0, "Primary slab chief-ray incidence angle [deg]");
+            add_pd(out, &n, max_out, PID_OPT_FNUM, "f_num", "Beam f-Number", "", CS_PTYPE_FLOAT,
+                   -50.0, 50.0, 0.5, ">0 converging, <0 diverging, 0 collimated");
+            add_pd(out, &n, max_out, PID_OPT_REFLAM, "ref_lam_um", "Ref Lambda", "um",
+                   CS_PTYPE_FLOAT, 0.40, 2.40, 0.05, "Alignment / boresight reference lambda [um]");
+            add_pd(out, &n, max_out, PID_OPT_SUBREF, "subtract_ref", "Chromatic Only", "",
+                   CS_PTYPE_BOOL, 0, 1, 1, "1 = subtract Z(ref_lam); 0 = static + chromatic WFE");
+        }
+        else
+        {
+            add_pd(out, &n, max_out, PID_OPT_AZIM1, "azim1_deg", "Tilt Azimuth 1", "deg",
+                   CS_PTYPE_FLOAT, -180.0, 180.0, 5.0, "Primary slab tilt azimuth [deg]");
+            add_pd(out, &n, max_out, PID_OPT_WEDGE1, "wedge1_deg", "Wedge Angle 1", "deg",
+                   CS_PTYPE_FLOAT, -10.0, 10.0, 0.05, "Primary slab back-face wedge angle [deg]");
+            add_pd(out, &n, max_out, PID_OPT_NPASS, "n_pass", "Passes", "", CS_PTYPE_INT, 1, 2, 1,
+                   "1 = single-pass plate, 2 = double-pass DM window");
+            add_pd(out, &n, max_out, PID_OPT_BDIAM, "beam_diam_mm", "Beam Diam", "mm",
+                   CS_PTYPE_FLOAT, 1.0, 200.0, 1.0, "Collimated beam diameter [mm]");
+            add_pd(out, &n, max_out, PID_OPT_TPUT, "tput", "Throughput", "", CS_PTYPE_FLOAT, 0.05,
+                   1.0, 0.01, "Optical intensity transmission factor when enabled");
         }
         return n;
     }
@@ -1941,6 +2005,45 @@ void cs_param_format_val(
     case PID_ADC_TPUT_BASE:
         snprintf(buf, cap, "%.3f", nd->adc.tput_base);
         break;
+    case PID_OPT_ENABLED:
+        snprintf(buf, cap, "%s", nd->optic.enabled ? "ON" : "OFF");
+        break;
+    case PID_OPT_PRESET:
+        snprintf(buf, cap, "%s", cacaosim_optic_preset_name(nd->optic.preset));
+        break;
+    case PID_OPT_MAT1:
+        snprintf(buf, cap, "%s", nd->optic.mat1);
+        break;
+    case PID_OPT_THICK1:
+        snprintf(buf, cap, "%.3f", nd->optic.thick1_mm);
+        break;
+    case PID_OPT_AOI1:
+        snprintf(buf, cap, "%.2f", nd->optic.aoi1_deg);
+        break;
+    case PID_OPT_AZIM1:
+        snprintf(buf, cap, "%.1f", nd->optic.azim1_deg);
+        break;
+    case PID_OPT_WEDGE1:
+        snprintf(buf, cap, "%.3f", nd->optic.wedge1_deg);
+        break;
+    case PID_OPT_NPASS:
+        snprintf(buf, cap, "%d", nd->optic.n_pass);
+        break;
+    case PID_OPT_FNUM:
+        snprintf(buf, cap, "%.2f", nd->optic.f_num);
+        break;
+    case PID_OPT_BDIAM:
+        snprintf(buf, cap, "%.1f", nd->optic.beam_diam_mm);
+        break;
+    case PID_OPT_REFLAM:
+        snprintf(buf, cap, "%.3f", nd->optic.ref_lam_um);
+        break;
+    case PID_OPT_SUBREF:
+        snprintf(buf, cap, "%s", nd->optic.subtract_ref ? "ON" : "OFF");
+        break;
+    case PID_OPT_TPUT:
+        snprintf(buf, cap, "%.3f", nd->optic.tput);
+        break;
     default:
         break;
     }
@@ -2823,6 +2926,47 @@ int cs_param_set_str(
         break;
     case PID_ADC_TPUT_BASE:
         nd->adc.tput_base = (float) dv;
+        break;
+    case PID_OPT_ENABLED:
+        nd->optic.enabled = iv ? 1 : 0;
+        break;
+    case PID_OPT_PRESET:
+        cacaosim_optic_apply_preset(&nd->optic, iv, -1);
+        nd->tput = nd->optic.tput;
+        break;
+    case PID_OPT_MAT1:
+        snprintf(nd->optic.mat1, sizeof(nd->optic.mat1), "%s", val_str);
+        break;
+    case PID_OPT_THICK1:
+        nd->optic.thick1_mm = (float) dv;
+        break;
+    case PID_OPT_AOI1:
+        nd->optic.aoi1_deg = (float) dv;
+        break;
+    case PID_OPT_AZIM1:
+        nd->optic.azim1_deg = (float) dv;
+        break;
+    case PID_OPT_WEDGE1:
+        nd->optic.wedge1_deg = (float) dv;
+        break;
+    case PID_OPT_NPASS:
+        nd->optic.n_pass = (iv >= 2) ? 2 : 1;
+        break;
+    case PID_OPT_FNUM:
+        nd->optic.f_num = (float) dv;
+        break;
+    case PID_OPT_BDIAM:
+        nd->optic.beam_diam_mm = (float) dv;
+        break;
+    case PID_OPT_REFLAM:
+        nd->optic.ref_lam_um = (float) dv;
+        break;
+    case PID_OPT_SUBREF:
+        nd->optic.subtract_ref = iv ? 1 : 0;
+        break;
+    case PID_OPT_TPUT:
+        nd->optic.tput = (float) dv;
+        nd->tput       = nd->optic.tput;
         break;
     default:
         break;

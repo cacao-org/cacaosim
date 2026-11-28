@@ -40,6 +40,7 @@ static float    param_manual_psi_deg                          = 0.0f;
 static char     param_glass1[FUNCTION_PARAMETER_STRMAXLEN]    = "S-FPL51";
 static char     param_glass2[FUNCTION_PARAMETER_STRMAXLEN]    = "S-NBH5";
 static float    param_alpha1_deg                              = -1.526f;
+static float    param_alpha_mid_deg                           = 0.0f;
 static float    param_alpha2_deg                              = 1.085f;
 static float    param_beam_mag                                = 88.333f;
 static float    param_zenith_deg                              = 30.0f;
@@ -79,7 +80,7 @@ static float    param_dt_sec                                  = 0.0005f;
     X(".nwf", &param_nwf, FPTYPE_UINT32, 0, FPFLAG_DEFAULT_INPUT,                               \
       "Fallback wavefront grid size [pixels]")                                                  \
     X(".preset", param_preset, FPTYPE_STRING, 0, FPFLAG_DEFAULT_INPUT,                          \
-      "ADC preset: ao188 (Table 11), ao188_nominal (Table 10), snell_doublet")                  \
+      "ADC preset: ao188 (Table 11), ao188_nominal (Table 10), snell_doublet, ao188_zemax")     \
     X(".mode", param_mode, FPTYPE_STRING, 0, FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,            \
       "ADC mode: retracted, manual, lut, shm, lut_plus_shm")                                    \
     X(".opt_band", param_opt_band, FPTYPE_STRING, 0, FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,    \
@@ -101,9 +102,11 @@ static float    param_dt_sec                                  = 0.0005f;
     X(".glass2", param_glass2, FPTYPE_STRING, 0, FPFLAG_DEFAULT_INPUT,                          \
       "Doublet glass #2 name (for snell_doublet)")                                              \
     X(".alpha1_deg", &param_alpha1_deg, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,                \
-      "Doublet wedge #1 apex angle [deg]")                                                      \
+      "Doublet wedge #1 outer tilt angle [deg]")                                                \
+    X(".alpha_mid_deg", &param_alpha_mid_deg, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,          \
+      "Doublet cemented middle interface tilt angle [deg] (0 = flat)")                          \
     X(".alpha2_deg", &param_alpha2_deg, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,                \
-      "Doublet wedge #2 apex angle [deg]")                                                      \
+      "Doublet wedge #2 outer tilt angle [deg]")                                                \
     X(".beam_mag", &param_beam_mag, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,                    \
       "Pupil magnification D_tel / D_beam_adc (default: 88.333)")                               \
     X(".zenith_deg", &param_zenith_deg, FPTYPE_FLOAT32, 0,                                      \
@@ -167,6 +170,7 @@ static void sync_adc_cfg(cacaosim_adc_cfg_t *cfg)
     snprintf(cfg->glass1, sizeof(cfg->glass1), "%.31s", param_glass1);
     snprintf(cfg->glass2, sizeof(cfg->glass2), "%.31s", param_glass2);
     cfg->alpha1_deg       = param_alpha1_deg;
+    cfg->alpha_mid_deg    = param_alpha_mid_deg;
     cfg->alpha2_deg       = param_alpha2_deg;
     cfg->beam_mag         = param_beam_mag;
     cfg->lut_scale_err    = param_lut_scale_err;

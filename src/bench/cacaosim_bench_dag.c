@@ -279,7 +279,7 @@ static void bench_update_atm_disp(cacaosim_bench_ctx_t *ctx)
 /* Warn once at init if any broadband sensor has per-channel dispersion step > 0.5 lambda/D */
 static void bench_warn_chromatic_sampling(const cacaosim_bench_ctx_t *ctx)
 {
-    if (ctx == NULL || !ctx->cfg.atm_disp.enable || ctx->cfg.atm_disp.zenith_deg <= 1.0f)
+    if (ctx == NULL)
     {
         return;
     }
@@ -572,7 +572,8 @@ static int topo_sort_and_wire_beams(
         }
 
         if (nc->kind == CACAOSIM_NODE_DM || nc->kind == CACAOSIM_NODE_CORO ||
-            nc->kind == CACAOSIM_NODE_WFE || nc->kind == CACAOSIM_NODE_ADC)
+            nc->kind == CACAOSIM_NODE_WFE || nc->kind == CACAOSIM_NODE_ADC ||
+            nc->kind == CACAOSIM_NODE_OPTIC)
         {
             if (nc->out_beam[0] == '\0')
             {
@@ -737,6 +738,14 @@ static void propagate_spectra(cacaosim_bench_ctx_t *ctx)
                               &ctx->beams[nd->out_idx].disp, &ctx->beams[nd->out_idx].spec);
             nd->adc_ctx = tmp_adc;
         }
+        else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
+        {
+            cacaosim_optic_ctx_t tmp_opt;
+            cacaosim_optic_init(&tmp_opt, &nd->cfg.optic, (double) ctx->cfg.tel_diam_m);
+            cacaosim_optic_step(&tmp_opt, (double) ctx->cfg.tel_diam_m, in_disp, in_spec,
+                                &ctx->beams[nd->out_idx].disp, &ctx->beams[nd->out_idx].spec);
+            nd->optic_ctx = tmp_opt;
+        }
         else if (nd->cfg.kind == CACAOSIM_NODE_SPLITTER)
         {
             cacaosim_spec_t *r_sp = (nd->refl_idx >= 0) ? &ctx->beams[nd->refl_idx].spec : NULL;
@@ -748,7 +757,17 @@ static void propagate_spectra(cacaosim_bench_ctx_t *ctx)
             }
             if (nd->trans_idx >= 0)
             {
-                bench_prop_disp(in_disp, &nd->cfg.reg_trans, &ctx->beams[nd->trans_idx].disp);
+                cacaosim_disp_t t_disp = *in_disp;
+                if (nd->cfg.trans_optic.enabled)
+                {
+                    cacaosim_optic_ctx_t tmp_opt;
+                    cacaosim_optic_init(&tmp_opt, &nd->cfg.trans_optic,
+                                        (double) ctx->cfg.tel_diam_m);
+                    cacaosim_optic_step(&tmp_opt, (double) ctx->cfg.tel_diam_m, in_disp, NULL,
+                                        &t_disp, NULL);
+                    nd->optic_ctx = tmp_opt;
+                }
+                bench_prop_disp(&t_disp, &nd->cfg.reg_trans, &ctx->beams[nd->trans_idx].disp);
             }
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_CORO)
@@ -1364,6 +1383,22 @@ int cacaosim_bench_init(
                 ImageStreamIO_UpdateIm(nd->img_state.im);
             }
         }
+        else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
+        {
+            cacaosim_optic_init(&nd->optic_ctx, &nd->cfg.optic, (double) cfg->tel_diam_m);
+            const cacaosim_beam_slot_t *bin_opt = &ctx->beams[nd->in_idx];
+            if (bin_opt->nlam > 1u &&
+                upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_opt->nlam, bin_opt->lam_um,
+                                  err_buf, err_cap) != 0)
+            {
+                cacaosim_bench_free(ctx);
+                return -1;
+            }
+            ctx->beams[nd->out_idx].poly_mode = bin_opt->poly_mode;
+            cacaosim_optic_step(&nd->optic_ctx, (double) cfg->tel_diam_m, &bin_opt->disp,
+                                &bin_opt->spec, &ctx->beams[nd->out_idx].disp,
+                                &ctx->beams[nd->out_idx].spec);
+        }
         else if (nd->cfg.kind == CACAOSIM_NODE_SPLITTER)
         {
             if (connect_shm)
@@ -1428,6 +1463,11 @@ int cacaosim_bench_init(
             if (nd->trans_idx >= 0)
             {
                 ctx->beams[nd->trans_idx].poly_mode = bin_sp->poly_mode;
+                if (nd->cfg.trans_optic.enabled)
+                {
+                    cacaosim_optic_init(&nd->optic_ctx, &nd->cfg.trans_optic,
+                                        (double) cfg->tel_diam_m);
+                }
             }
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_CORO)
@@ -1868,9 +1908,10 @@ int cacaosim_bench_init(
     for (uint32_t i = 0; i < ctx->n_nodes; i++)
     {
         cacaosim_bench_node_t *nd = &ctx->nodes[i];
-        if (nd->cfg.kind == CACAOSIM_NODE_ADC && nd->out_idx >= 0)
+        if ((nd->cfg.kind == CACAOSIM_NODE_ADC || nd->cfg.kind == CACAOSIM_NODE_OPTIC) &&
+            nd->out_idx >= 0)
         {
-            const cacaosim_beam_slot_t *bin_adc = &ctx->beams[nd->in_idx];
+            const cacaosim_beam_slot_t *bin_inl = &ctx->beams[nd->in_idx];
             cacaosim_beam_slot_t       *bout    = &ctx->beams[nd->out_idx];
             if (bout->owns_buf)
             {
@@ -1880,10 +1921,10 @@ int cacaosim_bench_init(
                 cacaosim_cuda_free_f32(bout->d_amp);
                 bout->owns_buf = 0;
             }
-            bout->opd   = bin_adc->opd;
-            bout->amp   = bin_adc->amp;
-            bout->d_opd = bin_adc->d_opd;
-            bout->d_amp = bin_adc->d_amp;
+            bout->opd   = bin_inl->opd;
+            bout->amp   = bin_inl->amp;
+            bout->d_opd = bin_inl->d_opd;
+            bout->d_amp = bin_inl->d_amp;
             continue;
         }
         if (nd->cfg.kind != CACAOSIM_NODE_SPLITTER)
@@ -2086,6 +2127,8 @@ static const char *node_kind_str(cacaosim_node_kind_t k, int dm_mode)
         return "WFE";
     case CACAOSIM_NODE_ADC:
         return "ADC";
+    case CACAOSIM_NODE_OPTIC:
+        return "OPTIC";
     default:
         return "UNKNOWN";
     }
@@ -2161,6 +2204,23 @@ void cacaosim_bench_print_summary(const cacaosim_bench_ctx_t *ctx, FILE *fp)
                     nd->adc_ctx.state_vec[CACAOSIM_ADC_ST_RES_J],
                     nd->adc_ctx.state_vec[CACAOSIM_ADC_ST_RES_H]);
         }
+        else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
+        {
+            double sp_mas =
+                cacaosim_disp_band_span_mas(&nd->optic_ctx.cached_optic_disp, 0.75, 1.65);
+            double z4_nm =
+                cacaosim_disp_zern_span_nm(&nd->optic_ctx.cached_optic_disp, 0, 0.75, 1.65);
+            double z6_nm =
+                cacaosim_disp_zern_span_nm(&nd->optic_ctx.cached_optic_disp, 1, 0.75, 1.65);
+            fprintf(fp,
+                    "  [%u] %-8s %-12s : %s -> %s (%s, %s, %.2fmm %s @%.1fdeg, "
+                    "0.75-1.65um disp=%.1fmas dZ4=%.1fnm dZ6=%.1fnm)\n",
+                    i, ks, nd->cfg.id, nd->cfg.in_beam, nd->cfg.out_beam,
+                    cacaosim_optic_preset_name(nd->cfg.optic.preset),
+                    nd->cfg.optic.enabled ? "IN" : "OUT", nd->cfg.optic.thick1_mm,
+                    nd->cfg.optic.mat1[0] ? nd->cfg.optic.mat1 : "-", nd->cfg.optic.aoi1_deg,
+                    sp_mas, z4_nm, z6_nm);
+        }
         else if (nd->cfg.kind == CACAOSIM_NODE_WFE)
         {
             fprintf(fp, "  [%u] %-8s %-12s : %s -> %s (wfe=%s [m], rms=%.1fnm, gain=%.2f)\n",
@@ -2169,10 +2229,14 @@ void cacaosim_bench_print_summary(const cacaosim_bench_ctx_t *ctx, FILE *fp)
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_SPLITTER)
         {
-            fprintf(fp, "  [%u] %-8s %-12s : %s -> refl=%s, trans=%s (cut=%.2fum)\n", i, ks,
+            fprintf(fp, "  [%u] %-8s %-12s : %s -> refl=%s, trans=%s (cut=%.2fum%s%s)\n", i, ks,
                     nd->cfg.id, nd->cfg.in_beam,
                     nd->cfg.out_refl[0] ? nd->cfg.out_refl : "-",
-                    nd->cfg.out_trans[0] ? nd->cfg.out_trans : "-", nd->cfg.split.lambda_cut);
+                    nd->cfg.out_trans[0] ? nd->cfg.out_trans : "-", nd->cfg.split.lambda_cut,
+                    nd->cfg.trans_optic.enabled ? ", trans_sub=" : "",
+                    nd->cfg.trans_optic.enabled
+                        ? cacaosim_optic_preset_name(nd->cfg.trans_optic.preset)
+                        : "");
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_CORO)
         {
@@ -2411,7 +2475,7 @@ MILK_HOT void cacaosim_bench_step(
         const cacaosim_bench_node_t *nd = &ctx->nodes[idx];
         uint8_t live                    = 0u;
         if (nd->cfg.kind == CACAOSIM_NODE_DM || nd->cfg.kind == CACAOSIM_NODE_WFE ||
-            nd->cfg.kind == CACAOSIM_NODE_ADC)
+            nd->cfg.kind == CACAOSIM_NODE_ADC || nd->cfg.kind == CACAOSIM_NODE_OPTIC)
         {
             live = beam_needed[nd->out_idx];
         }
@@ -2884,6 +2948,30 @@ MILK_HOT void cacaosim_bench_step(
                 memcpy(bout->lam_um, bin->lam_um, (size_t) bin->nlam * sizeof(float));
             }
         }
+        else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
+        {
+            /*
+             * Inline transmissive refractive optic: pixel buffers are zero-copy aliased onto
+             * `bin`; only the 12-mode Chebyshev dispersion & 6-Zernike chromatic WFE descriptor
+             * composes onto `bout->disp`. During internal-source calibration (`calib_fast`),
+             * chromatic dispersion is zeroed.
+             */
+            cacaosim_beam_slot_t *bout = &ctx->beams[nd->out_idx];
+            if (ctx->calib_fast)
+            {
+                memset(&bout->disp, 0, sizeof(bout->disp));
+            }
+            else
+            {
+                cacaosim_optic_step(&nd->optic_ctx, (double) ctx->cfg.tel_diam_m, &bin->disp, NULL,
+                                    &bout->disp, NULL);
+            }
+            bout->poly_mode = bin->poly_mode;
+            if (bin->nlam > 1u && bout->nlam == bin->nlam)
+            {
+                memcpy(bout->lam_um, bin->lam_um, (size_t) bin->nlam * sizeof(float));
+            }
+        }
         else if (nd->cfg.kind == CACAOSIM_NODE_SPLITTER)
         {
             if (!node_live[i])
@@ -2925,7 +3013,21 @@ MILK_HOT void cacaosim_bench_step(
             if (nd->trans_idx >= 0 && beam_needed[nd->trans_idx])
             {
                 cacaosim_beam_slot_t *bt = &ctx->beams[nd->trans_idx];
-                bench_prop_disp(&bin->disp, &nd->cfg.reg_trans, &bt->disp);
+                if (ctx->calib_fast)
+                {
+                    memset(&bt->disp, 0, sizeof(bt->disp));
+                }
+                else if (nd->cfg.trans_optic.enabled)
+                {
+                    cacaosim_disp_t t_disp;
+                    cacaosim_optic_step(&nd->optic_ctx, (double) ctx->cfg.tel_diam_m, &bin->disp,
+                                        NULL, &t_disp, NULL);
+                    bench_prop_disp(&t_disp, &nd->cfg.reg_trans, &bt->disp);
+                }
+                else
+                {
+                    bench_prop_disp(&bin->disp, &nd->cfg.reg_trans, &bt->disp);
+                }
                 bt->poly_mode = bin->poly_mode;
                 if (bin->nlam > 1u && bt->nlam == bin->nlam)
                 {
@@ -2975,9 +3077,13 @@ MILK_HOT void cacaosim_bench_step(
                                     blow ? blow->amp : NULL, bin->d_opd, bin->d_amp, bout->d_opd,
                                     bout->d_amp, blow ? blow->d_opd : NULL,
                                     blow ? blow->d_amp : NULL);
-            bout->disp.active = 0;
-            bout->poly_mode   = (bout->nlam > 1u) ? (int32_t) CACAOSIM_POLY_COMPLEX_FIELD
-                                                  : (int32_t) CACAOSIM_POLY_NONE;
+            cacaosim_disp_zero(&bout->disp);
+            if (blow != NULL)
+            {
+                cacaosim_disp_zero(&blow->disp);
+            }
+            bout->poly_mode = (bout->nlam > 1u) ? (int32_t) CACAOSIM_POLY_COMPLEX_FIELD
+                                                : (int32_t) CACAOSIM_POLY_NONE;
             if (blow != NULL)
             {
                 blow->disp.active = 0;
@@ -3112,7 +3218,7 @@ MILK_HOT void cacaosim_bench_step(
 
             cacaosim_disp_t        reg_disp;
             const cacaosim_disp_t *eff_disp = &bin->disp;
-            if (nd->has_reg && bin->disp.active)
+            if (nd->has_reg && cacaosim_disp_any_active(&bin->disp))
             {
                 bench_prop_disp(&bin->disp, &nd->cfg.reg, &reg_disp);
                 eff_disp = &reg_disp;

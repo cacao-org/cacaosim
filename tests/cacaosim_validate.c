@@ -6089,9 +6089,9 @@ static void test_options_schema_and_tui_coverage(void)
 
     snprintf(det, sizeof(det), "units=%zu, fps_params=%zu, json=%ldB, md=%ldB, tbl=%ldB", n_units,
              n_bindings, jsz, msz, tsz);
-    check_cond(n_units == 13u && n_bindings >= 380u && jrc == 0 && j_has_ok && mrc == 0 &&
+    check_cond(n_units == 14u && n_bindings >= 400u && jrc == 0 && j_has_ok && mrc == 0 &&
                    msz > 10000L && trc == 0 && tsz > 10000L,
-               "13 MILK_RUNNABLE FPS units introspected & JSON/MD/Table exported", det);
+               "14 MILK_RUNNABLE FPS units introspected & JSON/MD/Table exported", det);
 }
 
 static void test_entrance_perturbations(void)
@@ -6716,6 +6716,469 @@ static void test_atm_disp_and_ao188_adc(void)
     free(wf3);
 }
 
+static void test_transmissive_optics_and_ao188_train(void)
+{
+    printf("\n[21] Transmissive Refractive Optics, AO188 Zemax ADC & Chromatic WFE\n");
+    char det[256];
+
+    /* 21a. Verified optical material indices at Fraunhofer d-line (0.5875618 um) */
+    {
+        const double lam_d = 0.5875618;
+        double       n_fs  = cacaosim_optic_glass_n("SiO2", lam_d);
+        double       n_qzo = cacaosim_optic_glass_n("Quartz_o", lam_d);
+        double       n_qz  = cacaosim_optic_glass_n("Quartz", lam_d);
+        double       n_mgo = cacaosim_optic_glass_n("MgF2_o", lam_d);
+        double       n_mgf = cacaosim_optic_glass_n("MgF2", lam_d);
+        double       n_caf = cacaosim_optic_glass_n("CaF2", lam_d);
+        double       n_baf = cacaosim_optic_glass_n("BaF2", lam_d);
+        double       n_lah = cacaosim_optic_glass_n("S-LAH60", lam_d);
+        double       n_bah = cacaosim_optic_glass_n("S-BAH27", lam_d);
+        snprintf(det, sizeof(det),
+                 "SiO2=%.5f Qz(o/avg)=%.5f/%.5f MgF2(o/avg)=%.5f/%.5f CaF2=%.5f BaF2=%.5f "
+                 "LAH60=%.5f BAH27=%.5f",
+                 n_fs, n_qzo, n_qz, n_mgo, n_mgf, n_caf, n_baf, n_lah, n_bah);
+        int ok = (fabs(n_fs - 1.45846) < 2e-4 && fabs(n_qzo - 1.54425) < 5e-4 &&
+                  fabs(n_qz - 1.54881) < 5e-4 && fabs(n_mgo - 1.37770) < 5e-4 &&
+                  fabs(n_mgf - 1.38365) < 5e-4 && fabs(n_caf - 1.43384) < 2e-4 &&
+                  fabs(n_baf - 1.47443) < 3e-4 && fabs(n_lah - 1.83400) < 2e-4 &&
+                  fabs(n_bah - 1.70154) < 2e-4);
+        check_cond(ok, "Verified Sellmeier indices (FS vs Qz, CaF2, BaF2, Ohara)", det);
+    }
+
+    /* 21b. AO188 Zemax ADC preset (S-LAH60/S-BAH27) vs Egner Table 10 & null at psi=0 */
+    {
+        cacaosim_atm_disp_cfg_t atm;
+        cacaosim_atm_disp_cfg_defaults(&atm);
+        atm.enable     = 1;
+        atm.zenith_deg = 45.0f;
+
+        cacaosim_adc_cfg_t cfg_z, cfg_n;
+        cacaosim_adc_cfg_defaults(&cfg_z);
+        cacaosim_adc_cfg_defaults(&cfg_n);
+        cfg_z.preset = CACAOSIM_ADC_PRESET_AO188_ZEMAX;
+        cfg_n.preset = CACAOSIM_ADC_PRESET_AO188_NOMINAL;
+        cfg_z.mode   = CACAOSIM_ADC_MODE_MANUAL;
+        cfg_n.mode   = CACAOSIM_ADC_MODE_MANUAL;
+        cfg_z.manual_use_psi = 1;
+        cfg_n.manual_use_psi = 1;
+        cfg_z.manual_psi_deg = 90.0f;
+        cfg_n.manual_psi_deg = 90.0f;
+
+        cacaosim_adc_ctx_t ctx_z, ctx_n;
+        cacaosim_adc_init(&ctx_z, &cfg_z, &atm);
+        cacaosim_adc_init(&ctx_n, &cfg_n, &atm);
+        cacaosim_disp_t d_in, d_z, d_n, d_null;
+        cacaosim_disp_zero(&d_in);
+        cacaosim_adc_step(&ctx_z, 0.0, &atm, NULL, &d_in, NULL, &d_z, NULL);
+        cacaosim_adc_step(&ctx_n, 0.0, &atm, NULL, &d_in, NULL, &d_n, NULL);
+        double sp_z   = cacaosim_disp_band_span_mas(&d_z, 0.55, 1.65);
+        double sp_n   = cacaosim_disp_band_span_mas(&d_n, 0.55, 1.65);
+        double ratio  = (sp_n > 1e-6) ? (sp_z / sp_n) : 0.0;
+
+        /* Verify exact null at psi=0 and LUT atmospheric cancellation at z=45 deg */
+        cfg_z.manual_psi_deg = 0.0f;
+        cacaosim_adc_init(&ctx_z, &cfg_z, &atm);
+        cacaosim_adc_step(&ctx_z, 0.0, &atm, NULL, &d_in, NULL, &d_null, NULL);
+        double sp_null = cacaosim_disp_band_span_mas(&d_null, 0.55, 1.65);
+
+        cacaosim_disp_set_atm(&d_in, &atm);
+        double raw_h = cacaosim_disp_band_span_mas(&d_in, 1.49, 1.78);
+        cfg_z.mode   = CACAOSIM_ADC_MODE_LUT;
+        cfg_z.opt_band = CACAOSIM_ADC_OPT_H;
+        cacaosim_adc_init(&ctx_z, &cfg_z, &atm);
+        cacaosim_adc_step(&ctx_z, 0.0, &atm, NULL, &d_in, NULL, &d_z, NULL);
+        double res_h = cacaosim_disp_band_span_mas(&d_z, 1.49, 1.78);
+
+        snprintf(det, sizeof(det),
+                 "max(0.55-1.65)=%.1f vs nom %.1f mas (ratio=%.4f), null=%.2e, H-LUT %.1f->%.2fmas",
+                 sp_z, sp_n, ratio, sp_null, raw_h, res_h);
+        check_cond(fabs(ratio - 1.0) < 0.025 && sp_null < 1e-6 && res_h < 2.0 && res_h < 0.1 * raw_h,
+                   "AO188 Zemax ADC (S-LAH60/S-BAH27) matches Table 10 & cancels atm", det);
+    }
+
+    /* 21c. All 8 transmissive optical presets: lateral dispersion, chromatic Z4/Z6 & pupil shift */
+    {
+        const double d_tel = 7.95;
+
+        /* 1. AO188 HWP (1.653mm Quartz + 1.291mm MgF2 @ 0 deg, f/13.6) */
+        cacaosim_optic_cfg_t c_hwp;
+        cacaosim_optic_apply_preset(&c_hwp, CACAOSIM_OPTIC_PRESET_AO188_HWP, 1);
+        cacaosim_disp_t d_hwp;
+        cacaosim_optic_build_disp(&c_hwp, d_tel, &d_hwp);
+        double hwp_disp = cacaosim_disp_band_span_mas(&d_hwp, 0.75, 1.65);
+        double hwp_z4   = cacaosim_disp_zern_span_nm(&d_hwp, 0, 0.75, 1.65);
+        double hwp_z6   = cacaosim_disp_zern_span_nm(&d_hwp, 1, 0.75, 1.65);
+
+        /* 2. AO188 BS1 SCExAO (3mm SiO2 @ 45deg f/13.92) & BS1 LTAO (20mm SiO2 @ 45deg) */
+        cacaosim_optic_cfg_t c_bs_scx, c_bs_ircs, c_bs_ltao;
+        cacaosim_optic_apply_preset(&c_bs_scx, CACAOSIM_OPTIC_PRESET_AO188_BS_SCEXAO, 1);
+        cacaosim_optic_apply_preset(&c_bs_ircs, CACAOSIM_OPTIC_PRESET_AO188_BS_IRCS, 1);
+        cacaosim_optic_apply_preset(&c_bs_ltao, CACAOSIM_OPTIC_PRESET_AO188_BS_LTAO, 1);
+        cacaosim_disp_t d_scx, d_ircs, d_ltao;
+        cacaosim_optic_build_disp(&c_bs_scx, d_tel, &d_scx);
+        cacaosim_optic_build_disp(&c_bs_ircs, d_tel, &d_ircs);
+        cacaosim_optic_build_disp(&c_bs_ltao, d_tel, &d_ltao);
+        double scx_disp  = cacaosim_disp_band_span_mas(&d_scx, 0.75, 1.65);
+        double ircs_disp = cacaosim_disp_band_span_mas(&d_ircs, 0.75, 1.65);
+        double ltao_disp = cacaosim_disp_band_span_mas(&d_ltao, 0.75, 1.65);
+        double scx_z4    = cacaosim_disp_zern_span_nm(&d_scx, 0, 0.75, 1.65);
+        double scx_z6    = cacaosim_disp_zern_span_nm(&d_scx, 1, 0.75, 1.65);
+        double ltao_rat  = (scx_disp > 1e-6) ? (ltao_disp / scx_disp) : 0.0;
+
+        double ltao_z6   = cacaosim_disp_zern_span_nm(&d_ltao, 1, 0.75, 1.65);
+        snprintf(det, sizeof(det),
+                 "HWP(dZ4=%.2fnm) BS_SCX=%.1fmas(dZ4=%.1f,dZ6=%.2fnm) BS_IRCS=%.1f "
+                 "BS_LTAO=%.1fmas(dZ6=%.2fnm,x%.3f)",
+                 hwp_z4, scx_disp, scx_z4, scx_z6, ircs_disp, ltao_disp, ltao_z6, ltao_rat);
+        check_cond(hwp_disp < 1e-3 && fabs(hwp_z4 - 4.47) < 0.35 && fabs(hwp_z6) < 0.05 &&
+                       fabs(scx_disp - 22.9) < 1.5 && fabs(ircs_disp - 40.7) < 3.0 &&
+                       fabs(ltao_disp - 152.8) < 5.0 && fabs(ltao_rat - 20.0 / 3.0) < 0.05 &&
+                       fabs(scx_z4) > 3.0 && fabs(scx_z6) > 0.15 && fabs(ltao_z6) > 1.0,
+                   "AO188 HWP & BS1 (SCExAO/IRCS/LTAO) dispersion & chromatic Z4/Z6", det);
+
+        /* 3. LTAO pickoff + crossed BaF2 compensator: astigmatism cancellation */
+        cacaosim_optic_cfg_t c_comp, c_single;
+        cacaosim_optic_apply_preset(&c_comp, CACAOSIM_OPTIC_PRESET_LTAO_PICKOFF_COMP, 1);
+        c_comp.subtract_ref = 0;
+        c_single            = c_comp;
+        c_single.thick2_mm  = 0.0f;
+        c_single.mat2[0]    = '\0';
+        double z6_sing[6], z6_comp[6];
+        double tx0, ty0, px0, py0;
+        cacaosim_optic_eval_at(&c_single, d_tel, 1.65, &tx0, &ty0, z6_sing, &px0, &py0);
+        cacaosim_optic_eval_at(&c_comp, d_tel, 1.65, &tx0, &ty0, z6_comp, &px0, &py0);
+        double cancel_frac = 1.0 - fabs(z6_comp[1]) / fmax(fabs(z6_sing[1]), 1e-9);
+        c_comp.subtract_ref = 1;
+        cacaosim_disp_t d_comp;
+        cacaosim_optic_build_disp(&c_comp, d_tel, &d_comp);
+        double comp_chrom_z6 = cacaosim_disp_zern_span_nm(&d_comp, 1, 0.75, 1.65);
+
+        /* 4. NIRWFS v2 (diverging f/-13.92), SCExAO 2kDM window (2-pass), VIS/IR dichroic */
+        cacaosim_optic_cfg_t c_nir, c_dmw, c_visir;
+        cacaosim_optic_apply_preset(&c_nir, CACAOSIM_OPTIC_PRESET_NIRWFS_V2, 1);
+        cacaosim_optic_apply_preset(&c_dmw, CACAOSIM_OPTIC_PRESET_SCEXAO_DM_WINDOW, 1);
+        cacaosim_optic_apply_preset(&c_visir, CACAOSIM_OPTIC_PRESET_SCEXAO_VIS_IR, 1);
+        cacaosim_disp_t d_nir, d_dmw0, d_dmw1, d_visir;
+        cacaosim_optic_build_disp(&c_nir, d_tel, &d_nir);
+        cacaosim_optic_build_disp(&c_dmw, d_tel, &d_dmw0);
+        c_dmw.wedge1_deg = 0.05f;
+        cacaosim_optic_build_disp(&c_dmw, d_tel, &d_dmw1);
+        cacaosim_optic_build_disp(&c_visir, d_tel, &d_visir);
+        double nir_disp  = cacaosim_disp_band_span_mas(&d_nir, 0.75, 1.65);
+        double nir_z4    = cacaosim_disp_zern_span_nm(&d_nir, 0, 0.75, 1.65);
+        double dmw0_disp = cacaosim_disp_band_span_mas(&d_dmw0, 0.75, 1.65);
+        double dmw1_disp = cacaosim_disp_band_span_mas(&d_dmw1, 0.75, 1.65);
+        double px_v = 0.0, py_v = 0.0;
+        cacaosim_disp_eval_pupshift_at(&d_visir, 0.75, &px_v, &py_v);
+
+        /* Verify enabled=0 exact bypass */
+        cacaosim_optic_cfg_t c_off = c_bs_ltao;
+        c_off.enabled              = 0;
+        cacaosim_disp_t d_off;
+        cacaosim_optic_build_disp(&c_off, d_tel, &d_off);
+
+        snprintf(det, sizeof(det),
+                 "LTAO_cancel=%.1f%% chromZ6=%.2fnm, NIRWFS=%.1fmas/Z4=%.1fnm, DMwin(0/w)=%.2f/%.1fmas, "
+                 "VisIR_px=%.2e",
+                 cancel_frac * 100.0, comp_chrom_z6, nir_disp, nir_z4, dmw0_disp, dmw1_disp,
+                 fabs(px_v));
+        check_cond(cancel_frac > 0.85 && fabs(comp_chrom_z6) < 1.5 && nir_disp > 5.0 &&
+                       fabs(nir_z4) > 3.0 && dmw0_disp < 1e-4 && dmw1_disp > 2.0 &&
+                       d_visir.pup_active == 1 && fabs(px_v) > 1e-4 &&
+                       !cacaosim_disp_any_active(&d_off),
+                   "LTAO compensator, NIRWFS v2, 2kDM window, VIS/IR dichro & bypass", det);
+    }
+
+    /* 21d. Extended SHM keyword round-trip (NBkw=160) & backward compat (NBkw=80) */
+    {
+        cacaosim_optic_cfg_t c_bs;
+        cacaosim_optic_apply_preset(&c_bs, CACAOSIM_OPTIC_PRESET_AO188_BS_LTAO, 1);
+        cacaosim_disp_t d_src, d_rt;
+        cacaosim_optic_build_disp(&c_bs, 7.95, &d_src);
+        cacaosim_spec_t sp;
+        cacaosim_spec_star(&sp, 7.95f, 0.307f, 6.0f, 9600.0f, 0.20f);
+
+        IMAGE         im160;
+        IMAGE_METADATA md160;
+        IMAGE_KEYWORD  kw160[CACAOSIM_BEAM_SHM_NBKW];
+        memset(&im160, 0, sizeof(im160));
+        memset(&md160, 0, sizeof(md160));
+        memset(kw160, 0, sizeof(kw160));
+        md160.NBkw  = CACAOSIM_BEAM_SHM_NBKW;
+        im160.md    = &md160;
+        im160.kw    = kw160;
+        cacaosim_beam_shm_write_disp(&im160, &d_src);
+
+        cacaosim_disp_zero(&d_rt);
+        cacaosim_beam_shm_read_disp(&im160, &d_rt);
+        double max_z_err = 0.0;
+        for (int m = 0; m < CACAOSIM_DISP_NZERN; m++)
+        {
+            for (int k = 0; k < CACAOSIM_DISP_NCOEFF; k++)
+            {
+                double e = fabs(d_src.cz[m][k] - d_rt.cz[m][k]);
+                if (e > max_z_err)
+                {
+                    max_z_err = e;
+                }
+            }
+        }
+        /* Also test legacy NBkw=80 image does not overrun and cleanly reads tilt only */
+        IMAGE_METADATA md80 = md160;
+        md80.NBkw           = 80;
+        im160.md            = &md80;
+        cacaosim_disp_t d_80;
+        cacaosim_disp_zero(&d_80);
+        cacaosim_beam_shm_read_disp(&im160, &d_80);
+
+        snprintf(det, sizeof(det), "wfe_rt=%d max_cz_err=%.2e, leg80(act=%d,wfe=%d)",
+                 d_rt.wfe_active, max_z_err, d_80.active, d_80.wfe_active);
+        check_cond(d_rt.active == 1 && d_rt.wfe_active == 1 && max_z_err < 1e-12 &&
+                       d_80.active == 1 && d_80.wfe_active == 0,
+                   "SHM NBkw=160 chromatic WFE round-trip & NBkw=80 compat", det);
+    }
+
+    /* 21e. Chromatic WFE CPU vs CUDA parity across all 5 optical engines + defocus Strehl drop */
+    {
+        const char *opt_bench =
+            "[bench]\n"
+            "name = \"optic_wfe_test\"\n"
+            "nwf = 64\n"
+            "pup_diam = 0.875\n"
+            "cobs = 0.307\n"
+            "nspider = 4\n"
+            "tel_diam_m = 7.95\n"
+            "star_mag = 6.0\n"
+            "master_hz = 1000\n"
+            "out_beam = \"b_in\"\n"
+            "atm_disp_enable = 0\n"
+            "[optic.bs1]\n"
+            "in = \"b_in\"\n"
+            "out = \"b_bs1\"\n"
+            "preset = \"ao188_bs_ltao\"\n"
+            "enabled = 1\n"
+            "subtract_ref = 0\n"
+            "[splitter.sp0]\n"
+            "in = \"b_bs1\"\n"
+            "out_refl = \"b_vis\"\n"
+            "out_trans = \"b_nir\"\n"
+            "mode = \"dichroic_lp\"\n"
+            "lambda_cut = 0.94\n"
+            "trans_preset = \"nirwfs_v2\"\n"
+            "[fpcam.cam_vis]\n"
+            "in = \"b_vis\"\n"
+            "out_cam = \"c_vis\"\n"
+            "ncam = 64\n"
+            "lambda_um = 0.75\n"
+            "bw_frac = 0.15\n"
+            "nlambda = 5\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n"
+            "[pyrwfs.pyr]\n"
+            "in = \"b_vis\"\n"
+            "out_cam = \"c_pyr\"\n"
+            "ncam = 64\n"
+            "lambda_um = 0.75\n"
+            "bw_frac = 0.15\n"
+            "nlambda = 3\n"
+            "mod_rad = 2.5\n"
+            "mod_npts = 8\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n"
+            "[shwfs.sh]\n"
+            "in = \"b_vis\"\n"
+            "out_cam = \"c_sh\"\n"
+            "n_sub = 4\n"
+            "pix_per_sub = 8\n"
+            "lambda_um = 0.75\n"
+            "bw_frac = 0.15\n"
+            "nlambda = 3\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n"
+            "[zwfs.zw]\n"
+            "in = \"b_vis\"\n"
+            "out_cam = \"c_zw\"\n"
+            "ncam = 64\n"
+            "lambda_um = 0.75\n"
+            "bw_frac = 0.15\n"
+            "nlambda = 3\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n"
+            "[coro.cor]\n"
+            "in = \"b_nir\"\n"
+            "out = \"b_cor\"\n"
+            "out_lowfs = \"b_lo\"\n"
+            "mode = \"lyot_spot\"\n"
+            "lambda_um = 1.65\n"
+            "bw_frac = 0.18\n"
+            "nlambda = 3\n"
+            "fpm_rad_ld = 3.0\n"
+            "lowfs_mode = \"lyot_refl\"\n"
+            "[fpcam.cam_cor]\n"
+            "in = \"b_cor\"\n"
+            "out_cam = \"c_cor\"\n"
+            "ncam = 64\n"
+            "lambda_um = 1.65\n"
+            "bw_frac = 0.18\n"
+            "nlambda = 3\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n"
+            "[fpcam.cam_lo]\n"
+            "in = \"b_lo\"\n"
+            "out_cam = \"c_lo\"\n"
+            "ncam = 64\n"
+            "lambda_um = 1.65\n"
+            "bw_frac = 0.18\n"
+            "nlambda = 3\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n";
+
+        char                 err[256] = "";
+        cacaosim_bench_cfg_t cfg_on, cfg_off;
+        int                  p_ok = (cacaosim_bench_parse_str(opt_bench, &cfg_on, err, sizeof(err)) == 0);
+        cfg_off                   = cfg_on;
+        cfg_off.nodes[0].optic.enabled = 0;
+        cfg_off.nodes[1].trans_optic.enabled = 0;
+
+        /* Verify round-trip serialization preserves optic + splitter trans_preset */
+        char                 rt_buf[8192];
+        int                  rt_len = cacaosim_bench_format_str(&cfg_on, rt_buf, sizeof(rt_buf));
+        cacaosim_bench_cfg_t cfg_rt;
+        int rt_ok = (p_ok && rt_len > 0 &&
+                     cacaosim_bench_parse_str(rt_buf, &cfg_rt, err, sizeof(err)) == 0 &&
+                     cfg_rt.nodes[0].kind == CACAOSIM_NODE_OPTIC &&
+                     cfg_rt.nodes[0].optic.preset == CACAOSIM_OPTIC_PRESET_AO188_BS_LTAO &&
+                     cfg_rt.nodes[0].optic.subtract_ref == 0 &&
+                     cfg_rt.nodes[1].trans_optic.enabled == 1 &&
+                     cfg_rt.nodes[1].trans_optic.preset == CACAOSIM_OPTIC_PRESET_NIRWFS_V2);
+        snprintf(det, sizeof(det), "parse=%d rt_len=%d rt_ok=%d", p_ok, rt_len, rt_ok);
+        check_cond(rt_ok, ".bench round-trip preserves [optic] & splitter trans_preset", det);
+
+        cacaosim_bench_ctx_t ctx_on, ctx_off;
+        cfg_on.backend  = CACAOSIM_BACKEND_CPU;
+        cfg_off.backend = CACAOSIM_BACKEND_CPU;
+        int i_on  = cacaosim_bench_init(&ctx_on, &cfg_on, NULL, 0, err, sizeof(err));
+        int i_off = cacaosim_bench_init(&ctx_off, &cfg_off, NULL, 0, err, sizeof(err));
+        if (i_on == 0 && i_off == 0)
+        {
+            cacaosim_bench_step(&ctx_on, NULL, NULL, 0.0f, NULL);
+            cacaosim_bench_step(&ctx_off, NULL, NULL, 0.0f, NULL);
+            int          sv_on  = cacaosim_bench_find_sensor(&ctx_on, "cam_vis");
+            int          sv_off = cacaosim_bench_find_sensor(&ctx_off, "cam_vis");
+            const float *im_on  = cacaosim_bench_sensor_f32(&ctx_on, sv_on);
+            const float *im_off = cacaosim_bench_sensor_f32(&ctx_off, sv_off);
+            float        pk_on = 0.0f, pk_off = 0.0f;
+            for (size_t k = 0; k < 64u * 64u; k++)
+            {
+                if (im_on[k] > pk_on)
+                {
+                    pk_on = im_on[k];
+                }
+                if (im_off[k] > pk_off)
+                {
+                    pk_off = im_off[k];
+                }
+            }
+            snprintf(det, sizeof(det), "vis_peak_on/off=%.4f (BS_LTAO chromatic WFE+disp lowers peak)",
+                     (pk_off > 0.0f) ? (pk_on / pk_off) : 0.0f);
+            check_cond(pk_off > 0.0f && pk_on < pk_off * 0.85f,
+                       "Transmissive optic chromatic WFE+disp degrades off-ref Vis PSF", det);
+
+            if (cacaosim_cuda_available())
+            {
+                cacaosim_bench_cfg_t cfg_gpu = cfg_on;
+                cfg_gpu.backend              = CACAOSIM_BACKEND_CUDA;
+                cacaosim_bench_ctx_t ctx_gpu;
+                if (cacaosim_bench_init(&ctx_gpu, &cfg_gpu, NULL, 0, err, sizeof(err)) == 0)
+                {
+                    cacaosim_bench_step(&ctx_on, NULL, NULL, 0.0f, NULL);
+                    cacaosim_bench_step(&ctx_gpu, NULL, NULL, 0.0f, NULL);
+                    const char *snames[6] = { "cam_vis", "pyr", "sh", "zw", "cam_cor", "cam_lo" };
+                    double      errs[6]   = { 0 };
+                    double      max_e     = 0.0;
+                    for (int k = 0; k < 6; k++)
+                    {
+                        int    sc  = cacaosim_bench_find_sensor(&ctx_on, snames[k]);
+                        int    sg  = cacaosim_bench_find_sensor(&ctx_gpu, snames[k]);
+                        size_t npx = (strcmp(snames[k], "sh") == 0) ? (32u * 32u) : (64u * 64u);
+                        errs[k]    = rel_l2_f32(cacaosim_bench_sensor_f32(&ctx_on, sc),
+                                                cacaosim_bench_sensor_f32(&ctx_gpu, sg), npx);
+                        if (errs[k] > max_e)
+                        {
+                            max_e = errs[k];
+                        }
+                    }
+                    snprintf(det, sizeof(det), "vis=%.1e pyr=%.1e sh=%.1e zw=%.1e cor=%.1e lo=%.1e",
+                             errs[0], errs[1], errs[2], errs[3], errs[4], errs[5]);
+                    check_cond(max_e < 5e-5,
+                               "5-engine optic chromatic WFE+disp CPU vs CUDA parity", det);
+                    cacaosim_bench_free(&ctx_gpu);
+                }
+            }
+        }
+        if (i_on == 0)
+        {
+            cacaosim_bench_free(&ctx_on);
+        }
+        if (i_off == 0)
+        {
+            cacaosim_bench_free(&ctx_off);
+        }
+    }
+
+    /* 21f. Verify production ao3k_scexao.bench parses & analyzes cleanly (if present) */
+    {
+        const char *prod_path = "/home/guyon/src/cacao-work/benches/ao3k_scexao/ao3k_scexao.bench";
+        FILE       *fp        = fopen(prod_path, "r");
+        if (fp != NULL)
+        {
+            fclose(fp);
+            cacaosim_bench_cfg_t pcfg;
+            cacaosim_bench_ctx_t pctx;
+            char                 err[256] = "";
+            int                  prc      = cacaosim_bench_load_file(prod_path, &pcfg, err,
+                                                                     sizeof(err));
+            int                  arc      = (prc == 0) ? cacaosim_bench_analyze(&pctx, &pcfg, err,
+                                                                                sizeof(err))
+                                                       : -1;
+            int n_opt = 0, n_sub = 0;
+            if (arc == 0)
+            {
+                for (uint32_t i = 0; i < pctx.n_nodes; i++)
+                {
+                    if (pctx.nodes[i].cfg.kind == CACAOSIM_NODE_OPTIC)
+                    {
+                        n_opt++;
+                    }
+                    if (pctx.nodes[i].cfg.kind == CACAOSIM_NODE_SPLITTER &&
+                        pctx.nodes[i].cfg.trans_optic.enabled)
+                    {
+                        n_sub++;
+                    }
+                }
+            }
+            snprintf(det, sizeof(det), "parse=%d analyze=%d nodes=%u beams=%u optics=%d split_sub=%d",
+                     prc, arc, (arc == 0) ? pctx.n_nodes : 0u, (arc == 0) ? pctx.n_beams : 0u,
+                     n_opt, n_sub);
+            check_cond(prc == 0 && arc == 0 && n_opt == 4 && n_sub == 2,
+                       "Production ao3k_scexao.bench analyzes with 4 optics + 2 splitter subs",
+                       det);
+        }
+    }
+}
+
 int main(void)
 {
     printf("======================================================================\n");
@@ -6743,6 +7206,7 @@ int main(void)
     test_options_schema_and_tui_coverage();
     test_entrance_perturbations();
     test_atm_disp_and_ao188_adc();
+    test_transmissive_optics_and_ao188_train();
 
     printf("\n======================================================================\n");
     printf("  Summary: %d passed, %d failed\n", g_pass, g_fail);

@@ -271,8 +271,9 @@ typedef struct
     /* Per-channel wavelengths [eff_nlam] in microns */
     float               lam_um[CACAOSIM_CORO_MAX_LAMBDA];
 
-    /* Chromatic angular dispersion OPD slopes [um/pixel] and input multi-band mapping */
+    /* Chromatic angular dispersion OPD slopes [um/pixel], Zernike WFE [um], & poly map */
     int32_t             disp_active;
+    int32_t             disp_z_active;
     uint64_t            disp_gen;
     float               disp_tel_diam;
     int32_t             in_poly_mode;
@@ -281,6 +282,7 @@ typedef struct
     float               in_lam_um[CACAOSIM_CORO_MAX_LAMBDA];
     float               disp_sx[CACAOSIM_CORO_MAX_LAMBDA];
     float               disp_sy[CACAOSIM_CORO_MAX_LAMBDA];
+    float               disp_z[CACAOSIM_CORO_MAX_LAMBDA * CACAOSIM_DISP_NZERN];
 
     /* 2D slice-0 Lyot amplitude [npix_wf] + full complex pupil/Lyot cubes [eff_nlam * npix_wf] */
     float              *lyot_mask;

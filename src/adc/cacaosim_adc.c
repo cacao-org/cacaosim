@@ -70,6 +70,8 @@ static const adc_glass_entry_t k_adc_glasses[] = {
     { "N-SF6",   1.77931763,  0.338149866, 2.08734474,  0.013371418, 0.061753362, 174.017590 },
     { "S-TIH1",  1.60326759,  0.242980935, 1.81313592,  0.011801914, 0.059136366, 161.218747 },
     { "S-TIH53", 1.87904886,  0.369719775, 2.33730863,  0.014412177, 0.063881799, 182.668180 },
+    { "S-LAH60", 1.95243469,  0.307100210, 1.56578094,  0.010644244, 0.045673530, 110.281410 },
+    { "S-BAH27", 1.68939052,  0.133081013, 1.41165515,  0.010359819, 0.053398224, 126.515503 },
     { "N-KZFS4", 1.35055424,  0.197575506, 1.09962992,  0.008762821, 0.037176720, 90.3866994 },
     { "ZnSe",    4.45813734,  0.467216334, 2.89566290,  0.040344681, 0.153171390, 2221.82237 },
 };
@@ -150,6 +152,10 @@ int32_t cacaosim_adc_parse_preset(const char *s)
     {
         return CACAOSIM_ADC_PRESET_SNELL_DOUBLET;
     }
+    if (str_eq_ci(s, "ao188_zemax") || str_eq_ci(s, "zemax") || str_eq_ci(s, "3"))
+    {
+        return CACAOSIM_ADC_PRESET_AO188_ZEMAX;
+    }
     return -1;
 }
 
@@ -163,6 +169,8 @@ const char *cacaosim_adc_preset_name(int32_t preset)
         return "ao188_nominal";
     case CACAOSIM_ADC_PRESET_SNELL_DOUBLET:
         return "snell_doublet";
+    case CACAOSIM_ADC_PRESET_AO188_ZEMAX:
+        return "ao188_zemax";
     default:
         return "ao188";
     }
@@ -303,6 +311,19 @@ double cacaosim_adc_glass_n(
         return (n2 > 1.0) ? sqrt(n2) : 1.5;
     }
 
+    /* Check verified built-in Ohara/Schott table FIRST (avoids OpticsMaterials SiO2 mismatch) */
+    const size_t n_tbl = sizeof(k_adc_glasses) / sizeof(k_adc_glasses[0]);
+    for (size_t i = 0; i < n_tbl; i++)
+    {
+        if (str_eq_ci(name, k_adc_glasses[i].name))
+        {
+            const adc_glass_entry_t *g  = &k_adc_glasses[i];
+            double                   n2 = 1.0 + (g->b1 * l2) / (l2 - g->c1) +
+                        (g->b2 * l2) / (l2 - g->c2) + (g->b3 * l2) / (l2 - g->c3);
+            return (n2 > 1.0) ? sqrt(n2) : 1.5;
+        }
+    }
+
 #ifdef HAVE_OPTICSMATERIALS
     if (name != NULL && name[0] != '\0')
     {
@@ -317,18 +338,6 @@ double cacaosim_adc_glass_n(
         }
     }
 #endif
-
-    const size_t n_tbl = sizeof(k_adc_glasses) / sizeof(k_adc_glasses[0]);
-    for (size_t i = 0; i < n_tbl; i++)
-    {
-        if (str_eq_ci(name, k_adc_glasses[i].name))
-        {
-            const adc_glass_entry_t *g  = &k_adc_glasses[i];
-            double                   n2 = 1.0 + (g->b1 * l2) / (l2 - g->c1) +
-                        (g->b2 * l2) / (l2 - g->c2) + (g->b3 * l2) / (l2 - g->c3);
-            return (n2 > 1.0) ? sqrt(n2) : 1.5;
-        }
-    }
     return 1.5;
 }
 
@@ -385,19 +394,38 @@ static void trace_snell_doublet_pair(
     double                   *tx_rad,
     double                   *ty_rad)
 {
-    double n1 = cacaosim_adc_glass_n(cfg->glass1, cfg->g1_sellmeier, lam_um);
-    double n2 = cacaosim_adc_glass_n(cfg->glass2, cfg->g2_sellmeier, lam_um);
+    double n1    = 1.5;
+    double n2    = 1.5;
+    double a1    = 0.0;
+    double a_mid = 0.0;
+    double a2    = 0.0;
+    double mag   = (cfg->beam_mag > 1e-3f) ? (double) cfg->beam_mag : 88.333;
 
-    double a1 = (double) cfg->alpha1_deg * ADC_DEG2RAD;
-    double a2 = (double) cfg->alpha2_deg * ADC_DEG2RAD;
+    if (cfg->preset == CACAOSIM_ADC_PRESET_AO188_ZEMAX)
+    {
+        /* Exact AO188_112312.zmx S28-S46: S-LAH60 + S-BAH27, tilts +0.403 / +4.729 / -0.403 deg */
+        n1    = cacaosim_adc_glass_n("S-LAH60", NULL, lam_um);
+        n2    = cacaosim_adc_glass_n("S-BAH27", NULL, lam_um);
+        a1    = 0.403 * ADC_DEG2RAD;
+        a_mid = 4.729 * ADC_DEG2RAD;
+        a2    = 0.403 * ADC_DEG2RAD;
+    }
+    else
+    {
+        n1    = cacaosim_adc_glass_n(cfg->glass1, cfg->g1_sellmeier, lam_um);
+        n2    = cacaosim_adc_glass_n(cfg->glass2, cfg->g2_sellmeier, lam_um);
+        a1    = (double) cfg->alpha1_deg * ADC_DEG2RAD;
+        a_mid = (double) cfg->alpha_mid_deg * ADC_DEG2RAD;
+        a2    = (double) cfg->alpha2_deg * ADC_DEG2RAD;
+    }
 
     /*
      * Each cemented doublet consists of:
      *   - Surface 1 (air -> glass1): tilted by +a1 along prism axis u(theta)
-     *   - Surface 2 (glass1 -> glass2): normal along +Z (flat cemented interface)
+     *   - Surface 2 (glass1 -> glass2): tilted by +a_mid along u(theta) (0 = flat)
      *   - Surface 3 (glass2 -> air): tilted by -a2 along prism axis u(theta)
-     * (Equivalently, prism 2 is reversed air->glass2->glass1->air so at theta2 = theta1 + 180 deg
-     * the pair is strictly symmetric and produces exact zero dispersion and zero deviation!)
+     * Prism 2 is reversed (air -> glass2 (+a2) -> glass1 (-a_mid) -> air (-a1)) so at
+     * theta2 = theta1 + 180 deg the pair is strictly mirror-symmetric (exact zero dispersion).
      */
     double th1 = theta1_deg * ADC_DEG2RAD;
     double th2 = theta2_deg * ADC_DEG2RAD;
@@ -406,17 +434,18 @@ static void trace_snell_doublet_pair(
 
     double kx = 0.0, ky = 0.0, kz = 1.0;
 
-    /* Prism 1: air -> glass1 (wedge a1) -> glass2 (flat) -> air (wedge a2) */
+    /* Prism 1: air -> glass1 (a1) -> glass2 (a_mid) -> air (-a2) */
     snell_refract_3d(kx, ky, kz, sin(a1) * u1x, sin(a1) * u1y, cos(a1), 1.0, n1, &kx, &ky, &kz);
-    snell_refract_3d(kx, ky, kz, 0.0, 0.0, 1.0, n1, n2, &kx, &ky, &kz);
+    snell_refract_3d(kx, ky, kz, sin(a_mid) * u1x, sin(a_mid) * u1y, cos(a_mid), n1, n2, &kx, &ky,
+                     &kz);
     snell_refract_3d(kx, ky, kz, -sin(a2) * u1x, -sin(a2) * u1y, cos(a2), n2, 1.0, &kx, &ky, &kz);
 
-    /* Prism 2 (reversed orientation): air -> glass2 (wedge a2) -> glass1 (flat) -> air (wedge a1) */
+    /* Prism 2 (reversed): air -> glass2 (a2) -> glass1 (-a_mid) -> air (-a1) */
     snell_refract_3d(kx, ky, kz, sin(a2) * u2x, sin(a2) * u2y, cos(a2), 1.0, n2, &kx, &ky, &kz);
-    snell_refract_3d(kx, ky, kz, 0.0, 0.0, 1.0, n2, n1, &kx, &ky, &kz);
+    snell_refract_3d(kx, ky, kz, -sin(a_mid) * u2x, -sin(a_mid) * u2y, cos(a_mid), n2, n1, &kx,
+                     &ky, &kz);
     snell_refract_3d(kx, ky, kz, -sin(a1) * u2x, -sin(a1) * u2y, cos(a1), n1, 1.0, &kx, &ky, &kz);
 
-    double mag = (cfg->beam_mag > 1e-3f) ? (double) cfg->beam_mag : 88.333;
     /* Project collimated-beam exit direction back onto sky angle (divided by pupil magnification) */
     *tx_rad = atan2(kx, kz) / mag;
     *ty_rad = atan2(ky, kz) / mag;
@@ -468,7 +497,8 @@ void cacaosim_adc_eval_deflection_rad(
     double t1 = theta1_deg + (double) cfg->unit_rot_err_deg;
     double t2 = theta2_deg + (double) cfg->unit_rot_err_deg + (double) cfg->prism_offset_deg;
 
-    if (cfg->preset == CACAOSIM_ADC_PRESET_SNELL_DOUBLET)
+    if (cfg->preset == CACAOSIM_ADC_PRESET_SNELL_DOUBLET ||
+        cfg->preset == CACAOSIM_ADC_PRESET_AO188_ZEMAX)
     {
         double raw_x = 0.0, raw_y = 0.0;
         double ref_x = 0.0, ref_y = 0.0;

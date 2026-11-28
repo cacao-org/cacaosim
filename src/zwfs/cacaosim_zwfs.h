@@ -96,12 +96,14 @@ typedef struct
     float               lam_um[CACAOSIM_MAX_LAMBDA]; /**< Channel wavelengths [um] */
     float               chan_w[CACAOSIM_MAX_LAMBDA]; /**< Normalized channel photon weights */
     float               k_rad[CACAOSIM_MAX_LAMBDA];  /**< 2*pi / lam_um[c] [rad/um] */
-    int32_t             disp_active;                 /**< 1 if chromatic disp active */
+    int32_t             disp_active;                 /**< 1 if chromatic disp/WFE active */
+    int32_t             disp_z_active;               /**< 1 if chromatic Zernikes active */
     uint64_t            disp_gen;                    /**< Cached dispersion gen */
     float               disp_tel_diam;               /**< Cached tel_diam_m [m] */
     int32_t             in_poly_mode;                /**< cacaosim_beam_poly_mode_t */
     float               disp_sx[CACAOSIM_MAX_LAMBDA];/**< X OPD slope [um/pix] */
     float               disp_sy[CACAOSIM_MAX_LAMBDA];/**< Y OPD slope [um/pix] */
+    float               disp_z[CACAOSIM_MAX_LAMBDA * CACAOSIM_DISP_NZERN]; /**< Z4..Z11 [um] */
     float               flat_flux_norm; /**< Open-pupil Parseval intensity `sum(|pup_amp|^2)` */
     int32_t             use_cuda;       /**< 1 when cuBLAS GPU backend is active, 0 for CPU BLAS */
     uint32_t            subframe_cnt;   /**< Optical subframes accumulated in current exposure */

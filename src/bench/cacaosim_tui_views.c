@@ -472,11 +472,11 @@ void cs_render_view_tables(cs_tui_app_t *app, int x, int y, int w, int h)
     }
 
     ry++;
-    /* Section 3: Beamsplitters, Coronagraphs & Static WFE */
+    /* Section 3: ADC, Optics, Beamsplitters, Coronagraphs & Static WFE */
     if (ry + 2 < bot)
     {
         cs_printf_at(&app->scr, x + 2, ry++, w - 4, pal->fg_proc, pal->bg_panel, CS_ATTR_BOLD, 1,
-                     "ADC, BEAMSPLITTERS, CORONAGRAPHS & STATIC WFE");
+                     "ADC, OPTICS, BEAMSPLITTERS, CORONAGRAPHS & STATIC WFE");
         cs_printf_at(&app->scr, x + 2, ry++, w - 4, pal->fg_dim, pal->bg_panel, 0u, 1,
                      "%-12s %-10s %-24s %-16s %s", "ID", "KIND", "MODE / SPEC", "IN BEAM",
                      "OUTPUT ARMS / SHM");
@@ -486,7 +486,8 @@ void cs_render_view_tables(cs_tui_app_t *app, int x, int y, int w, int h)
     {
         const cacaosim_node_cfg_t *nd = &app->cfg.nodes[i];
         if (nd->kind != CACAOSIM_NODE_SPLITTER && nd->kind != CACAOSIM_NODE_CORO &&
-            nd->kind != CACAOSIM_NODE_WFE && nd->kind != CACAOSIM_NODE_ADC)
+            nd->kind != CACAOSIM_NODE_WFE && nd->kind != CACAOSIM_NODE_ADC &&
+            nd->kind != CACAOSIM_NODE_OPTIC)
         {
             continue;
         }
@@ -498,7 +499,9 @@ void cs_render_view_tables(cs_tui_app_t *app, int x, int y, int w, int h)
                                ? "SPLITTER"
                                : (nd->kind == CACAOSIM_NODE_CORO
                                       ? "CORO"
-                                      : (nd->kind == CACAOSIM_NODE_ADC ? "ADC" : "WFE"));
+                                      : (nd->kind == CACAOSIM_NODE_ADC
+                                             ? "ADC"
+                                             : (nd->kind == CACAOSIM_NODE_OPTIC ? "OPTIC" : "WFE")));
         char mstr[36], arms[112];
         if (nd->kind == CACAOSIM_NODE_SPLITTER)
         {
@@ -578,6 +581,14 @@ void cs_render_view_tables(cs_tui_app_t *app, int x, int y, int w, int h)
             {
                 snprintf(arms, sizeof(arms), "Out:%s", nd->out_beam);
             }
+        }
+        else if (nd->kind == CACAOSIM_NODE_OPTIC)
+        {
+            snprintf(mstr, sizeof(mstr), "%s [%s]", cacaosim_optic_preset_name(nd->optic.preset),
+                     nd->optic.enabled ? "IN" : "OUT");
+            snprintf(arms, sizeof(arms), "Out:%s  %.2fmm %s @%.1fdeg", nd->out_beam,
+                     nd->optic.thick1_mm, nd->optic.mat1[0] ? nd->optic.mat1 : "-",
+                     nd->optic.aoi1_deg);
         }
         else
         {

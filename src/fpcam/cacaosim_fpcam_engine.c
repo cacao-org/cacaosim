@@ -180,6 +180,8 @@ static void MILK_HOT fpcam_build_epup_cpu(
     uint32_t                nwf,
     float                   disp_sx,
     float                   disp_sy,
+    const float            *disp_z6,
+    float                   inv_rpup,
     float *__restrict       epup_cplx)
 {
     const uint64_t npix_wf  = (uint64_t) nwf * nwf;
@@ -190,7 +192,9 @@ static void MILK_HOT fpcam_build_epup_cpu(
 #pragma omp parallel for num_threads(nth) if (nth > 1) schedule(static)
     for (uint32_t iy = 0; iy < nwf; iy++)
     {
-        const float    dy    = has_disp ? (disp_sy * ((float) iy - p0_xy)) : 0.0f;
+        const float    yf    = (float) iy - p0_xy;
+        const float    v_pup = yf * inv_rpup;
+        const float    dy    = has_disp ? (disp_sy * yf) : 0.0f;
         const uint64_t pbase = (uint64_t) iy * nwf;
         for (uint32_t ix = 0; ix < nwf; ix++)
         {
@@ -207,7 +211,12 @@ static void MILK_HOT fpcam_build_epup_cpu(
                 epup_cplx[2u * p + 1u] = 0.0f;
                 continue;
             }
-            float opd = has_disp ? (disp_sx * ((float) ix - p0_xy) + dy) : 0.0f;
+            float xf  = (float) ix - p0_xy;
+            float opd = has_disp ? (disp_sx * xf + dy) : 0.0f;
+            if (disp_z6 != NULL)
+            {
+                opd += cacaosim_disp_eval_z6_opd(disp_z6, xf * inv_rpup, v_pup);
+            }
             if (wf_in != NULL)
             {
                 opd += wf_to_opd * wf_in[p];
@@ -245,6 +254,8 @@ static void MILK_HOT fpcam_build_epup_poly_cpu(
     uint32_t                nwf,
     float                   disp_sx,
     float                   disp_sy,
+    const float            *disp_z6,
+    float                   inv_rpup,
     int32_t                 poly_mode,
     float *__restrict       epup_cplx)
 {
@@ -253,7 +264,7 @@ static void MILK_HOT fpcam_build_epup_poly_cpu(
         const float *pa = (beam_amp != NULL) ? (beam_amp + (uint64_t) m0 * chan_stride) : NULL;
         const float *po = (beam_opd != NULL) ? (beam_opd + (uint64_t) m0 * chan_stride) : NULL;
         fpcam_build_epup_cpu(pa, atm_amp, po, dm_opd, ncpa_opd, wf_to_opd, opd_to_rad, nwf,
-                             disp_sx, disp_sy, epup_cplx);
+                             disp_sx, disp_sy, disp_z6, inv_rpup, epup_cplx);
         return;
     }
 
@@ -272,7 +283,9 @@ static void MILK_HOT fpcam_build_epup_poly_cpu(
 #pragma omp parallel for num_threads(nth) if (nth > 1) schedule(static)
     for (uint32_t iy = 0; iy < nwf; iy++)
     {
-        const float    dy    = has_disp ? (disp_sy * ((float) iy - p0_xy)) : 0.0f;
+        const float    yf    = (float) iy - p0_xy;
+        const float    v_pup = yf * inv_rpup;
+        const float    dy    = has_disp ? (disp_sy * yf) : 0.0f;
         const uint64_t pbase = (uint64_t) iy * nwf;
         for (uint32_t ix = 0; ix < nwf; ix++)
         {
@@ -286,7 +299,12 @@ static void MILK_HOT fpcam_build_epup_poly_cpu(
                 epup_cplx[2u * p + 1u] = 0.0f;
                 continue;
             }
-            float disp_opd = has_disp ? (disp_sx * ((float) ix - p0_xy) + dy) : 0.0f;
+            float xf       = (float) ix - p0_xy;
+            float disp_opd = has_disp ? (disp_sx * xf + dy) : 0.0f;
+            if (disp_z6 != NULL)
+            {
+                disp_opd += cacaosim_disp_eval_z6_opd(disp_z6, xf * inv_rpup, v_pup);
+            }
             float common   = ((ncpa_opd != NULL) ? ncpa_opd[p] : 0.0f) -
                              ((dm_opd != NULL) ? dm_opd[p] : 0.0f) + disp_opd;
             if (unwrapped)
@@ -372,6 +390,8 @@ static void MILK_HOT fpcam_accum_poly_cpu(
     const uint32_t nwf      = ctx->cfg.nwf;
     const uint32_t ncam     = ctx->cfg.ncam;
     const uint64_t npix_cam = ctx->npix_cam;
+    const float    pfrac    = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+    const float    inv_rpup = 2.0f / ((float) nwf * pfrac);
     float *__restrict acc   = MILK_ASSUME_ALIGNED(ctx->cpu_accum_int);
 
     if (ctx->cfg.prop_mode == CACAOSIM_FPCAM_PROP_MFT)
@@ -381,14 +401,18 @@ static void MILK_HOT fpcam_accum_poly_cpu(
 
         for (int32_t c = 0; c < ctx->eff_nlam; c++)
         {
-            uint32_t m0 = 0u;
-            uint32_t m1 = 0u;
-            float    al = 0.0f;
+            uint32_t     m0   = 0u;
+            uint32_t     m1   = 0u;
+            float        al   = 0.0f;
+            const float *z6_c = ctx->disp_z_active
+                                    ? &ctx->disp_z[(size_t) c * CACAOSIM_DISP_NZERN]
+                                    : NULL;
             fpcam_resolve_poly_bracket(ctx, c, beam_nlam, &m0, &m1, &al);
 
             fpcam_build_epup_poly_cpu(pup_amp, atm_amp, wf_in, m0, m1, al, chan_stride, dm_opd,
                                       ncpa_opd, wf_to_opd, ctx->k_rad[c], nwf, ctx->disp_sx[c],
-                                      ctx->disp_sy[c], ctx->in_poly_mode, ctx->cpu_epup_cplx);
+                                      ctx->disp_sy[c], z6_c, inv_rpup, ctx->in_poly_mode,
+                                      ctx->cpu_epup_cplx);
 
             const float *Uc = &ctx->mft_U_cplx[(size_t) c * ncam * nwf * 2u];
             const float *Vc = &ctx->mft_V_cplx[(size_t) c * nwf * ncam * 2u];
@@ -426,14 +450,18 @@ static void MILK_HOT fpcam_accum_poly_cpu(
 
         for (int32_t c = 0; c < ctx->eff_nlam; c++)
         {
-            uint32_t m0 = 0u;
-            uint32_t m1 = 0u;
-            float    al = 0.0f;
+            uint32_t     m0   = 0u;
+            uint32_t     m1   = 0u;
+            float        al   = 0.0f;
+            const float *z6_c = ctx->disp_z_active
+                                    ? &ctx->disp_z[(size_t) c * CACAOSIM_DISP_NZERN]
+                                    : NULL;
             fpcam_resolve_poly_bracket(ctx, c, beam_nlam, &m0, &m1, &al);
 
             fpcam_build_epup_poly_cpu(pup_amp, atm_amp, wf_in, m0, m1, al, chan_stride, dm_opd,
                                       ncpa_opd, wf_to_opd, ctx->k_rad[c], nwf, ctx->disp_sx[c],
-                                      ctx->disp_sy[c], ctx->in_poly_mode, ctx->cpu_epup_cplx);
+                                      ctx->disp_sy[c], z6_c, inv_rpup, ctx->in_poly_mode,
+                                      ctx->cpu_epup_cplx);
 
             __builtin_memset(ctx->cpu_fft_in_cplx, 0, ctx->npix_fft * 2u * sizeof(float));
             for (uint32_t yp = 0; yp < nwf; yp++)
@@ -827,14 +855,16 @@ void cacaosim_fpcam_set_disp(
     }
     ctx->in_poly_mode = in_poly_mode;
 
-    if (disp == NULL || !disp->active)
+    if (disp == NULL || (!disp->active && !disp->wfe_active))
     {
-        if (ctx->disp_active)
+        if (ctx->disp_active || ctx->disp_z_active)
         {
             memset(ctx->disp_sx, 0, sizeof(ctx->disp_sx));
             memset(ctx->disp_sy, 0, sizeof(ctx->disp_sy));
-            ctx->disp_active = 0;
-            ctx->disp_gen    = 0ULL;
+            memset(ctx->disp_z, 0, sizeof(ctx->disp_z));
+            ctx->disp_active   = 0;
+            ctx->disp_z_active = 0;
+            ctx->disp_gen      = 0ULL;
             if (ctx->use_cuda)
             {
                 cacaosim_fpcam_cuda_upload_disp(ctx);
@@ -844,12 +874,14 @@ void cacaosim_fpcam_set_disp(
     }
 
     float diam = (tel_diam_m > 0.01f) ? tel_diam_m : 8.0f;
-    if (!ctx->disp_active || disp->gen != ctx->disp_gen ||
+    if ((!ctx->disp_active && !ctx->disp_z_active) || disp->gen != ctx->disp_gen ||
         fabsf(diam - ctx->disp_tel_diam) > 1e-4f)
     {
         cacaosim_disp_eval_slopes(disp, ctx->lam_um, (uint32_t) ctx->eff_nlam, diam, ctx->cfg.nwf,
                                   ctx->cfg.pup_diam, ctx->disp_sx, ctx->disp_sy);
-        ctx->disp_active   = 1;
+        cacaosim_disp_eval_zernikes(disp, ctx->lam_um, (uint32_t) ctx->eff_nlam, ctx->disp_z);
+        ctx->disp_active   = disp->active ? 1 : 0;
+        ctx->disp_z_active = disp->wfe_active ? 1 : 0;
         ctx->disp_gen      = disp->gen;
         ctx->disp_tel_diam = diam;
         if (ctx->use_cuda)

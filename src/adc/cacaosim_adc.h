@@ -52,7 +52,8 @@ typedef enum
 {
     CACAOSIM_ADC_PRESET_AO188         = 0, /**< Calibrated AO188 measured prisms (Egner Table 11) */
     CACAOSIM_ADC_PRESET_AO188_NOMINAL = 1, /**< Calibrated AO188 nominal design (Egner Table 10) */
-    CACAOSIM_ADC_PRESET_SNELL_DOUBLET = 2  /**< Exact 3D vector Snell 6-interface cemented doublet */
+    CACAOSIM_ADC_PRESET_SNELL_DOUBLET = 2, /**< Exact 3D vector Snell 6-interface cemented doublet */
+    CACAOSIM_ADC_PRESET_AO188_ZEMAX   = 3  /**< Exact AO188 Zemax S-LAH60/S-BAH27 3D Snell trace */
 } cacaosim_adc_preset_t;
 
 /** ADC control operating mode */
@@ -95,11 +96,12 @@ typedef struct
     int32_t manual_use_psi;  /**< If 1 in MANUAL mode, derive theta1/2 from (psi_deg, disp_pa) */
     float   manual_psi_deg;  /**< Differential dispersion angle psi [deg] (0 = zero dispersion) */
 
-    /* 3D Snell cemented-doublet prescription (used when preset == SNELL_DOUBLET) */
-    char    glass1[32];      /**< First wedge glass name (e.g. "S-FPL51") */
-    char    glass2[32];      /**< Second wedge glass name (e.g. "S-NBH5") */
-    float   alpha1_deg;      /**< First wedge apex angle [deg] */
-    float   alpha2_deg;      /**< Second wedge apex angle [deg] */
+    /* 3D Snell cemented-doublet prescription (used when preset == SNELL_DOUBLET or AO188_ZEMAX) */
+    char    glass1[32];      /**< First wedge glass name (e.g. "S-FPL51" or "S-LAH60") */
+    char    glass2[32];      /**< Second wedge glass name (e.g. "S-NBH5" or "S-BAH27") */
+    float   alpha1_deg;      /**< First outer surface tilt angle [deg] */
+    float   alpha_mid_deg;   /**< Cemented middle interface tilt angle [deg] (0 = flat) */
+    float   alpha2_deg;      /**< Second outer surface tilt angle [deg] */
     float   beam_mag;        /**< Pupil magnification D_tel / D_beam_adc (Subaru ~ 88.33) */
     float   thick1_mm;       /**< Center thickness of wedge 1 [mm] (default: 15 mm) */
     float   thick2_mm;       /**< Center thickness of wedge 2 [mm] (default: 15 mm) */

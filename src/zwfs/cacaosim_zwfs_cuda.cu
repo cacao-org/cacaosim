@@ -67,6 +67,7 @@ typedef struct
     float         *d_chan_w;
     float         *d_disp_sx;
     float         *d_disp_sy;
+    float         *d_disp_z;
     float         *d_poly_opd;
     float         *d_poly_amp;
 
@@ -94,6 +95,8 @@ __global__ static void k_zwfs_build_epup(
     const float *__restrict__ k_rad,
     const float *__restrict__ disp_sx,
     const float *__restrict__ disp_sy,
+    const float *__restrict__ disp_z,
+    float                     inv_rpup,
     float                     wf_to_opd,
     uint32_t                  nwf,
     uint64_t                  npix_wf,
@@ -137,10 +140,19 @@ __global__ static void k_zwfs_build_epup(
     float p0_xy = 0.5f * (float) (nwf - 1u);
     float dx    = (float) (p % nwf) - p0_xy;
     float dy    = (float) (p / nwf) - p0_xy;
+    float u_pup = dx * inv_rpup;
+    float v_pup = dy * inv_rpup;
 
     for (int32_t c = 0; c < nlam; c++)
     {
-        float phi = (opd + disp_sx[c] * dx + disp_sy[c] * dy) * k_rad[c];
+        float        opd_c = opd + disp_sx[c] * dx + disp_sy[c] * dy;
+        const float *zc    = &disp_z[c * CACAOSIM_DISP_NZERN];
+        if (zc[0] != 0.0f || zc[1] != 0.0f || zc[2] != 0.0f || zc[3] != 0.0f || zc[4] != 0.0f ||
+            zc[5] != 0.0f)
+        {
+            opd_c += cacaosim_disp_eval_z6_opd(zc, u_pup, v_pup);
+        }
+        float phi = opd_c * k_rad[c];
         float s   = 0.0f;
         float co  = 1.0f;
         __sincosf(phi, &s, &co);
@@ -155,6 +167,8 @@ __global__ static void k_zwfs_build_epup_poly(
     const float *__restrict__ k_rad,
     const float *__restrict__ disp_sx,
     const float *__restrict__ disp_sy,
+    const float *__restrict__ disp_z,
+    float                     inv_rpup,
     zwfs_poly_map_t           map,
     uint64_t                  chan_stride,
     uint32_t                  nwf,
@@ -173,6 +187,8 @@ __global__ static void k_zwfs_build_epup_poly(
     float p0_xy = 0.5f * (float) (nwf - 1u);
     float dx    = (float) (p % nwf) - p0_xy;
     float dy    = (float) (p / nwf) - p0_xy;
+    float u_pup = dx * inv_rpup;
+    float v_pup = dy * inv_rpup;
     for (int32_t c = 0; c < nlam; c++)
     {
         uint32_t m0   = map.m0[c];
@@ -189,7 +205,13 @@ __global__ static void k_zwfs_build_epup_poly(
             epup[(uint64_t) c * npix_wf + p] = make_cuComplex(0.0f, 0.0f);
             continue;
         }
-        float nc_c = nc + disp_sx[c] * dx + disp_sy[c] * dy;
+        float        nc_c = nc + disp_sx[c] * dx + disp_sy[c] * dy;
+        const float *zc   = &disp_z[c * CACAOSIM_DISP_NZERN];
+        if (zc[0] != 0.0f || zc[1] != 0.0f || zc[2] != 0.0f || zc[3] != 0.0f || zc[4] != 0.0f ||
+            zc[5] != 0.0f)
+        {
+            nc_c += cacaosim_disp_eval_z6_opd(zc, u_pup, v_pup);
+        }
         if (poly_mode == CACAOSIM_POLY_UNWRAPPED_OPD && m1 != m0 && w1 > 0.0f)
         {
             float amp = w0 * amp0 + w1 * amp1;
@@ -491,6 +513,7 @@ extern "C" int cacaosim_zwfs_cuda_init(
     size_t  nlam_sz    = (size_t) nlam;
     size_t  wf_bytes   = (size_t) ctx->npix_wf * sizeof(float);
     size_t  lam_bytes  = nlam_sz * sizeof(float);
+    size_t  z_bytes    = nlam_sz * CACAOSIM_DISP_NZERN * sizeof(float);
     size_t  poly_bytes = (size_t) (2 * nlam) * wf_bytes;
     size_t  uv_bytes   = nlam_sz * ctx->n_mft * ctx->cfg.nwf * sizeof(cuComplex);
     size_t  mft_bytes  = nlam_sz * ctx->npix_mft * sizeof(cuComplex);
@@ -507,6 +530,7 @@ extern "C" int cacaosim_zwfs_cuda_init(
         cudaMalloc((void **) &cs->d_chan_w, lam_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_disp_sx, lam_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_disp_sy, lam_bytes) != cudaSuccess ||
+        cudaMalloc((void **) &cs->d_disp_z, z_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_poly_opd, poly_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_poly_amp, poly_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_fwd_U, uv_bytes) != cudaSuccess ||
@@ -541,6 +565,7 @@ extern "C" int cacaosim_zwfs_cuda_init(
     cudaMemcpyAsync(cs->d_chan_w, ctx->chan_w, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_disp_sx, ctx->disp_sx, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_disp_sy, ctx->disp_sy, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
+    cudaMemcpyAsync(cs->d_disp_z, ctx->disp_z, z_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_fwd_U, ctx->fwd_U_cplx, uv_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_fwd_V, ctx->fwd_V_cplx, uv_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_inv_U, ctx->inv_U_cplx, uv_bytes, cudaMemcpyHostToDevice, cs->stream);
@@ -573,6 +598,7 @@ extern "C" void cacaosim_zwfs_cuda_free(cacaosim_zwfs_ctx_t *ctx)
     cudaFree(cs->d_chan_w);
     cudaFree(cs->d_disp_sx);
     cudaFree(cs->d_disp_sy);
+    cudaFree(cs->d_disp_z);
     cudaFree(cs->d_poly_opd);
     cudaFree(cs->d_poly_amp);
     cudaFree(cs->d_fwd_U);
@@ -614,8 +640,11 @@ extern "C" void cacaosim_zwfs_cuda_upload_disp(cacaosim_zwfs_ctx_t *ctx)
         return;
     }
     size_t lam_bytes = (size_t) ctx->eff_nlam * sizeof(float);
+    size_t z_bytes   = (size_t) ctx->eff_nlam * CACAOSIM_DISP_NZERN * sizeof(float);
     cudaMemcpyAsync(cs->d_disp_sx, ctx->disp_sx, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_disp_sy, ctx->disp_sy, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
+    cudaMemcpyAsync(cs->d_disp_z, ctx->disp_z, z_bytes, cudaMemcpyHostToDevice, cs->stream);
+    cudaMemcpyAsync(cs->d_disp_z, ctx->disp_z, z_bytes, cudaMemcpyHostToDevice, cs->stream);
 }
 
 extern "C" void cacaosim_zwfs_cuda_accum(
@@ -679,10 +708,12 @@ extern "C" void cacaosim_zwfs_cuda_accum(
                         cudaMemcpyDeviceToDevice, cs->stream);
     }
 
-    uint32_t bl_wf = (uint32_t) ((ctx->npix_wf + 255ULL) / 256ULL);
+    uint32_t bl_wf    = (uint32_t) ((ctx->npix_wf + 255ULL) / 256ULL);
+    float    pfrac    = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+    float    inv_rpup = 2.0f / ((float) ctx->cfg.nwf * pfrac);
     k_zwfs_build_epup<<<bl_wf, 256, 0, cs->stream>>>(
         d_pup, d_amp, d_wf, d_dm, cs->d_ncpa_opd, cs->d_k_rad, cs->d_disp_sx, cs->d_disp_sy,
-        wf_to_opd, ctx->cfg.nwf, ctx->npix_wf, nlam, cs->d_epup);
+        cs->d_disp_z, inv_rpup, wf_to_opd, ctx->cfg.nwf, ctx->npix_wf, nlam, cs->d_epup);
 
     zwfs_cuda_run_babinet_batched(ctx, cs, nlam);
 }
@@ -765,10 +796,13 @@ extern "C" void cacaosim_zwfs_cuda_accum_poly(
                         cudaMemcpyDeviceToDevice, cs->stream);
     }
 
-    uint32_t bl_wf = (uint32_t) ((ctx->npix_wf + 255ULL) / 256ULL);
+    uint32_t bl_wf    = (uint32_t) ((ctx->npix_wf + 255ULL) / 256ULL);
+    float    pfrac    = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+    float    inv_rpup = 2.0f / ((float) ctx->cfg.nwf * pfrac);
     k_zwfs_build_epup_poly<<<bl_wf, 256, 0, cs->stream>>>(
-        d_opd_use, d_amp_use, cs->d_ncpa_opd, cs->d_k_rad, cs->d_disp_sx, cs->d_disp_sy, map,
-        stride_use, ctx->cfg.nwf, ctx->npix_wf, nlam, ctx->in_poly_mode, cs->d_epup);
+        d_opd_use, d_amp_use, cs->d_ncpa_opd, cs->d_k_rad, cs->d_disp_sx, cs->d_disp_sy,
+        cs->d_disp_z, inv_rpup, map, stride_use, ctx->cfg.nwf, ctx->npix_wf, nlam,
+        ctx->in_poly_mode, cs->d_epup);
 
     zwfs_cuda_run_babinet_batched(ctx, cs, nlam);
 }

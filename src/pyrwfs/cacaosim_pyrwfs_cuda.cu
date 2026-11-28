@@ -81,6 +81,7 @@ typedef struct
     float           *d_chan_w;       /**< Per-channel photon weights `[eff_nlam]` */
     float           *d_disp_sx;      /**< Per-channel X dispersion OPD slope `[eff_nlam]` */
     float           *d_disp_sy;      /**< Per-channel Y dispersion OPD slope `[eff_nlam]` */
+    float           *d_disp_z;       /**< Per-channel 6 chromatic Zernikes `[eff_nlam * 6]` */
     float           *d_poly_opd;     /**< Host-cube staging OPD `[2 * eff_nlam * npix_wf]` */
     float           *d_poly_amp;     /**< Host-cube staging Amp `[2 * eff_nlam * npix_wf]` */
     cuFloatComplex  *d_masks;        /**< Shifted pyramid masks `[n_slices*nlam*pps*npix_fft]` */
@@ -152,6 +153,8 @@ __global__ void kernel_pyrwfs_build_pupil_batch(
     const float *__restrict__ k_rad,
     const float *__restrict__ disp_sx,
     const float *__restrict__ disp_sy,
+    const float *__restrict__ disp_z,
+    float                     inv_rpup,
     uint32_t                  nwf,
     uint32_t                  nfft,
     uint32_t                  pad_off,
@@ -210,10 +213,18 @@ __global__ void kernel_pyrwfs_build_pupil_batch(
     float p0_xy = 0.5f * (float) (nwf - 1u);
     float dx    = (float) px - p0_xy;
     float dy    = (float) py - p0_xy;
+    float u_pup = dx * inv_rpup;
+    float v_pup = dy * inv_rpup;
 
     for (int32_t c = 0; c < nlam; c++)
     {
-        float opd_c = opd + disp_sx[c] * dx + disp_sy[c] * dy;
+        float        opd_c = opd + disp_sx[c] * dx + disp_sy[c] * dy;
+        const float *zc    = &disp_z[c * CACAOSIM_DISP_NZERN];
+        if (zc[0] != 0.0f || zc[1] != 0.0f || zc[2] != 0.0f || zc[3] != 0.0f || zc[4] != 0.0f ||
+            zc[5] != 0.0f)
+        {
+            opd_c += cacaosim_disp_eval_z6_opd(zc, u_pup, v_pup);
+        }
         float s, co;
         __sincosf(opd_c * k_rad[c], &s, &co);
         out_cplx[(uint64_t) c * npix_fft + idx] = make_cuFloatComplex(amp * co, amp * s);
@@ -228,6 +239,8 @@ __global__ void kernel_pyrwfs_build_pupil_poly(
     const float *__restrict__ k_rad,
     const float *__restrict__ disp_sx,
     const float *__restrict__ disp_sy,
+    const float *__restrict__ disp_z,
+    float                     inv_rpup,
     pyrwfs_poly_map_t         pmap,
     uint32_t                  nwf,
     uint32_t                  nfft,
@@ -261,6 +274,8 @@ __global__ void kernel_pyrwfs_build_pupil_poly(
     float    p0_xy = 0.5f * (float) (nwf - 1u);
     float    dx    = (float) px - p0_xy;
     float    dy    = (float) py - p0_xy;
+    float    u_pup = dx * inv_rpup;
+    float    v_pup = dy * inv_rpup;
 
     for (int32_t c = 0; c < nlam; c++)
     {
@@ -280,7 +295,13 @@ __global__ void kernel_pyrwfs_build_pupil_poly(
             continue;
         }
 
-        float nc_c = nc + disp_sx[c] * dx + disp_sy[c] * dy;
+        float        nc_c = nc + disp_sx[c] * dx + disp_sy[c] * dy;
+        const float *zc   = &disp_z[c * CACAOSIM_DISP_NZERN];
+        if (zc[0] != 0.0f || zc[1] != 0.0f || zc[2] != 0.0f || zc[3] != 0.0f || zc[4] != 0.0f ||
+            zc[5] != 0.0f)
+        {
+            nc_c += cacaosim_disp_eval_z6_opd(zc, u_pup, v_pup);
+        }
         if (poly_mode == CACAOSIM_POLY_UNWRAPPED_OPD && m1 != m0 && w1 > 0.0f)
         {
             float amp = w0 * a0 + w1 * a1;
@@ -817,16 +838,19 @@ static void pyrwfs_cuda_launch_optics(
     float                  wf_to_opd,
     int32_t                slice_idx)
 {
-    uint32_t nfft    = ctx->nfft;
-    uint32_t nwf     = ctx->cfg.nwf;
-    uint32_t pad_off = (nfft >= nwf) ? ((nfft - nwf) / 2u) : 0u;
-    int32_t  nlam    = (ctx->eff_nlam >= 1) ? ctx->eff_nlam : 1;
-    uint32_t th_fft  = 256u;
-    uint32_t bl_fft  = (uint32_t) ((ctx->npix_fft + th_fft - 1ULL) / th_fft);
+    uint32_t nfft     = ctx->nfft;
+    uint32_t nwf      = ctx->cfg.nwf;
+    uint32_t pad_off  = (nfft >= nwf) ? ((nfft - nwf) / 2u) : 0u;
+    int32_t  nlam     = (ctx->eff_nlam >= 1) ? ctx->eff_nlam : 1;
+    uint32_t th_fft   = 256u;
+    uint32_t bl_fft   = (uint32_t) ((ctx->npix_fft + th_fft - 1ULL) / th_fft);
+    float    pfrac    = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+    float    inv_rpup = 2.0f / ((float) nwf * pfrac);
 
     kernel_pyrwfs_build_pupil_batch<<<bl_fft, th_fft, 0, cs->stream>>>(
         d_pup_ptr, d_atm_amp_ptr, d_wf_ptr, d_dm_ptr, cs->d_ncpa_opd, wf_to_opd, cs->d_k_rad,
-        cs->d_disp_sx, cs->d_disp_sy, nwf, nfft, pad_off, nlam, cs->d_pup_cplx);
+        cs->d_disp_sx, cs->d_disp_sy, cs->d_disp_z, inv_rpup, nwf, nfft, pad_off, nlam,
+        cs->d_pup_cplx);
 
     if (slice_idx < 0 && cs->has_inv_full)
     {
@@ -847,16 +871,18 @@ static void pyrwfs_cuda_launch_optics_poly(
     pyrwfs_poly_map_t      pmap,
     int32_t                slice_idx)
 {
-    uint32_t nfft    = ctx->nfft;
-    uint32_t nwf     = ctx->cfg.nwf;
-    uint32_t pad_off = (nfft >= nwf) ? ((nfft - nwf) / 2u) : 0u;
-    int32_t  nlam    = (ctx->eff_nlam >= 1) ? ctx->eff_nlam : 1;
-    uint32_t th_fft  = 256u;
-    uint32_t bl_fft  = (uint32_t) ((ctx->npix_fft + th_fft - 1ULL) / th_fft);
+    uint32_t nfft     = ctx->nfft;
+    uint32_t nwf      = ctx->cfg.nwf;
+    uint32_t pad_off  = (nfft >= nwf) ? ((nfft - nwf) / 2u) : 0u;
+    int32_t  nlam     = (ctx->eff_nlam >= 1) ? ctx->eff_nlam : 1;
+    uint32_t th_fft   = 256u;
+    uint32_t bl_fft   = (uint32_t) ((ctx->npix_fft + th_fft - 1ULL) / th_fft);
+    float    pfrac    = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+    float    inv_rpup = 2.0f / ((float) nwf * pfrac);
 
     kernel_pyrwfs_build_pupil_poly<<<bl_fft, th_fft, 0, cs->stream>>>(
         d_opd_src, d_amp_src, eff_stride, cs->d_ncpa_opd, cs->d_k_rad, cs->d_disp_sx, cs->d_disp_sy,
-        pmap, nwf, nfft, pad_off, nlam, ctx->in_poly_mode, cs->d_pup_cplx);
+        cs->d_disp_z, inv_rpup, pmap, nwf, nfft, pad_off, nlam, ctx->in_poly_mode, cs->d_pup_cplx);
 
     if (slice_idx < 0 && cs->has_inv_full)
     {
@@ -919,6 +945,7 @@ extern "C" int cacaosim_pyrwfs_cuda_init(
     size_t  wf_bytes     = (size_t) ctx->npix_wf * sizeof(float);
     size_t  poly_bytes   = (size_t) (2 * nlam) * wf_bytes;
     size_t  lam_f_bytes  = (size_t) nlam * sizeof(float);
+    size_t  z_f_bytes    = (size_t) nlam * CACAOSIM_DISP_NZERN * sizeof(float);
     size_t  fft_c_bytes  = (size_t) ctx->npix_fft * sizeof(cuFloatComplex);
     size_t  fwd_c_bytes  = (size_t) nlam * fft_c_bytes;
     size_t  mask_c_bytes = (size_t) ctx->eff_npts * (size_t) nlam * fft_c_bytes;
@@ -935,6 +962,7 @@ extern "C" int cacaosim_pyrwfs_cuda_init(
         cudaMalloc((void **) &cs->d_chan_w, lam_f_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_disp_sx, lam_f_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_disp_sy, lam_f_bytes) != cudaSuccess ||
+        cudaMalloc((void **) &cs->d_disp_z, z_f_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_poly_opd, poly_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_poly_amp, poly_bytes) != cudaSuccess ||
         cudaMalloc((void **) &cs->d_masks, mask_c_bytes) != cudaSuccess ||
@@ -965,6 +993,7 @@ extern "C" int cacaosim_pyrwfs_cuda_init(
     cudaMemcpyAsync(cs->d_chan_w, ctx->chan_w, lam_f_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_disp_sx, ctx->disp_sx, lam_f_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_disp_sy, ctx->disp_sy, lam_f_bytes, cudaMemcpyHostToDevice, cs->stream);
+    cudaMemcpyAsync(cs->d_disp_z, ctx->disp_z, z_f_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_masks, ctx->masks_cplx, mask_c_bytes, cudaMemcpyHostToDevice,
                     cs->stream);
     cudaMemsetAsync(cs->d_wf_in, 0, wf_bytes, cs->stream);
@@ -1052,8 +1081,10 @@ extern "C" void cacaosim_pyrwfs_cuda_upload_disp(cacaosim_pyrwfs_ctx_t *ctx)
     }
     int32_t nlam      = (ctx->eff_nlam >= 1) ? ctx->eff_nlam : 1;
     size_t  lam_bytes = (size_t) nlam * sizeof(float);
+    size_t  z_bytes   = (size_t) nlam * CACAOSIM_DISP_NZERN * sizeof(float);
     cudaMemcpyAsync(cs->d_disp_sx, ctx->disp_sx, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
     cudaMemcpyAsync(cs->d_disp_sy, ctx->disp_sy, lam_bytes, cudaMemcpyHostToDevice, cs->stream);
+    cudaMemcpyAsync(cs->d_disp_z, ctx->disp_z, z_bytes, cudaMemcpyHostToDevice, cs->stream);
 }
 
 extern "C" void cacaosim_pyrwfs_cuda_free(cacaosim_pyrwfs_ctx_t *ctx)
@@ -1087,6 +1118,7 @@ extern "C" void cacaosim_pyrwfs_cuda_free(cacaosim_pyrwfs_ctx_t *ctx)
     cudaFree(cs->d_chan_w);
     cudaFree(cs->d_disp_sx);
     cudaFree(cs->d_disp_sy);
+    cudaFree(cs->d_disp_z);
     cudaFree(cs->d_poly_opd);
     cudaFree(cs->d_poly_amp);
     cudaFree(cs->d_masks);

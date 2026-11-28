@@ -135,12 +135,14 @@ typedef struct
     float                 chan_w[CACAOSIM_MAX_LAMBDA];         /**< Normalized channel weights */
     float                 k_rad[CACAOSIM_MAX_LAMBDA];          /**< 2*pi / lam_um[c] [rad/um] */
     float                 chan_flat_norm[CACAOSIM_MAX_LAMBDA]; /**< Per-channel flat intensity */
-    int32_t               disp_active;                         /**< 1 if chromatic disp active */
+    int32_t               disp_active;                         /**< 1 if chromatic disp/WFE active */
+    int32_t               disp_z_active;                       /**< 1 if chromatic Zernikes active */
     uint64_t              disp_gen;                            /**< Cached dispersion gen */
     float                 disp_tel_diam;                       /**< Cached tel_diam_m [m] */
     int32_t               in_poly_mode;                        /**< cacaosim_beam_poly_mode_t */
     float                 disp_sx[CACAOSIM_MAX_LAMBDA];        /**< X OPD slope [um/pix] */
     float                 disp_sy[CACAOSIM_MAX_LAMBDA];        /**< Y OPD slope [um/pix] */
+    float                 disp_z[CACAOSIM_MAX_LAMBDA * CACAOSIM_DISP_NZERN]; /**< Z4..Z11 [um] */
     float                 cached_mod_rad; /**< Modulation radius [lambda/D] baked into masks_cplx */
     float                 flat_flux_norm; /**< Unaberrated total camera intensity for photometry */
     int32_t               use_cuda;       /**< 1 when CUDA backend is active, 0 for CPU FFTW3f */

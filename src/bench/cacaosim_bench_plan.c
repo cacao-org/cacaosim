@@ -1257,6 +1257,27 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.trans_rot = %.8g\n", fps, nd->cfg.reg_trans.rot_deg);
                     fprintf(f_bat, "%s.trans_scale = %.8g\n", fps,
                             (nd->cfg.reg_trans.scale > 0.0f) ? nd->cfg.reg_trans.scale : 1.0f);
+                    if (nd->cfg.trans_optic.enabled)
+                    {
+                        fprintf(f_bat, "%s.trans_preset = %s\n", fps,
+                                cacaosim_optic_preset_name(nd->cfg.trans_optic.preset));
+                        emit_str_if_set(f_bat, fps, ".trans_mat", nd->cfg.trans_optic.mat1);
+                        fprintf(f_bat, "%s.trans_thick_mm = %.8g\n", fps,
+                                nd->cfg.trans_optic.thick1_mm);
+                        fprintf(f_bat, "%s.trans_aoi_deg = %.8g\n", fps,
+                                nd->cfg.trans_optic.aoi1_deg);
+                        fprintf(f_bat, "%s.trans_azim_deg = %.8g\n", fps,
+                                nd->cfg.trans_optic.azim1_deg);
+                        fprintf(f_bat, "%s.trans_wedge_deg = %.8g\n", fps,
+                                nd->cfg.trans_optic.wedge1_deg);
+                        fprintf(f_bat, "%s.trans_f_num = %.8g\n", fps, nd->cfg.trans_optic.f_num);
+                        fprintf(f_bat, "%s.trans_beam_diam_mm = %.8g\n", fps,
+                                nd->cfg.trans_optic.beam_diam_mm);
+                        fprintf(f_bat, "%s.trans_ref_lam_um = %.8g\n", fps,
+                                nd->cfg.trans_optic.ref_lam_um);
+                        fprintf(f_bat, "%s.trans_subtract_ref = %d\n", fps,
+                                nd->cfg.trans_optic.subtract_ref);
+                    }
 
                     add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_refl);
                     add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_trans);
@@ -1369,6 +1390,7 @@ int cacaosim_bench_emit_plan(
                     emit_str_if_set(f_bat, fps, ".glass2", nd->cfg.adc.glass2);
                     fprintf(f_bat, "%s.alpha1_deg = %.8g\n", fps, nd->cfg.adc.alpha1_deg);
                     fprintf(f_bat, "%s.alpha2_deg = %.8g\n", fps, nd->cfg.adc.alpha2_deg);
+                    fprintf(f_bat, "%s.alpha_mid_deg = %.8g\n", fps, nd->cfg.adc.alpha_mid_deg);
                     fprintf(f_bat, "%s.beam_mag = %.8g\n", fps, nd->cfg.adc.beam_mag);
                     fprintf(f_bat, "%s.zenith_deg = %.8g\n", fps, cfg.atm_disp.zenith_deg);
                     fprintf(f_bat, "%s.disp_pa_deg = %.8g\n", fps, cfg.atm_disp.disp_pa_deg);
@@ -1396,6 +1418,41 @@ int cacaosim_bench_emit_plan(
                     add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
                     add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_cmd);
                     add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_state);
+                }
+                else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
+                {
+                    fprintf(f_man, "%s milk-fpsexec-cacaosim-optic\n", fps);
+                    fprintf(f_bat, "%s.in_beam = %s\n", fps, inb);
+                    fprintf(f_bat, "%s.out_beam = %s\n", fps, nd->cfg.out_beam);
+                    fprintf(f_bat, "%s.nwf = %u\n", fps, cfg.nwf);
+                    fprintf(f_bat, "%s.enabled = %d\n", fps, nd->cfg.optic.enabled ? 1 : 0);
+                    fprintf(f_bat, "%s.preset = %s\n", fps,
+                            cacaosim_optic_preset_name(nd->cfg.optic.preset));
+                    emit_str_if_set(f_bat, fps, ".mat1", nd->cfg.optic.mat1);
+                    fprintf(f_bat, "%s.thick1_mm = %.8g\n", fps, nd->cfg.optic.thick1_mm);
+                    fprintf(f_bat, "%s.aoi1_deg = %.8g\n", fps, nd->cfg.optic.aoi1_deg);
+                    fprintf(f_bat, "%s.azim1_deg = %.8g\n", fps, nd->cfg.optic.azim1_deg);
+                    fprintf(f_bat, "%s.wedge1_deg = %.8g\n", fps, nd->cfg.optic.wedge1_deg);
+                    fprintf(f_bat, "%s.wedge1_azim_deg = %.8g\n", fps,
+                            nd->cfg.optic.wedge1_azim_deg);
+                    emit_str_if_set(f_bat, fps, ".mat2", nd->cfg.optic.mat2);
+                    fprintf(f_bat, "%s.thick2_mm = %.8g\n", fps, nd->cfg.optic.thick2_mm);
+                    fprintf(f_bat, "%s.aoi2_deg = %.8g\n", fps, nd->cfg.optic.aoi2_deg);
+                    fprintf(f_bat, "%s.azim2_deg = %.8g\n", fps, nd->cfg.optic.azim2_deg);
+                    fprintf(f_bat, "%s.wedge2_deg = %.8g\n", fps, nd->cfg.optic.wedge2_deg);
+                    fprintf(f_bat, "%s.wedge2_azim_deg = %.8g\n", fps,
+                            nd->cfg.optic.wedge2_azim_deg);
+                    fprintf(f_bat, "%s.n_pass = %d\n", fps, nd->cfg.optic.n_pass);
+                    fprintf(f_bat, "%s.f_num = %.8g\n", fps, nd->cfg.optic.f_num);
+                    fprintf(f_bat, "%s.z_foc_mm = %.8g\n", fps, nd->cfg.optic.z_foc_mm);
+                    fprintf(f_bat, "%s.beam_diam_mm = %.8g\n", fps, nd->cfg.optic.beam_diam_mm);
+                    fprintf(f_bat, "%s.ref_lam_um = %.8g\n", fps, nd->cfg.optic.ref_lam_um);
+                    fprintf(f_bat, "%s.subtract_ref = %d\n", fps, nd->cfg.optic.subtract_ref);
+                    fprintf(f_bat, "%s.tput = %.8g\n", fps, nd->cfg.optic.tput);
+                    fprintf(f_bat, "%s.lambda_cut = %.8g\n", fps, nd->cfg.optic.lambda_cut);
+                    fprintf(f_bat, "%s.roll_um = %.8g\n", fps, nd->cfg.optic.roll_um);
+
+                    add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_PYRWFS)
                 {
@@ -1680,6 +1737,10 @@ int cacaosim_bench_emit_plan(
                             fprintf(f_wav, "%s:%ux1+1", nd->cfg.out_state,
                                     (unsigned) CACAOSIM_ADC_STATE_LEN);
                         }
+                        EMIT_BEAM_WAIT(nd->out_idx);
+                    }
+                    else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
+                    {
                         EMIT_BEAM_WAIT(nd->out_idx);
                     }
                     else if (nd->cfg.kind >= CACAOSIM_NODE_PYRWFS &&

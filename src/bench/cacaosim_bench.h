@@ -60,6 +60,7 @@
 #include "coro/cacaosim_coro.h"
 #include "dm/cacaosim_dm.h"
 #include "fpcam/cacaosim_fpcam.h"
+#include "optic/cacaosim_optic.h"
 #include "pyrwfs/cacaosim_pyrwfs.h"
 #include "shwfs/cacaosim_shwfs.h"
 #include "zwfs/cacaosim_zwfs.h"
@@ -131,7 +132,8 @@ typedef enum
     CACAOSIM_NODE_ZWFS     = 5, /**< Babinet MFT Zernike WFS + camera ([zwfs.<id>]) */
     CACAOSIM_NODE_FPCAM    = 6, /**< Focal-plane science PSF camera ([fpcam.<id>]) */
     CACAOSIM_NODE_WFE      = 7, /**< Static wavefront error map in OPD [m] ([wfe.<id>]) */
-    CACAOSIM_NODE_ADC      = 8  /**< Atmospheric Dispersion Compensator ([adc.<id>]) */
+    CACAOSIM_NODE_ADC      = 8, /**< Atmospheric Dispersion Compensator ([adc.<id>]) */
+    CACAOSIM_NODE_OPTIC    = 9  /**< Transmissive refractive optical element ([optic.<id>]) */
 } cacaosim_node_kind_t;
 
 /**
@@ -252,6 +254,8 @@ typedef struct
     cacaosim_zwfs_cfg_t   zwfs;
     cacaosim_fpcam_cfg_t  fpcam;
     cacaosim_adc_cfg_t    adc;
+    cacaosim_optic_cfg_t  optic;
+    cacaosim_optic_cfg_t  trans_optic;
 } cacaosim_node_cfg_t;
 
 /**
@@ -502,14 +506,18 @@ typedef struct
     IMGID               img_pup_refl;
     IMGID               img_pup_trans;
 
-    /* Active compute unit context */
-    cacaosim_dm_ctx_t     dm_ctx;
-    cacaosim_adc_ctx_t    adc_ctx;
-    cacaosim_coro_ctx_t   coro_ctx;
-    cacaosim_pyrwfs_ctx_t pyrwfs_ctx;
-    cacaosim_shwfs_ctx_t  shwfs_ctx;
-    cacaosim_zwfs_ctx_t   zwfs_ctx;
-    cacaosim_fpcam_ctx_t  fpcam_ctx;
+    /* Active compute unit context (mutually exclusive per node kind) */
+    union
+    {
+        cacaosim_dm_ctx_t     dm_ctx;
+        cacaosim_adc_ctx_t    adc_ctx;
+        cacaosim_optic_ctx_t  optic_ctx;
+        cacaosim_coro_ctx_t   coro_ctx;
+        cacaosim_pyrwfs_ctx_t pyrwfs_ctx;
+        cacaosim_shwfs_ctx_t  shwfs_ctx;
+        cacaosim_zwfs_ctx_t   zwfs_ctx;
+        cacaosim_fpcam_ctx_t  fpcam_ctx;
+    };
 } cacaosim_bench_node_t;
 
 /**

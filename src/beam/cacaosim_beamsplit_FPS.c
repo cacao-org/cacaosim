@@ -38,6 +38,7 @@
 #include "beam/cacaosim_beamsplit_FPS.h"
 #include "common/cacaosim_beam.h"
 #include "common/cacaosim_disp.h"
+#include "optic/cacaosim_optic.h"
 
 /*
  * Module-static FPS parameter backing storage for cacaosim.beamsplit.
@@ -68,6 +69,16 @@ static float    param_tran_dx                                 = 0.0f;
 static float    param_tran_dy                                 = 0.0f;
 static float    param_tran_rot                                = 0.0f;
 static float    param_tran_scale                              = 1.0f;
+static char     param_trans_preset[FUNCTION_PARAMETER_STRMAXLEN] = "custom";
+static char     param_trans_mat[FUNCTION_PARAMETER_STRMAXLEN]    = "SiO2";
+static float    param_trans_thick_mm                          = 0.0f;
+static float    param_trans_aoi_deg                           = 0.0f;
+static float    param_trans_azim_deg                          = 0.0f;
+static float    param_trans_wedge_deg                         = 0.0f;
+static float    param_trans_f_num                             = 0.0f;
+static float    param_trans_beam_diam_mm                      = 18.0f;
+static float    param_trans_ref_lam_um                        = 1.65f;
+static int32_t  param_trans_subtract_ref                      = 1;
 
 /**
  * CACAOSIM_BEAMSPLIT_PARAMS(X) - X-macro FPS parameter table for `cacaosim.beamsplit`
@@ -153,7 +164,27 @@ static float    param_tran_scale                              = 1.0f;
     X(".trans_rot", &param_tran_rot, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,           \
       "Transmitted arm rotation [deg] (default: 0)")                                    \
     X(".trans_scale", &param_tran_scale, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,       \
-      "Transmitted arm magnification (default: 1.0)")
+      "Transmitted arm magnification (default: 1.0)")                                   \
+    X(".trans_preset", param_trans_preset, FPTYPE_STRING, 0, FPFLAG_DEFAULT_INPUT,      \
+      "Transmitted substrate preset: custom, nirwfs_v2, scexao_vis_ir_dichro")          \
+    X(".trans_mat", param_trans_mat, FPTYPE_STRING, 0, FPFLAG_DEFAULT_INPUT,            \
+      "Transmitted substrate glass (SiO2, CaF2, BaF2, ...)")                            \
+    X(".trans_thick_mm", &param_trans_thick_mm, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,\
+      "Transmitted substrate thickness [mm] (0 = zero chromaticity)")                   \
+    X(".trans_aoi_deg", &param_trans_aoi_deg, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,  \
+      "Transmitted substrate incidence angle [deg]")                                    \
+    X(".trans_azim_deg", &param_trans_azim_deg, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,\
+      "Transmitted substrate tilt azimuth [deg]")                                       \
+    X(".trans_wedge_deg", &param_trans_wedge_deg, FPTYPE_FLOAT32, 0,                    \
+      FPFLAG_DEFAULT_INPUT, "Transmitted substrate wedge [deg]")                        \
+    X(".trans_f_num", &param_trans_f_num, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,      \
+      "Transmitted substrate beam f-number (>0 conv, <0 div, 0 coll)")                  \
+    X(".trans_beam_diam_mm", &param_trans_beam_diam_mm, FPTYPE_FLOAT32, 0,              \
+      FPFLAG_DEFAULT_INPUT, "Transmitted substrate collimated beam diameter [mm]")      \
+    X(".trans_ref_lam_um", &param_trans_ref_lam_um, FPTYPE_FLOAT32, 0,                  \
+      FPFLAG_DEFAULT_INPUT, "Transmitted substrate reference wavelength [um]")          \
+    X(".trans_subtract_ref", &param_trans_subtract_ref, FPTYPE_INT32, 0,                \
+      FPFLAG_DEFAULT_INPUT, "1 = pure chromatic WFE; 0 = static + chromatic WFE")
 
 MILK_PARAMS_DEFINE(cacaosim_beamsplit, CACAOSIM_BEAMSPLIT_PARAMS);
 
@@ -291,6 +322,38 @@ static MILK_HOT errno_t beamsplit_compute(const MILK_RUNNABLE *self)
     cacaosim_spec_t fallback_spec;
     cacaosim_spec_star(&fallback_spec, 8.2f, 0.30f, 8.0f, 5778.0f, 0.75f);
 
+    /* Optional transmitted-arm refractive substrate (e.g. NIRWFS v2 5mm FS, SCExAO 7mm FS) */
+    cacaosim_optic_cfg_t tsub_cfg;
+    cacaosim_optic_cfg_defaults(&tsub_cfg);
+    int32_t tsub_pr = cacaosim_optic_parse_preset(param_trans_preset);
+    if (tsub_pr > CACAOSIM_OPTIC_PRESET_CUSTOM)
+    {
+        cacaosim_optic_apply_preset(&tsub_cfg, tsub_pr, 1);
+        tsub_cfg.ref_lam_um   = param_trans_ref_lam_um;
+        tsub_cfg.subtract_ref = param_trans_subtract_ref;
+        tsub_cfg.tput         = 1.0f;
+    }
+    else if (param_trans_thick_mm > 1.0e-5f)
+    {
+        tsub_cfg.enabled      = 1;
+        snprintf(tsub_cfg.mat1, sizeof(tsub_cfg.mat1), "%.31s", param_trans_mat);
+        tsub_cfg.thick1_mm    = param_trans_thick_mm;
+        tsub_cfg.aoi1_deg     = param_trans_aoi_deg;
+        tsub_cfg.azim1_deg    = param_trans_azim_deg;
+        tsub_cfg.wedge1_deg   = param_trans_wedge_deg;
+        tsub_cfg.f_num        = param_trans_f_num;
+        tsub_cfg.beam_diam_mm = param_trans_beam_diam_mm;
+        tsub_cfg.ref_lam_um   = param_trans_ref_lam_um;
+        tsub_cfg.subtract_ref = param_trans_subtract_ref;
+        tsub_cfg.tput         = 1.0f;
+    }
+    else
+    {
+        tsub_cfg.enabled = 0;
+    }
+    cacaosim_optic_ctx_t tsub_ctx;
+    cacaosim_optic_init(&tsub_ctx, &tsub_cfg, 7.95);
+
     MILK_PROCINFO_INIT(self)
     MILK_PROCINFO_LOOPSTART(self)
     {
@@ -393,6 +456,14 @@ static MILK_HOT errno_t beamsplit_compute(const MILK_RUNNABLE *self)
             cacaosim_disp_t disp_t;
             memset(&disp_t, 0, sizeof(disp_t));
             cacaosim_disp_apply_reg(&in_disp, &reg_t, &disp_t);
+            if (tsub_ctx.cfg.enabled)
+            {
+                cacaosim_disp_t disp_t_sub;
+                memset(&disp_t_sub, 0, sizeof(disp_t_sub));
+                cacaosim_optic_step(&tsub_ctx, (in_diam > 0.01f) ? (double) in_diam : 7.95, &disp_t,
+                                    NULL, &disp_t_sub, NULL);
+                disp_t = disp_t_sub;
+            }
             img_trans.md->write = 1;
             for (uint32_t c = 0; c < nlam; c++)
             {

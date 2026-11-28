@@ -562,6 +562,11 @@ void MILK_HOT cacaosim_coro_step_poly_cpu(
         const float  sy_c       = ctx->disp_sy[c];
         const int    has_disp   = (sx_c != 0.0f || sy_c != 0.0f) ? 1 : 0;
         const float  p0_xy      = 0.5f * (float) (nwf - 1u);
+        const float  pfrac      = (ctx->cfg.pup_diam > 1e-4f) ? ctx->cfg.pup_diam : 1.0f;
+        const float  inv_rpup   = 2.0f / ((float) nwf * pfrac);
+        const float *z6_c       = ctx->disp_z_active
+                                      ? &ctx->disp_z[(size_t) c * CACAOSIM_DISP_NZERN]
+                                      : NULL;
         const float  w1         = alpha;
         const float  w0         = 1.0f - w1;
         const float *pm_c       = ctx->has_pup_mask
@@ -572,7 +577,9 @@ void MILK_HOT cacaosim_coro_step_poly_cpu(
         /* Build entrance complex pupil field A * exp(i*2*pi*(OPD+disp)/lam_c) * pup_mask_cplx */
         for (uint32_t iy = 0; iy < nwf; iy++)
         {
-            const float    dy    = has_disp ? (sy_c * ((float) iy - p0_xy)) : 0.0f;
+            const float    yf    = (float) iy - p0_xy;
+            const float    v_pup = yf * inv_rpup;
+            const float    dy    = has_disp ? (sy_c * yf) : 0.0f;
             const uint64_t pbase = (uint64_t) iy * nwf;
             for (uint32_t ix = 0; ix < nwf; ix++)
             {
@@ -585,7 +592,12 @@ void MILK_HOT cacaosim_coro_step_poly_cpu(
                     ep[2u * p + 1u] = 0.0f;
                     continue;
                 }
-                float disp_opd = has_disp ? (sx_c * ((float) ix - p0_xy) + dy) : 0.0f;
+                float xf       = (float) ix - p0_xy;
+                float disp_opd = has_disp ? (sx_c * xf + dy) : 0.0f;
+                if (z6_c != NULL)
+                {
+                    disp_opd += cacaosim_disp_eval_z6_opd(z6_c, xf * inv_rpup, v_pup);
+                }
                 float pr       = 0.0f;
                 float pi       = 0.0f;
                 if (m1 == m0 || w1 <= 0.0f)
@@ -1500,14 +1512,16 @@ void cacaosim_coro_set_disp(
     }
     ctx->in_poly_mode = in_poly_mode;
 
-    if (disp == NULL || !disp->active)
+    if (disp == NULL || (!disp->active && !disp->wfe_active))
     {
-        if (ctx->disp_active)
+        if (ctx->disp_active || ctx->disp_z_active)
         {
             memset(ctx->disp_sx, 0, sizeof(ctx->disp_sx));
             memset(ctx->disp_sy, 0, sizeof(ctx->disp_sy));
-            ctx->disp_active = 0;
-            ctx->disp_gen    = 0ULL;
+            memset(ctx->disp_z, 0, sizeof(ctx->disp_z));
+            ctx->disp_active   = 0;
+            ctx->disp_z_active = 0;
+            ctx->disp_gen      = 0ULL;
             if (ctx->use_cuda)
             {
                 cacaosim_coro_cuda_upload_disp(ctx);
@@ -1517,12 +1531,14 @@ void cacaosim_coro_set_disp(
     }
 
     float diam = (tel_diam_m > 0.01f) ? tel_diam_m : 8.0f;
-    if (!ctx->disp_active || disp->gen != ctx->disp_gen ||
+    if ((!ctx->disp_active && !ctx->disp_z_active) || disp->gen != ctx->disp_gen ||
         fabsf(diam - ctx->disp_tel_diam) > 1e-4f)
     {
         cacaosim_disp_eval_slopes(disp, ctx->lam_um, (uint32_t) ctx->eff_nlam, diam, ctx->cfg.nwf,
                                   ctx->cfg.pup_diam, ctx->disp_sx, ctx->disp_sy);
-        ctx->disp_active   = 1;
+        cacaosim_disp_eval_zernikes(disp, ctx->lam_um, (uint32_t) ctx->eff_nlam, ctx->disp_z);
+        ctx->disp_active   = disp->active ? 1 : 0;
+        ctx->disp_z_active = disp->wfe_active ? 1 : 0;
         ctx->disp_gen      = disp->gen;
         ctx->disp_tel_diam = diam;
         if (ctx->use_cuda)
