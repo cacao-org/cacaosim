@@ -51,7 +51,7 @@
 #include "milk_runnable.h"
 #include "COREMOD_memory/COREMOD_memory.h"
 #include "bench/cacaosim_bench.h"
-#include "bench/cacaosim_bench_view.h"
+#include "view/cacaosim_bench_view.h"
 #include "common/cacaosim_beam.h"
 #include "common/cacaosim_time.h"
 #include "common/cacaosim_wfstat_core.h"

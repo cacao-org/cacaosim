@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 #include "milkcacaosim.h"
-#include "bench/cacaosim_tui_internal.h"
+#include "tui/tui_internal.h"
 #include "validate/test_harness.h"
 
 /**

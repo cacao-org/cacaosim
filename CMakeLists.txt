@@ -75,25 +75,43 @@ set(PHYSICS_SOURCES
     src/fused/cacaosim_htsim_FPS.c
 )
 
-set(BENCH_TUI_SOURCES
+set(BENCH_SOURCES
     src/bench/cacaosim_bench_cfg.c
     src/bench/cacaosim_bench_edit.c
     src/bench/cacaosim_bench_dag.c
     src/bench/cacaosim_bench_plan.c
     src/bench/cacaosim_bench_schema.c
-    src/bench/cacaosim_bench_view.c
-    src/bench/cacaosim_tui_ansi.c
-    src/bench/cacaosim_tui_shm.c
-    src/bench/cacaosim_tui_params.c
-    src/bench/cacaosim_tui_render.c
-    src/bench/cacaosim_tui_views.c
-    src/bench/cacaosim_tui.c
+)
+
+set(VIEW_SOURCES
+    src/view/view_primitives.c
+    src/view/view_tree.c
+    src/view/view_report.c
+)
+
+set(TUI_SOURCES
+    src/tui/tui_term.c
+    src/tui/tui_canvas.c
+    src/tui/tui_shm.c
+    src/tui/tui_params_build.c
+    src/tui/tui_params_fmt.c
+    src/tui/tui_params_set.c
+    src/tui/tui_dag_layout.c
+    src/tui/tui_view_builder.c
+    src/tui/tui_view_schematic.c
+    src/tui/tui_view_tables.c
+    src/tui/tui_view_status.c
+    src/tui/tui_chrome.c
+    src/tui/tui_actions.c
+    src/tui/tui_app.c
 )
 
 set(SOURCEFILES
     ${COMMON_SOURCES}
     ${PHYSICS_SOURCES}
-    ${BENCH_TUI_SOURCES}
+    ${BENCH_SOURCES}
+    ${VIEW_SOURCES}
+    ${TUI_SOURCES}
 )
 
 set(VALIDATE_SOURCES
@@ -147,8 +165,8 @@ set(INCLUDEFILES
     src/fpcam/cacaosim_fpcam_FPS.h
     src/bench/cacaosim_bench.h
     src/bench/cacaosim_bench_schema.h
-    src/bench/cacaosim_bench_view.h
-    src/bench/cacaosim_tui.h
+    src/view/cacaosim_bench_view.h
+    src/tui/cacaosim_tui.h
     src/fused/cacaosim_htsim_FPS.h
 )
 
@@ -231,14 +249,14 @@ if(COMMAND milk_add_runnable_module)
     endif()
     milk_add_fpsexec_stubs(${LIBNAME})
 
-    add_executable(cacaosim-bench-view src/bench/cacaosim_view_main.c)
+    add_executable(cacaosim-bench-view src/view/view_main.c src/view/view_watch.c)
     target_compile_definitions(cacaosim-bench-view PRIVATE MILK_NO_CLI)
     target_compile_options(cacaosim-bench-view PRIVATE ${CACAOSIM_C_OPT_FLAGS})
     target_include_directories(cacaosim-bench-view PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(cacaosim-bench-view PRIVATE ${LIBNAME} milkfps m)
     install(TARGETS cacaosim-bench-view DESTINATION bin)
 
-    add_executable(cacaosim-CTRL src/bench/cacaosim_ctrl_main.c)
+    add_executable(cacaosim-CTRL src/tui/ctrl_main.c)
     target_compile_definitions(cacaosim-CTRL PRIVATE MILK_NO_CLI)
     target_compile_options(cacaosim-CTRL PRIVATE ${CACAOSIM_C_OPT_FLAGS})
     target_include_directories(cacaosim-CTRL PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -503,8 +521,8 @@ int main(int argc, char *argv[])
         install(TARGETS ${target_name} DESTINATION bin)
     endfunction()
 
-    cacaosim_add_standalone_exe(cacaosim-bench-view src/bench/cacaosim_view_main.c)
-    cacaosim_add_standalone_exe(cacaosim-CTRL src/bench/cacaosim_ctrl_main.c)
+    cacaosim_add_standalone_exe(cacaosim-bench-view src/view/view_main.c src/view/view_watch.c)
+    cacaosim_add_standalone_exe(cacaosim-CTRL src/tui/ctrl_main.c)
 
     enable_testing()
 

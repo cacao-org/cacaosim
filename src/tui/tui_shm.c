@@ -47,7 +47,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "bench/cacaosim_tui_internal.h"
+#include "tui/tui_internal.h"
 #include "common/cacaosim_mask.h"
 
 /**

@@ -44,7 +44,7 @@
 #include <unistd.h>
 
 #include "milk_help.h"
-#include "bench/cacaosim_tui.h"
+#include "tui/cacaosim_tui.h"
 #include "common/cacaosim_cli_util.h"
 
 /* Standardized one-line and multi-line descriptions queried by milk_help (-h1 / -h2) */

@@ -47,8 +47,8 @@
 /* Declarative .bench parser/serializer, option schema, schematic viewer, and interactive TUI */
 #include "bench/cacaosim_bench.h"
 #include "bench/cacaosim_bench_schema.h"
-#include "bench/cacaosim_bench_view.h"
-#include "bench/cacaosim_tui.h"
+#include "view/cacaosim_bench_view.h"
+#include "tui/cacaosim_tui.h"
 
 /* Shared infrastructure: [OPD, Amp] beams, CUDA wrappers, detector, masks, PRNG, & pacing */
 #include "common/cacaosim_beam.h"

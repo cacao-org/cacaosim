@@ -42,7 +42,7 @@
 #include <stdint.h>
 
 #include "bench/cacaosim_bench.h"
-#include "bench/cacaosim_bench_view.h"
+#include "view/cacaosim_bench_view.h"
 
 #ifdef __cplusplus
 extern "C" {
