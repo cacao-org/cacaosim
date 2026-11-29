@@ -63,6 +63,7 @@ set(COMMON_SOURCES
     src/common/cacaosim_raster.c
     src/common/cacaosim_font.c
     src/common/cacaosim_video.c
+    src/common/cacaosim_plot.c
 )
 
 set(PHYSICS_SOURCES
@@ -167,6 +168,7 @@ set(INCLUDEFILES
     src/common/cacaosim_term_theme.h
     src/common/cacaosim_cli_util.h
     src/common/cacaosim_raster.h
+    src/common/cacaosim_plot.h
     src/adc/cacaosim_adc.h
     src/adc/cacaosim_adc_FPS.h
     src/optic/cacaosim_optic.h
@@ -201,7 +203,6 @@ set(INCLUDEFILES
 set(SCRIPTS
     scripts/cacaosim-bench
     scripts/cacaosim-ao-report
-    scripts/cacaosim-telemetry-video
 )
 
 set(USE_CUDA_ACCEL OFF)
@@ -308,6 +309,7 @@ if(COMMAND milk_add_runnable_module)
         "cacaosim-CTRL;src/tui/ctrl_main.c"
         "cacaosim-gui-screenshot;src/tools/gui_screenshot_main.c"
         "cacaosim-dm-ripple-video;src/tools/dm_ripple_video.c"
+        "cacaosim-telemetry-video;src/tools/tlm_io.c;src/tools/tlm_panels.c;src/tools/tlm_render.c;src/tools/tlm_main.c"
     )
         list(GET _tool 0 _tname)
         list(SUBLIST _tool 1 -1 _tsrcs)
@@ -584,6 +586,13 @@ int main(int argc, char *argv[])
     cacaosim_add_standalone_exe(cacaosim-CTRL src/tui/ctrl_main.c)
     cacaosim_add_standalone_exe(cacaosim-gui-screenshot src/tools/gui_screenshot_main.c)
     cacaosim_add_standalone_exe(cacaosim-dm-ripple-video src/tools/dm_ripple_video.c)
+    cacaosim_add_standalone_exe(
+        cacaosim-telemetry-video
+        src/tools/tlm_io.c
+        src/tools/tlm_panels.c
+        src/tools/tlm_render.c
+        src/tools/tlm_main.c
+    )
 
     enable_testing()
 
