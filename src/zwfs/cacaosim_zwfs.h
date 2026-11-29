@@ -209,7 +209,7 @@ void cacaosim_zwfs_accum_subframe(
  * @d_beam_amp: Optional device 2D beam amplitude pointer [nwf * nwf] for zero-copy GPU pipelines
  *
  * Role:
- *   Hot-loop optical-bench propagation step consuming a unified `[OPD_um, Amplitude]` beam—such as
+ *   Hot-loop optical-bench propagation step consuming a unified `[OPD_um, Amplitude]` beam--such as
  *   a coronagraphic reflective focal-plane or Lyot-stop LOWFS pickoff (`coro.out_lowfs`) or a
  *   dichroic WFS arm (`beamsplit`).
  *

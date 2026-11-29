@@ -211,8 +211,8 @@ void cacaosim_bench_render(
  * DAG wiring errors inside a high-visibility red/error-themed bordered panel on @fp.
  *
  * Rationale: During interactive editing or --watch live reload, typos in beam names are common.
- * Rendering a structured diagnostic panel—complete with the partially parsed node list and each
- * node's in/out/refl/trans/lowfs beam names—lets the user pinpoint broken beam links immediately
+ * Rendering a structured diagnostic panel--complete with the partially parsed node list and each
+ * node's in/out/refl/trans/lowfs beam names--lets the user pinpoint broken beam links immediately
  * without losing visual layout consistency.
  */
 void cacaosim_bench_render_error(
@@ -233,8 +233,8 @@ void cacaosim_bench_render_error(
  * cacaosim_bench_render_error() (on I/O, syntax, or DAG topology failure).
  *
  * Rationale: Encapsulates the standard CLI and watch-loop sequence into a single stack-allocated,
- * zero-heap, zero-FFT call (< 1 ms) that always produces visual feedback on @fp—even when the
- * input file is missing or contains invalid beam wiring—while returning a crisp exit status code.
+ * zero-heap, zero-FFT call (< 1 ms) that always produces visual feedback on @fp--even when the
+ * input file is missing or contains invalid beam wiring--while returning a crisp exit status code.
  *
  * Return: 0 if a valid .bench optical topology was rendered, -1 if @path/@fp is NULL or an error
  *         diagnostic panel was rendered.

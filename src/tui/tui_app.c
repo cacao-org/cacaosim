@@ -14,9 +14,10 @@
  *     1. Undo/Redo Snapshot Ring (`push_undo()`, `do_undo()`, `do_redo()`): 24-deep value-snapshot
  *        history of complete bench configurations and cursor selections.
  *     2. External File Persistence, Hot-Reload & `$EDITOR` Round-Trip (`save_current_file()`,
- *        `trigger_save()`, `trigger_external_editor()`, `cs_tui_stat_mtime_ns()`): Saves/loads `.bench`
- *        files, watches nanosecond `st_mtim` on unmodified files for live reload, and cleanly
- *        suspends/restores raw alternate-screen TTY mode around `$VISUAL` / `$EDITOR` subprocesses.
+ *        `trigger_save()`, `trigger_external_editor()`, `cs_tui_stat_mtime_ns()`): Saves/loads
+ *        `.bench` files, watches nanosecond `st_mtim` on unmodified files for live reload, and
+ *        cleanly suspends/restores raw alternate-screen TTY mode around `$VISUAL` / `$EDITOR`
+ *        subprocesses.
  *     3. Topological Arranger & Parameter Mutation Actions (`action_*()`, `start_param_edit()`):
  *        Executes smart optical splicing, cloning, deletion with beam bridging, upstream/downstream
  *        reordering, arm swapping, trial-validated beam rewiring, and inline parameter editing.

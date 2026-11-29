@@ -39,7 +39,9 @@ static const double k_egner_measured_mas[4] = {
     317.5423, 15.9328, -2.6620, -1.8637
 };
 
-/* Built-in verified Ohara/Schott Sellmeier fallback table (matches OpticsMaterials optmat_solids) */
+/*
+ * Built-in verified Ohara/Schott Sellmeier fallback table (matches OpticsMaterials optmat_solids)
+ */
 typedef struct
 {
     const char *name;
@@ -446,7 +448,9 @@ static void trace_snell_doublet_pair(
                      &ky, &kz);
     snell_refract_3d(kx, ky, kz, -sin(a1) * u2x, -sin(a1) * u2y, cos(a1), n1, 1.0, &kx, &ky, &kz);
 
-    /* Project collimated-beam exit direction back onto sky angle (divided by pupil magnification) */
+    /*
+     * Project collimated-beam exit direction back onto sky angle (divided by pupil magnification)
+     */
     *tx_rad = atan2(kx, kz) / mag;
     *ty_rad = atan2(ky, kz) / mag;
 }
@@ -661,7 +665,8 @@ void cacaosim_adc_solve_lut(
 
         /*
          * Evaluate max-dispersion curve D_max(lam) along +Y (pa=0, psi=90 => th1=0, th2=0).
-         * Optimal sin(psi) minimizes sum_b sum_i w_i * ((atm_i - mean_atm_b) - sin(psi)*(d_i - mean_d_b))^2
+         * Optimal sin(psi) minimizes
+         *   sum_b sum_i w_i * ((atm_i - mean_atm_b) - sin(psi) * (d_i - mean_d_b))^2
          * across each band b (matching Egner 2009 on-axis spot-size RMS minimization).
          */
         for (int b = 0; b < nbands; b++)

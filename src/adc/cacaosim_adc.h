@@ -52,7 +52,8 @@ typedef enum
 {
     CACAOSIM_ADC_PRESET_AO188         = 0, /**< Calibrated AO188 measured prisms (Egner Table 11) */
     CACAOSIM_ADC_PRESET_AO188_NOMINAL = 1, /**< Calibrated AO188 nominal design (Egner Table 10) */
-    CACAOSIM_ADC_PRESET_SNELL_DOUBLET = 2, /**< Exact 3D vector Snell 6-interface cemented doublet */
+    CACAOSIM_ADC_PRESET_SNELL_DOUBLET = 2, /**< Exact 3D vector Snell 6-interface cemented
+                                                doublet */
     CACAOSIM_ADC_PRESET_AO188_ZEMAX   = 3  /**< Exact AO188 Zemax S-LAH60/S-BAH27 3D Snell trace */
 } cacaosim_adc_preset_t;
 

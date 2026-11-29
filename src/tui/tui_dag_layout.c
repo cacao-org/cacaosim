@@ -495,9 +495,9 @@ static int dc_draw_tap_sensor(
     int                        sel  = (d->app->sel_item == node_idx + 1);
     cs_tui_rgb_t               bg   = sel ? d->pal->bg_selected : d->pal->bg_panel;
     cs_tui_rgb_t               acc  = cs_tui_node_color(nd, d->pal);
-    const char                *conn = is_last
-                                          ? (d->app->scr.ascii_only ? "`>" : "\xe2\x95\xb0\xe2\x96\xb6")
-                                          : (d->app->scr.ascii_only ? "|>" : "\xe2\x94\x9c\xe2\x96\xb6");
+    const char                *conn =
+        is_last ? (d->app->scr.ascii_only ? "`>" : "\xe2\x95\xb0\xe2\x96\xb6")
+                : (d->app->scr.ascii_only ? "|>" : "\xe2\x94\x9c\xe2\x96\xb6");
     char                       spec[32], fstr[20];
     cs_tui_node_short_spec(&d->app->cfg, nd, d->app->scr.ascii_only, spec, sizeof(spec));
     const cacaosim_bench_node_t *an = cs_tui_find_analyzed_node(d->app, nd->id);
@@ -611,8 +611,8 @@ static int dc_draw_tap_sensor(
     if (sy >= d->vy && sy < d->vy + d->vh && x1 > x0)
     {
         char tip[96];
-        snprintf(tip, sizeof(tip), "Click to inspect [%s.%s] (tap on %s -> %s)", cs_tui_node_badge(nd),
-                 nd->id, nd->in_beam, nd->out_cam);
+        snprintf(tip, sizeof(tip), "Click to inspect [%s.%s] (tap on %s -> %s)",
+                 cs_tui_node_badge(nd), nd->id, nd->in_beam, nd->out_cam);
         cs_tui_add_hit(d->app, CS_HIT_SCHEM_NODE, node_idx + 1, x0, sy, x1 - x0, 1, tip);
     }
     return total_w;
@@ -697,8 +697,8 @@ static void dc_layout_band(
         int                        pleaf = is_leaf_sensor_kind(pnd->kind);
         char                       pspec[40], ptip[96];
         cs_tui_node_short_spec(&d->app->cfg, pnd, d->app->scr.ascii_only, pspec, sizeof(pspec));
-        snprintf(ptip, sizeof(ptip), "Click to inspect [%s.%s] (in=%s)", cs_tui_node_badge(pnd), pnd->id,
-                 pnd->in_beam);
+        snprintf(ptip, sizeof(ptip), "Click to inspect [%s.%s] (in=%s)",
+                 cs_tui_node_badge(pnd), pnd->id, pnd->in_beam);
 
         /* Record secondary consumers (side-tap monitors or extra fan-out branches) */
         if (n_cons > 1 && in_arrow_x >= 0)
@@ -746,8 +746,8 @@ static void dc_layout_band(
         }
 
         d->visited[pidx] = 1u;
-        int bw = dc_draw_node_chip(d, cur_x, cur_y, pidx + 1, cs_tui_node_badge(pnd), pnd->id, pspec,
-                                   cs_tui_node_color(pnd, d->pal), ptip);
+        int bw = dc_draw_node_chip(d, cur_x, cur_y, pidx + 1, cs_tui_node_badge(pnd), pnd->id,
+                                   pspec, cs_tui_node_color(pnd, d->pal), ptip);
         int nx = cur_x + bw;
         nodes_on_band++;
 
@@ -828,7 +828,8 @@ static void dc_layout_band(
         if (nodes_on_band >= 1 && (nx + 3 + nneed > d->wrap_w))
         {
             /* Viewport-aware stage fold: mark compact exit stub and queue left-aligned band */
-            const char *fstub = d->app->scr.ascii_only ? "->v" : "\xe2\x94\x80\xe2\x96\xb6\xe2\x86\xb4";
+            const char *fstub =
+                d->app->scr.ascii_only ? "->v" : "\xe2\x94\x80\xe2\x96\xb6\xe2\x86\xb4";
             dc_put(d, nx, cur_y + 1, fstub, d->pal->fg_accent, d->pal->bg_panel, CS_ATTR_BOLD);
             int fw  = 3;
             int rem = d->wrap_w - (nx + 4);
@@ -876,7 +877,8 @@ static void dc_layout_band(
                 const cacaosim_node_cfg_t *tnd = &d->app->cfg.nodes[local[t].tap_idx];
                 char                       tsp[32];
                 cs_tui_node_short_spec(&d->app->cfg, tnd, d->app->scr.ascii_only, tsp, sizeof(tsp));
-                int tw = 2 + cacaosim_term_utf8_cols(cs_tui_node_badge(tnd)) + 1 + cacaosim_term_utf8_cols(tnd->id) + 1 +
+                int tw = 2 + cacaosim_term_utf8_cols(cs_tui_node_badge(tnd)) + 1 +
+                         cacaosim_term_utf8_cols(tnd->id) + 1 +
                          cacaosim_term_utf8_cols(tsp) + 8;
                 if (tw > max_tw)
                 {
@@ -1131,7 +1133,8 @@ static void dc_run_layout(dag_draw_t *d)
             {
                 break;
             }
-            dc_draw_node_chip(d, ux, uy, (int) i + 1, cs_tui_node_badge(nd), nd->id, sub, d->pal->fg_error,
+            dc_draw_node_chip(d, ux, uy, (int) i + 1, cs_tui_node_badge(nd), nd->id, sub,
+                              d->pal->fg_error,
                               "Unwired optical element -- press 'w' to connect");
             ux += ubw + 2;
         }

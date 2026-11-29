@@ -36,7 +36,7 @@
  *     floors, and post-Lyot dark-hole digging accurately.
  *   - Dual Strehl + Parseval Photometric Normalization:
  *     Optical intensities are normalized by `(sum A_pup)^2` (`1 / sqrt(pup_sum_amp)` per 1D MFT
- *     matrix), so an unaberrated clear entrance pupil yields peak intensity `1.0` — making every
+ *     matrix), so an unaberrated clear entrance pupil yields peak intensity `1.0` -- making every
  *     internal exposure pixel a direct optical Strehl ratio `[0..1]`. At detector readout,
  *     `inf_flux_norm` (computed via Parseval's theorem over the infinite focal plane) converts
  *     Strehl intensity into physical photo-electrons such that `flux_ph` equals total clear-pupil

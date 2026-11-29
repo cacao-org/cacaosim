@@ -61,8 +61,8 @@ void cs_tui_push_undo(cs_tui_app_t *app)
  *
  * Role:
  *   Restores the preceding `cacaosim_bench_cfg_t` and `sel_item` from `app->undo`, stashing the
- *   live tip state at `snaps[u->count]` when undoing from the newest state so `cs_tui_do_redo()` can
- *   recover it.
+ *   live tip state at `snaps[u->count]` when undoing from the newest state so
+ *   `cs_tui_do_redo()` can recover it.
  *
  * Rationale:
  *   Stashing the live tip lazily on the first `u` press avoids keeping a duplicate copy of the
@@ -100,9 +100,9 @@ void cs_tui_do_undo(cs_tui_app_t *app)
  *   `sel_item`, marking both disk state and optical analysis dirty.
  *
  * Rationale:
- *   Complements `cs_tui_do_undo()` so operators experimenting with alternative optical layouts or WFS
- *   samplings can toggle back and forth (`u` / `Ctrl+R`) while comparing flux and pixel-scale
- *   readouts in real time.
+ *   Complements `cs_tui_do_undo()` so operators experimenting with alternative optical layouts
+ *   or WFS samplings can toggle back and forth (`u` / `Ctrl+R`) while comparing flux and
+ *   pixel-scale readouts in real time.
  */
 void cs_tui_do_redo(cs_tui_app_t *app)
 {
@@ -184,7 +184,8 @@ void cs_tui_trigger_save(cs_tui_app_t *app, int save_as)
 }
 
 /**
- * cs_tui_trigger_external_editor() - Hand off the `.bench` file to `$VISUAL` / `$EDITOR` and reload it
+ * cs_tui_trigger_external_editor() - Hand off the `.bench` file to `$VISUAL` / `$EDITOR` and
+ *   reload it
  * @app:    Master TUI application state (non-NULL)
  * @tty_fd: In/out pointer to the active controlling TTY file descriptor (reopened on return)
  *
@@ -330,7 +331,8 @@ void cs_tui_action_commit_add(cs_tui_app_t *app, int choice)
 }
 
 /**
- * cs_tui_action_clone_selected() - Duplicate the currently selected optical element with fresh IDs/streams
+ * cs_tui_action_clone_selected() - Duplicate the currently selected optical element with fresh
+ *   IDs/streams
  * @app: Master TUI application state (non-NULL)
  *
  * Role:
@@ -362,7 +364,8 @@ void cs_tui_action_clone_selected(cs_tui_app_t *app)
 }
 
 /**
- * cs_tui_action_delete_selected() - Remove the selected element and heal upstream/downstream beam links
+ * cs_tui_action_delete_selected() - Remove the selected element and heal upstream/downstream
+ *   beam links
  * @app: Master TUI application state (non-NULL)
  *
  * Role:
@@ -414,9 +417,9 @@ void cs_tui_action_delete_selected(cs_tui_app_t *app)
  *   only when a valid move actually occurred (`nidx >= 0`).
  *
  * Rationale:
- *   Holding a temporary `before` copy so `cs_tui_push_undo()` is recorded only when `nidx >= 0` prevents
- *   no-op boundary presses (e.g., pressing `Shift+Up` on the very first element) from polluting
- *   the 24-step undo ring with duplicate snapshots.
+ *   Holding a temporary `before` copy so `cs_tui_push_undo()` is recorded only when `nidx >= 0`
+ *   prevents no-op boundary presses (e.g., pressing `Shift+Up` on the very first element) from
+ *   polluting the 24-step undo ring with duplicate snapshots.
  */
 void cs_tui_action_move_selected(cs_tui_app_t *app, int dir)
 {
@@ -480,7 +483,8 @@ void cs_tui_action_swap_arms(cs_tui_app_t *app)
 }
 
 /**
- * cs_tui_action_open_wire_modal() - Open the `WIRE UPSTREAM OPTICAL BEAM` picker for the selected node
+ * cs_tui_action_open_wire_modal() - Open the `WIRE UPSTREAM OPTICAL BEAM` picker for the selected
+ *   node
  * @app: Master TUI application state (non-NULL)
  *
  * Role:
@@ -562,7 +566,8 @@ void cs_tui_start_param_edit(cs_tui_app_t *app)
 /* ── Modal & Keyboard / Mouse Event Dispatch ──────────────────────────────── */
 
 /**
- * cs_tui_handle_modal_event() - Process keyboard and synthesized modal input while a popup is active
+ * cs_tui_handle_modal_event() - Process keyboard and synthesized modal input while a popup is
+ *   active
  * @app: Master TUI application state with `app->modal != CS_MODAL_NONE` (non-NULL)
  * @ev:  Decoded keyboard, paste, or right-click dismiss event (non-NULL)
  *
@@ -864,7 +869,8 @@ void cs_tui_handle_modal_event(cs_tui_app_t *app, const cs_input_ev_t *ev)
 }
 
 /**
- * cs_tui_handle_mouse_event() - Dispatch SGR 1006 mouse motion, wheel scroll, drag, and click events
+ * cs_tui_handle_mouse_event() - Dispatch SGR 1006 mouse motion, wheel scroll, drag, and click
+ *   events
  * @app: Master TUI application state containing the latest frame's `app->hits[]` table (non-NULL)
  * @ev:  Decoded mouse event with 0-based `(mx, my)` cell coordinates and `mbtn` / `mrelease`
  *

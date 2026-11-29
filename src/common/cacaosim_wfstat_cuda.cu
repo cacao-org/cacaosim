@@ -411,7 +411,8 @@ extern "C" int cacaosim_wfstat_gpu_set_ctrl_basis(
               cudaMalloc((void **) &g->d_act_idx, act_pix * sizeof(uint32_t)) == cudaSuccess &&
               cudaMalloc((void **) &g->d_act_sw, act_pix * sizeof(float)) == cudaSuccess &&
               cudaMalloc((void **) &g->d_ctrl_q, act_pix * n_tot * sizeof(float)) == cudaSuccess &&
-              cudaMalloc((void **) &g->d_ctrl_v, act_pix * g->nloc * sizeof(float)) == cudaSuccess &&
+              cudaMalloc((void **) &g->d_ctrl_v, act_pix * g->nloc * sizeof(float)) ==
+                  cudaSuccess &&
               cudaMalloc((void **) &g->d_ctrl_c, (uint64_t) n_tot * g->nloc * sizeof(float)) ==
                   cudaSuccess &&
               cudaMalloc((void **) &g->d_acc_ctrl, 4 * g->nloc * sizeof(double)) == cudaSuccess);

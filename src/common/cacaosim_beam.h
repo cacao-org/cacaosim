@@ -27,7 +27,7 @@
  *      spanning visible (`0.40 um`) through K-band (`2.40 um`, `dlambda = 0.0625 um` per bin).
  *      Propagating per-bin photon arrival rates `[photons/s]` in SHM keywords lets beamsplitters
  *      and camera filters compute exact radiometric flux and flux-weighted effective wavelength
- *      (`eff_lambda`) algebraically in microseconds—without running 32 optical FFTs per element—
+ *      (`eff_lambda`) algebraically in microseconds--without running 32 optical FFTs per element--
  *      and lets offline `.bench` tools audit photon budgets instantaneously.
  *   3. Fixed-slot `O(1)` SHM keyword layout: Reserving deterministic keyword indices `kw[0..35]`
  *      for monochromatic/spectral metadata and `kw[36..38]` for polychromatic channel bounds

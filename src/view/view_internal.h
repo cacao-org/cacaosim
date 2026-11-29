@@ -40,7 +40,7 @@ typedef struct
     char                shm_dir[512];
 } view_env_t;
 
-/* ── Primitives & Badges (`view_primitives.c`) ────────────────────────────── */
+/* -- Primitives & Badges (`view_primitives.c`) ------------------------------ */
 int resolve_color_level(const cacaosim_view_opts_t *opts, FILE *fp);
 int resolve_ascii_mode(const cacaosim_view_opts_t *opts);
 int resolve_panel_width(const cacaosim_view_opts_t *opts, FILE *fp);
@@ -75,7 +75,7 @@ int         sb_mask_spec_tag(sbuf_t *sb, const view_env_t *ev, const char *tag,
                              const char *spec, int is_phase);
 const char *coro_mode_label(int mode);
 
-/* ── Optical Path Schematic Tree (`view_tree.c`) ──────────────────────────── */
+/* -- Optical Path Schematic Tree (`view_tree.c`) ---------------------------- */
 void render_beam_subtree(
     const view_env_t           *ev,
     const cacaosim_bench_ctx_t *ctx,
@@ -86,7 +86,7 @@ void render_beam_subtree(
     uint8_t                    *visited_beam,
     int                         depth);
 
-/* ── Watch & Starter Template (`view_watch.c`) ────────────────────────────── */
+/* -- Watch & Starter Template (`view_watch.c`) ------------------------------ */
 int  view_write_starter_template(const char *dest_path);
 void view_run_watch_or_tui(
     const char           *bench_path,

@@ -17,7 +17,7 @@
 #include "common/cacaosim_term_theme.h"
 #include "tui/cacaosim_tui.h"
 
-/* ── Cell Attributes & RGB Palettes ───────────────────────────────────────── */
+/* -- Cell Attributes & RGB Palettes ----------------------------------------- */
 
 /** @name Cell SGR Text Attribute Bitflags (`cs_cell_t.attrs`)
  *  Bitmask flags mapped to ECMA-48 Select Graphic Rendition codes (`1`, `2`, `4`, `7`).
@@ -73,7 +73,7 @@ typedef struct
     double     tx_kbps;      /**< Measured terminal output throughput [KiB/s] */
 } cs_screen_t;
 
-/* ── Keyboard & Mouse Input Codes ─────────────────────────────────────────── */
+/* -- Keyboard & Mouse Input Codes ------------------------------------------- */
 
 /**
  * @brief Normalized virtual key and terminal event codes stored in `cs_input_ev_t.key`.
@@ -148,7 +148,7 @@ typedef struct
     char paste[256]; /**< Sanitized printable text captured from bracketed paste (`CS_KEY_PASTE`) */
 } cs_input_ev_t;
 
-/* ── Hit-Testing & Interactive Regions ────────────────────────────────────── */
+/* -- Hit-Testing & Interactive Regions -------------------------------------- */
 
 /** Maximum number of interactive mouse hit-test rectangles registered in a single frame. */
 #define CS_MAX_HITS 256

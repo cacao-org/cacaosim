@@ -13,8 +13,8 @@
  *   fpsexec wrapper include this header to register the runnable with the milk framework.
  *
  * Design Rationale & Motivation:
- *   Keeping this interface header minimal—depending solely on milk_runnable.h without leaking
- *   internal DAG, FFTW3f, cuFFT, or ImageStreamIO implementation headers—enforces strict
+ *   Keeping this interface header minimal--depending solely on milk_runnable.h without leaking
+ *   internal DAG, FFTW3f, cuFFT, or ImageStreamIO implementation headers--enforces strict
  *   milk_module_example encapsulation, avoids direct CLIcore.h coupling, and minimizes rebuild
  *   fan-out across the plugin.
  */

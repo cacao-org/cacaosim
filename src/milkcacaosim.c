@@ -11,9 +11,11 @@
  *   runnable dispatch table for `libmilkcacaosim.so` when loaded into the `milk` framework
  *   (`feat/bash-engine` architecture) and `cacao` real-time control environments.
  *
- *   Exposes all 12 `cacaosim` compute units under the `"cacaosim"` namespace:
+ *   Exposes all 14 `cacaosim` compute units under the `"cacaosim"` namespace:
  *     - `cacaosim.mkpupil`   : Anti-aliased telescope pupil & static NCPA generator
  *     - `cacaosim.mkbeam`    : Optical `[OPD, Amp]` beam + 32-bin stellar spectrum synthesizer
+ *     - `cacaosim.adc`       : Atmospheric dispersion compensator (prism pair / LUT / manual)
+ *     - `cacaosim.optic`     : Transmissive dispersive optical element (HWP, BS, window, wedge)
  *     - `cacaosim.wfe`       : Inline static wavefront error optical element in OPD `[meter]`
  *     - `cacaosim.dmsim`     : Zonal DM / 2-axis TTM hardware simulator & in-line beam corrector
  *     - `cacaosim.beamsplit` : Gray & dichroic beamsplitter with per-arm NCPA, masks, & reg
@@ -31,7 +33,7 @@
  *   the interactive CLI parser:
  *     1. Dual deployment without code duplication: Each `MILK_RUNNABLE` descriptor registered here
  *        is also compiled via `EXPORT_FPSEXEC` into a standalone `milk-fpsexec-cacaosim-*` daemon
- *        binary that links zero `CLIcore` symbols, while `milkcacaosim.c` bundles all 11 units
+ *        binary that links zero `CLIcore` symbols, while `milkcacaosim.c` bundles all 14 units
  *        into a single shared object (`libmilkcacaosim.so`) for unified `milk` discovery.
  *     2. Topological ordering: The `runnables[]` array is ordered along the physical optical train
  *        (aperture/source generation -> inline wavefront perturbation/correction -> spectral/coro

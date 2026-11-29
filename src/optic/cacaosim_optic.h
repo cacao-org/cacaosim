@@ -31,15 +31,24 @@ extern "C" {
 /** Built-in Subaru AO188 / LTAO / NIRWFS v2 / SCExAO transmissive optical prescriptions */
 typedef enum
 {
-    CACAOSIM_OPTIC_PRESET_CUSTOM            = 0, /**< User-defined slab parameters */
-    CACAOSIM_OPTIC_PRESET_AO188_HWP         = 1, /**< AO188 HWP: 1.653mm Quartz + 1.291mm MgF2 f/13.6 */
-    CACAOSIM_OPTIC_PRESET_AO188_BS_SCEXAO   = 2, /**< AO188 BS1 SCExAO: 3.0mm SiO2 @45 deg f/13.92 */
-    CACAOSIM_OPTIC_PRESET_AO188_BS_IRCS     = 3, /**< AO188 BS1 IRCS: 20.43mm CaF2 @45.007 w=0.197 */
-    CACAOSIM_OPTIC_PRESET_AO188_BS_LTAO     = 4, /**< AO188 BS1 LTAO: 20.0mm SiO2 @45 deg f/13.92 */
-    CACAOSIM_OPTIC_PRESET_LTAO_PICKOFF_COMP = 5, /**< LTAO 589nm pickoff 10.16 FS + 11 BaF2 @90deg */
-    CACAOSIM_OPTIC_PRESET_NIRWFS_V2         = 6, /**< NIRWFS v2 pickoff: 5.0mm SiO2 @12 deg f/-13.92 */
-    CACAOSIM_OPTIC_PRESET_SCEXAO_DM_WINDOW  = 7, /**< SCExAO 2kDM window: 12mm SiO2 2-pass coll 18mm */
-    CACAOSIM_OPTIC_PRESET_SCEXAO_VIS_IR     = 8  /**< SCExAO VIS/IR dichro: 7mm SiO2 @45 coll 18mm */
+    /** User-defined slab parameters */
+    CACAOSIM_OPTIC_PRESET_CUSTOM            = 0,
+    /** AO188 HWP: 1.653mm Quartz + 1.291mm MgF2 f/13.6 */
+    CACAOSIM_OPTIC_PRESET_AO188_HWP         = 1,
+    /** AO188 BS1 SCExAO: 3.0mm SiO2 @45 deg f/13.92 */
+    CACAOSIM_OPTIC_PRESET_AO188_BS_SCEXAO   = 2,
+    /** AO188 BS1 IRCS: 20.43mm CaF2 @45.007 w=0.197 */
+    CACAOSIM_OPTIC_PRESET_AO188_BS_IRCS     = 3,
+    /** AO188 BS1 LTAO: 20.0mm SiO2 @45 deg f/13.92 */
+    CACAOSIM_OPTIC_PRESET_AO188_BS_LTAO     = 4,
+    /** LTAO 589nm pickoff 10.16 FS + 11 BaF2 @90deg */
+    CACAOSIM_OPTIC_PRESET_LTAO_PICKOFF_COMP = 5,
+    /** NIRWFS v2 pickoff: 5.0mm SiO2 @12 deg f/-13.92 */
+    CACAOSIM_OPTIC_PRESET_NIRWFS_V2         = 6,
+    /** SCExAO 2kDM window: 12mm SiO2 2-pass coll 18mm */
+    CACAOSIM_OPTIC_PRESET_SCEXAO_DM_WINDOW  = 7,
+    /** SCExAO VIS/IR dichro: 7mm SiO2 @45 coll 18mm */
+    CACAOSIM_OPTIC_PRESET_SCEXAO_VIS_IR     = 8
 } cacaosim_optic_preset_t;
 
 /**
@@ -51,7 +60,8 @@ typedef struct
     int32_t preset;          /**< cacaosim_optic_preset_t (default: CUSTOM) */
 
     /* Primary slab (#1) */
-    char    mat1[32];        /**< Glass/crystal name ("SiO2", "Quartz", "MgF2", "CaF2", "BaF2"...) */
+    char    mat1[32];        /**< Glass/crystal name ("SiO2", "Quartz", "MgF2", "CaF2",
+                                  "BaF2"...) */
     float   thick1_mm;       /**< Center thickness along front normal [mm] (0 = disabled) */
     float   aoi1_deg;        /**< Incidence angle of chief ray on front surface [deg] */
     float   azim1_deg;       /**< Tilt azimuth in pupil plane [deg] (0 = +X, 90 = +Y) */

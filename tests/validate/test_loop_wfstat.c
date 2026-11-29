@@ -412,7 +412,8 @@ void test_wfstat_cpu_gpu_parity(void)
     snprintf(det, sizeof(det), "clip_n=%u/%u (expect %u), max |dclip| = %.2e nm", wg.clip_n,
              wc.clip_n, clip_len, max_abs_clip);
     check_cond(wc.clip_n == clip_len && wg.clip_n == clip_len && max_abs_clip < 1e-3 &&
-                   wg.clip_frame[0] == clip_s0 && wg.clip_frame[clip_len - 1] == clip_s0 + clip_len - 1,
+                   wg.clip_frame[0] == clip_s0 &&
+                   wg.clip_frame[clip_len - 1] == clip_s0 + clip_len - 1,
                "wfstat contiguous short-timescale clip GPU/CPU parity", det);
 
     double max_abs_full = 0.0;
@@ -591,7 +592,8 @@ void test_wfstat_cpu_gpu_parity(void)
                 max_parseval = fmax(max_parseval, fabs(sum2 - tot2) / fmax(tot2, 1e-9));
             }
         }
-        snprintf(det, sizeof(det), "max rel CPU/GPU = %.2e, Parseval = %.2e, stg1_in=%.1f < fin_in=%.1f",
+        snprintf(det, sizeof(det),
+                 "max rel CPU/GPU = %.2e, Parseval = %.2e, stg1_in=%.1f < fin_in=%.1f",
                  max_rel_ctrl, max_parseval, wcc.sum_in_rms[1] / nframes,
                  wcc.sum_in_rms[2] / nframes);
         check_cond(rb_c == 0 && rb_g == 0 && max_rel_ctrl < 1e-4 && max_parseval < 1e-4,

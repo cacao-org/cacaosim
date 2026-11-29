@@ -422,8 +422,9 @@ static MILK_HOT errno_t beamsplit_compute(const MILK_RUNNABLE *self)
             for (uint32_t c = 0; c < nlam; c++)
             {
                 uint64_t off = (uint64_t) c * 2u * npix;
-                cacaosim_beam_relay_cpu(in_opd + off, (in_amp != NULL) ? (in_opd + off + npix) : NULL,
-                                        nr, pr, &reg_r, nwf, img_refl.im->array.F + off,
+                cacaosim_beam_relay_cpu(in_opd + off,
+                                        (in_amp != NULL) ? (in_opd + off + npix) : NULL, nr, pr,
+                                        &reg_r, nwf, img_refl.im->array.F + off,
                                         img_refl.im->array.F + off + npix);
             }
             cacaosim_beam_shm_write_spec(img_refl.im, &spec_r);
@@ -468,8 +469,9 @@ static MILK_HOT errno_t beamsplit_compute(const MILK_RUNNABLE *self)
             for (uint32_t c = 0; c < nlam; c++)
             {
                 uint64_t off = (uint64_t) c * 2u * npix;
-                cacaosim_beam_relay_cpu(in_opd + off, (in_amp != NULL) ? (in_opd + off + npix) : NULL,
-                                        nt, pt, &reg_t, nwf, img_trans.im->array.F + off,
+                cacaosim_beam_relay_cpu(in_opd + off,
+                                        (in_amp != NULL) ? (in_opd + off + npix) : NULL, nt, pt,
+                                        &reg_t, nwf, img_trans.im->array.F + off,
                                         img_trans.im->array.F + off + npix);
             }
             cacaosim_beam_shm_write_spec(img_trans.im, &spec_t);

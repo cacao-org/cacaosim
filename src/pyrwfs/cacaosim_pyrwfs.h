@@ -135,8 +135,10 @@ typedef struct
     float                 chan_w[CACAOSIM_MAX_LAMBDA];         /**< Normalized channel weights */
     float                 k_rad[CACAOSIM_MAX_LAMBDA];          /**< 2*pi / lam_um[c] [rad/um] */
     float                 chan_flat_norm[CACAOSIM_MAX_LAMBDA]; /**< Per-channel flat intensity */
-    int32_t               disp_active;                         /**< 1 if chromatic disp/WFE active */
-    int32_t               disp_z_active;                       /**< 1 if chromatic Zernikes active */
+    int32_t               disp_active;                         /**< 1 if chromatic disp/WFE
+                                                                *   active */
+    int32_t               disp_z_active;                       /**< 1 if chromatic Zernikes
+                                                                *   active */
     uint64_t              disp_gen;                            /**< Cached dispersion gen */
     float                 disp_tel_diam;                       /**< Cached tel_diam_m [m] */
     int32_t               in_poly_mode;                        /**< cacaosim_beam_poly_mode_t */

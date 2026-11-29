@@ -8,9 +8,9 @@
  *
  * Architectural Role:
  *   Provides a unified cold-path optical mask cube abstraction (`cacaosim_mask_cube_t`) and I/O
- *   layer shared across `cacaosim` optical modules—most notably custom pupil apodizers, focal-plane
- *   masks (`custom_mft`, `custom_fft`), and Lyot stops in `cacaosim.coro`, as well as external
- *   pupil/WFE/DM static map loaders and test/export utilities.
+ *   layer shared across `cacaosim` optical modules--most notably custom pupil apodizers,
+ *   focal-plane masks (`custom_mft`, `custom_fft`), and Lyot stops in `cacaosim.coro`, as well
+ *   as external pupil/WFE/DM static map loaders and test/export utilities.
  *
  * Design Rationale & Motivation:
  *   1. Unified 2D/3D representation (`nz >= 1`): Modeling a 2D achromatic mask (`[nx, ny]`) as a

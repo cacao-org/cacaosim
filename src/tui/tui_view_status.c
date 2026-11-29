@@ -271,8 +271,9 @@ void cs_render_view_source(cs_tui_app_t *app, int x, int y, int w, int h)
         bx += cs_tui_draw_btn(app, bx, y, "[s:Save]", CS_HIT_ACT_SAVE, 0, pal->fg_active,
                        pal->bg_panel_alt, "Save formatted .bench configuration to disk [s]") +
               1;
-        cs_tui_draw_btn(app, bx, y, "[e:$EDITOR]", CS_HIT_ACT_EDITOR, 0, pal->fg_accent, pal->bg_panel_alt,
-                 "Save and edit .bench text directly in $VISUAL / $EDITOR [e]");
+        cs_tui_draw_btn(app, bx, y, "[e:$EDITOR]", CS_HIT_ACT_EDITOR, 0, pal->fg_accent,
+                        pal->bg_panel_alt,
+                        "Save and edit .bench text directly in $VISUAL / $EDITOR [e]");
     }
 
     int need = cacaosim_bench_format_str(&app->cfg, NULL, 0u);

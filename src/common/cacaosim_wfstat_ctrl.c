@@ -158,7 +158,8 @@ static int orthonormalize_cols_d(
     return 0;
 }
 
-/* Load a 3D float32 CMmodesDM SHM stream and propagate onto active pupil pixels via 16-tap stencil */
+/* Load a 3D float32 CMmodesDM SHM stream and propagate onto active pupil pixels via 16-tap
+ * stencil */
 static double *gather_dm_modes_d(
     const cacaosim_wfstat_t *ws,
     const char              *cm_stream,

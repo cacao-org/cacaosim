@@ -179,7 +179,8 @@ void cs_tui_fmt_hz(float hz, char *out, size_t cap)
 }
 
 /**
- * cs_tui_node_short_spec() - Format a compact one-line hardware specification subtitle for an optical node
+ * cs_tui_node_short_spec() - Format a compact one-line hardware specification subtitle for an
+ *   optical node
  * @cfg:        Parent bench configuration supplying fallback `master_hz` (non-NULL)
  * @nd:         Optical element configuration to summarize (non-NULL)
  * @ascii_only: Non-zero to restrict glyphs to 7-bit ASCII ("+/-", "d"); 0 for UTF-8 ("±", "°")
@@ -554,7 +555,8 @@ void cs_tui_compute_scales(
 }
 
 /**
- * cs_tui_find_analyzed_node() - Look up a node's precomputed zero-FFT telemetry record by section ID
+ * cs_tui_find_analyzed_node() - Look up a node's precomputed zero-FFT telemetry record by
+ *   section ID
  * @app:     Master TUI application state holding `app->ctx` (non-NULL)
  * @node_id: Node identifier string to match (nullable)
  *
@@ -589,7 +591,8 @@ const cacaosim_bench_node_t *cs_tui_find_analyzed_node(
 }
 
 /**
- * cs_tui_find_beam_spec() - Look up the 32-bin polychromatic photon spectrum of a named optical beam
+ * cs_tui_find_beam_spec() - Look up the 32-bin polychromatic photon spectrum of a named optical
+ *   beam
  * @app:       Master TUI application state holding `app->ctx.beams[]` (non-NULL)
  * @beam_name: Optical beam identifier (e.g., `"b_pup"`, `"b_sci"`, nullable)
  *
@@ -622,7 +625,8 @@ const cacaosim_spec_t *cs_tui_find_beam_spec(const cs_tui_app_t *app, const char
 }
 
 /**
- * cs_tui_node_primary_shm_live() - Query the live `MILK_SHM_DIR` status of an element's primary stream
+ * cs_tui_node_primary_shm_live() - Query the live `MILK_SHM_DIR` status of an element's primary
+ *   stream
  * @app: Master TUI application state containing scanned `app->shm` entries (non-NULL)
  * @nd:  Optical element configuration to inspect (non-NULL)
  *
@@ -787,11 +791,11 @@ void cs_render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
     /* Action toolbar inside Elements pane (progressively elides right pills on narrow panes) */
     int bx = x + 1;
     int by = y + 1;
-    bx += cs_tui_draw_btn(app, bx, by, "[+Add]", CS_HIT_ACT_ADD, 0, pal->fg_active, pal->bg_panel_alt,
-                   "Add optical element [a]") +
+    bx += cs_tui_draw_btn(app, bx, by, "[+Add]", CS_HIT_ACT_ADD, 0, pal->fg_active,
+                          pal->bg_panel_alt, "Add optical element [a]") +
           1;
-    bx += cs_tui_draw_btn(app, bx, by, "[Dup]", CS_HIT_ACT_CLONE, 0, pal->fg_stream, pal->bg_panel_alt,
-                   "Duplicate selected element [c]") +
+    bx += cs_tui_draw_btn(app, bx, by, "[Dup]", CS_HIT_ACT_CLONE, 0, pal->fg_stream,
+                          pal->bg_panel_alt, "Duplicate selected element [c]") +
           1;
     bx += cs_tui_draw_btn(app, bx, by, "[Up]", CS_HIT_ACT_UP, 0, pal->fg_text, pal->bg_panel_alt,
                    "Move element upstream [K / Shift+Up]") +
@@ -801,8 +805,8 @@ void cs_render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h)
           1;
     if (bx + 5 <= x + lw - 1)
     {
-        bx += cs_tui_draw_btn(app, bx, by, "[Swp]", CS_HIT_ACT_SWAP, 0, pal->fg_proc, pal->bg_panel_alt,
-                       "Swap splitter/coro output arms [x]") +
+        bx += cs_tui_draw_btn(app, bx, by, "[Swp]", CS_HIT_ACT_SWAP, 0, pal->fg_proc,
+                              pal->bg_panel_alt, "Swap splitter/coro output arms [x]") +
               1;
     }
     if (bx + 5 <= x + lw - 1)

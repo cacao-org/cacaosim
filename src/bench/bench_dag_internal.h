@@ -15,7 +15,7 @@
 
 #include "bench/cacaosim_bench.h"
 
-void bench_dag_dag_err(char *buf, size_t cap, const char *fmt, ...);
+void bench_dag_err(char *buf, size_t cap, const char *fmt, ...);
 
 int bench_dag_find_beam_name(const cacaosim_bench_ctx_t *ctx, const char *name);
 
@@ -27,7 +27,7 @@ int bench_dag_register_beam_name(
 
 void bench_dag_init_node_imgids(cacaosim_bench_node_t *nd);
 
-void bench_dag_bench_prop_disp(
+void bench_dag_prop_disp(
     const cacaosim_disp_t *in,
     const cacaosim_reg_t  *reg,
     cacaosim_disp_t       *out);

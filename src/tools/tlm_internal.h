@@ -114,7 +114,7 @@ typedef struct
     double render_wall_s;
 } tlm_result_t;
 
-/* ── I/O, JSON, FITS & Stream Discovery (`tlm_io.c`) ──────────────────────── */
+/* -- I/O, JSON, FITS & Stream Discovery (`tlm_io.c`) ------------------------ */
 
 char *tlm_read_text_file(const char *path);
 int   tlm_json_get_double(const char *json, const char *key, double *out);
@@ -165,7 +165,7 @@ int tlm_load_wf_timeseries_csv(
 double tlm_percentile_f32(const float *arr, size_t n, double pct, int nonzero_only, int use_abs);
 void   tlm_fmt_rate_hz(double rate_hz, char *out, size_t cap);
 
-/* ── Physics Panels, WFS RefSub, PSF Strehl & DM Stencil (`tlm_panels.c`) ─── */
+/* -- Physics Panels, WFS RefSub, PSF Strehl & DM Stencil (`tlm_panels.c`) --- */
 
 int  tlm_compute_wfs_refsub(
      const tlm_cube_t *raw,
@@ -202,7 +202,7 @@ void tlm_load_wf_and_dm_panels(
     tlm_wf_suite_t             *suite);
 void tlm_wf_suite_free(tlm_wf_suite_t *suite);
 
-/* ── Main Video Renderer (`tlm_render.c`) ─────────────────────────────────── */
+/* -- Main Video Renderer (`tlm_render.c`) ----------------------------------- */
 
 int tlm_render_video(const tlm_job_t *job, tlm_result_t *res);
 

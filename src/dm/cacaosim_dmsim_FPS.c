@@ -451,7 +451,8 @@ static MILK_HOT errno_t dmsim_compute(const MILK_RUNNABLE *self)
                 }
                 cacaosim_beam_shm_read_disp(img_in_beam.im, &b_disp);
                 b_diam   = cacaosim_beam_shm_read_diam(img_in_beam.im, 0.0f);
-                has_poly = cacaosim_beam_shm_read_poly_kw(img_in_beam.im, &nwl_kw, &wl0_kw, &wl1_kw);
+                has_poly = cacaosim_beam_shm_read_poly_kw(img_in_beam.im, &nwl_kw, &wl0_kw,
+                                                          &wl1_kw);
                 pmd_kw   = cacaosim_beam_shm_read_poly_mode(img_in_beam.im, nwl_kw);
                 has_wls  = (has_poly && nwl_kw <= 8u &&
                            cacaosim_beam_shm_read_poly_wls(img_in_beam.im, nwl_kw, wls_kw));

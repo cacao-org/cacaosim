@@ -101,7 +101,7 @@ void cs_ax_draw_frame(
 /** Draw only the 1 px outer axes border box (useful after dynamic image blit). */
 void cs_ax_draw_spines(cs_raster_t *r, const cs_axes_t *ax);
 
-/* ── Data Plotting Primitives (Clipped to Axes Box) ───────────────────────── */
+/* -- Data Plotting Primitives (Clipped to Axes Box) ------------------------- */
 
 void cs_ax_plot_line(
     cs_raster_t     *r,
@@ -181,7 +181,7 @@ void cs_ax_imshow(
     int              flip_y,
     cs_rgba_t        bad_col);
 
-/* ── Colorbars, Legends & Rounded HUD Badges ──────────────────────────────── */
+/* -- Colorbars, Legends & Rounded HUD Badges -------------------------------- */
 
 void cs_ax_draw_colorbar(
     cs_raster_t       *r,

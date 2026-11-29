@@ -12,7 +12,7 @@
 
 #include "tui/tui_ansi_internal.h"
 
-/* ── Live MILK_SHM_DIR Stream & FPS Telemetry ─────────────────────────────── */
+/* -- Live MILK_SHM_DIR Stream & FPS Telemetry ------------------------------- */
 
 /** Maximum `.im.shm` streams tracked simultaneously in the Status & Schematic views. */
 #define CS_MAX_MON_STREAMS 48
@@ -83,7 +83,7 @@ typedef struct
     int             has_strehl;                   /**< 1 if any scanned FPS exported Strehl */
 } cs_shm_mon_t;
 
-/* ── Declarative Inspector Parameter Descriptors ──────────────────────────── */
+/* -- Declarative Inspector Parameter Descriptors ---------------------------- */
 
 /** Maximum parameter rows exposed simultaneously in any single Inspector subtab. */
 #define CS_MAX_PARAMS 40
@@ -122,10 +122,11 @@ typedef struct
     double      max_v;         /**< Inclusive maximum bound for numeric/enum types */
     double      step_v;        /**< Fine increment step (`Left`/`Right`; `5x` when `coarse != 0`) */
     int         n_enum;         /**< Number of valid entries in `enum_names[]` (`CS_PTYPE_ENUM`) */
-    const char *enum_names[12]; /**< Canonical option strings for `CS_PTYPE_ENUM` (`<= 12` choices) */
+    const char *enum_names[12]; /**< Canonical option strings for `CS_PTYPE_ENUM`
+                                 *   (`<= 12` choices) */
 } cs_param_desc_t;
 
-/* ── Undo/Redo Ring & Modals ──────────────────────────────────────────────── */
+/* -- Undo/Redo Ring & Modals ------------------------------------------------ */
 
 /** Number of full `cacaosim_bench_cfg_t` states retained in the undo/redo history buffer. */
 #define CS_UNDO_CAP  24
@@ -177,7 +178,7 @@ typedef enum
     CS_FOCUS_PARAMS = 2  /**< Bottom-right pane: categorized parameter Inspector & inline editor */
 } cs_focus_pane_t;
 
-/* ── Master TUI Application State ─────────────────────────────────────────── */
+/* -- Master TUI Application State ------------------------------------------- */
 
 /**
  * @brief Complete single-instance runtime state for an interactive or headless `cacaosim-CTRL` run.
@@ -263,7 +264,7 @@ typedef struct
 } cs_tui_app_t;
 
 
-/* ── Terminal & Cell Buffer API (cacaosim_tui_ansi.c) ─────────────────────── */
+/* -- Terminal & Cell Buffer API (cacaosim_tui_ansi.c) ----------------------- */
 
 /**
  * cs_tui_now_sec() - Query monotonic wall-clock time in seconds
@@ -592,8 +593,8 @@ void cs_fill_rect(
  *
  * Rationale:
  *   Counting decoded UTF-8 codepoints rather than raw `strlen()` bytes ensures multi-byte glyphs
- *   (`µ`, arrows, badges) align to exact column widths and truncate cleanly at pane borders, while
- *   `has_bg == 0` preserves underlying alternating-row or selection fills.
+ *   (micro sign, arrows, badges) align to exact column widths and truncate cleanly at borders,
+ *   while `has_bg == 0` preserves underlying alternating-row or selection fills.
  *
  * Return: Number of character columns written `[0..max_cols]`.
  */
@@ -648,7 +649,7 @@ int cs_printf_at(
  * @y:             Topmost row
  * @w:             Box width in columns (`>= 2`)
  * @h:             Box height in rows (`>= 2`)
- * @double_border: 1 for focused double border (`╔═╗` / `=`), 0 for rounded single border (`╭─╮`)
+ * @double_border: 1 for focused double border (U+2554/U+2550/U+2557 or `=`), 0 for rounded single
  * @title:         Optional left-aligned top-border title string (may be NULL)
  * @right_badge:   Optional right-aligned top-border badge string (may be NULL)
  * @border_fg:     Border line RGB color
@@ -690,7 +691,7 @@ void cs_draw_box(
  *   Visually separates floating modals and hover tooltips from dense underlying schematic/tables.
  *
  * Rationale:
- *   Uses a 2-column right / 1-row bottom medium-shade (`▒` or `:`) shadow matching classic
+ *   Uses a 2-column right / 1-row bottom medium-shade (U+2592 or `:`) shadow matching classic
  *   `milk-CTRL` / Turbo Vision depth cues so modal overlays remain unmistakable without blurring.
  */
 void cs_draw_shadow(cs_screen_t *s, int x, int y, int w, int h, const cs_tui_pal_t *pal);
@@ -709,7 +710,7 @@ void cs_draw_shadow(cs_screen_t *s, int x, int y, int w, int h, const cs_tui_pal
  *
  * Rationale:
  *   Terminal cells have a ~1:2 width-to-height aspect ratio; packing two vertical pupil rows per
- *   cell with Unicode upper/lower/full blocks (`▀`, `▄`, `█`) yields a square-aspect `16x16`
+ *   cell with Unicode upper/lower/full blocks (U+2580/U+2584/U+2588) yields a square `16x16`
  *   aperture bitmap in just `16x8` terminal cells.
  */
 void cs_draw_pupil16(
@@ -751,7 +752,7 @@ float cs_tui_spec_mean_lambda(const cacaosim_spec_t *spec);
  *
  * Rationale:
  *   Max-pooling the 32 spectral bins into @width columns and encoding relative photon flux with
- *   8-level Unicode vertical block elements (`▁`..`█`) tinted by `cs_tui_wavelength_rgb()` lets
+ *   8-level Unicode vertical blocks (U+2581..U+2588) tinted by `cs_tui_wavelength_rgb()` lets
  *   users verify LP/SP/BP dichroic cutoffs and starvation bugs at a glance in a single text row.
  */
 void cs_draw_spectrum32(
@@ -764,7 +765,7 @@ void cs_draw_spectrum32(
     cs_tui_rgb_t           bg);
 
 
-/* ── Live SHM & Deploy API (cacaosim_tui_shm.c) ───────────────────────────── */
+/* -- Live SHM & Deploy API (cacaosim_tui_shm.c) ----------------------------- */
 
 /**
  * cs_shm_scan() - Non-intrusively scan `MILK_SHM_DIR` for `.im.shm` streams and `.fps.shm` units
@@ -849,7 +850,7 @@ int cs_tui_exec_stop(cs_tui_app_t *app);
  */
 int cs_tui_exec_mkpupil(cs_tui_app_t *app);
 
-/* ── Parameter Inspector API (cacaosim_tui_params.c) ──────────────────────── */
+/* -- Parameter Inspector API (cacaosim_tui_params.c) ------------------------ */
 
 /**
  * cs_params_build() - Populate context-sensitive Inspector parameter rows for `(sel_item, subtab)`
@@ -956,7 +957,7 @@ int cs_param_set_str(
     char                  *err_buf,
     size_t                 err_cap);
 
-/* ── Frame Rendering & Helpers (cacaosim_tui_render.c & cacaosim_tui.c) ───── */
+/* -- Frame Rendering & Helpers (cacaosim_tui_render.c & cacaosim_tui.c) ----- */
 
 /**
  * cs_tui_add_hit() - Register an interactive rectangular mouse hit region for the current frame
@@ -1178,7 +1179,7 @@ void cs_render_view_source(cs_tui_app_t *app, int x, int y, int w, int h);
 
 
 
-/* ── Shared Internal Formatting & View Helpers (`src/tui/`) ───────────────── */
+/* -- Shared Internal Formatting & View Helpers (`src/tui/`) ----------------- */
 void         cs_tui_fmt_flux(float ph, char *out, size_t cap);
 void         cs_tui_fmt_hz(float hz, char *out, size_t cap);
 const char  *cs_tui_node_badge(const cacaosim_node_cfg_t *nd);
@@ -1198,7 +1199,7 @@ void                         cs_tui_write_all_fd(int fd, const char *buf, size_t
 uint64_t                     cs_tui_stat_mtime_ns(const char *path);
 void         cs_render_view_builder(cs_tui_app_t *app, int x, int y, int w, int h);
 
-/* ── Undo, File, Arranger & Event Dispatch (`tui_actions.c`) ──────────────── */
+/* -- Undo, File, Arranger & Event Dispatch (`tui_actions.c`) ---------------- */
 void cs_tui_push_undo(cs_tui_app_t *app);
 void cs_tui_do_undo(cs_tui_app_t *app);
 void cs_tui_do_redo(cs_tui_app_t *app);

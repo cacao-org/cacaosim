@@ -1528,7 +1528,8 @@ int cacaosim_bench_parse_str(
         line_no++;
         if (len >= sizeof(line))
         {
-            bench_cfg_set_err(err_buf, err_cap, "Line %u exceeds %zu chars", line_no, sizeof(line) - 1u);
+            bench_cfg_set_err(err_buf, err_cap, "Line %u exceeds %zu chars", line_no,
+                              sizeof(line) - 1u);
             return -1;
         }
         memcpy(line, p, len);
@@ -1563,8 +1564,8 @@ int cacaosim_bench_parse_str(
             char *dot = strchr(sec, '.');
             if (dot == NULL || dot[1] == '\0')
             {
-                bench_cfg_set_err(err_buf, err_cap, "Line %u: expected [<type>.<id>], got '[%s]'", line_no,
-                        sec);
+                bench_cfg_set_err(err_buf, err_cap,
+                                  "Line %u: expected [<type>.<id>], got '[%s]'", line_no, sec);
                 return -1;
             }
             *dot           = '\0';
@@ -1634,7 +1635,8 @@ int cacaosim_bench_parse_str(
             }
             else
             {
-                bench_cfg_set_err(err_buf, err_cap, "Line %u: unknown node type '%s'", line_no, type_str);
+                bench_cfg_set_err(err_buf, err_cap, "Line %u: unknown node type '%s'", line_no,
+                                  type_str);
                 return -1;
             }
 
@@ -1643,7 +1645,8 @@ int cacaosim_bench_parse_str(
             {
                 if (strcmp(cfg->nodes[i].id, id_str) == 0)
                 {
-                    bench_cfg_set_err(err_buf, err_cap, "Line %u: duplicate node id '%s'", line_no, id_str);
+                    bench_cfg_set_err(err_buf, err_cap, "Line %u: duplicate node id '%s'",
+                                      line_no, id_str);
                     return -1;
                 }
             }
@@ -1674,7 +1677,8 @@ int cacaosim_bench_parse_str(
         {
             if (apply_bench_kv(cfg, k, v) != 0)
             {
-                bench_cfg_set_err(err_buf, err_cap, "Line %u: unknown [bench] key '%s'", line_no, k);
+                bench_cfg_set_err(err_buf, err_cap, "Line %u: unknown [bench] key '%s'", line_no,
+                                  k);
                 return -1;
             }
         }
@@ -1682,14 +1686,15 @@ int cacaosim_bench_parse_str(
         {
             if (apply_node_kv(cur_nd, k, v) != 0)
             {
-                bench_cfg_set_err(err_buf, err_cap, "Line %u: unknown key '%s' in node '%s'", line_no, k,
-                        cur_nd->id);
+                bench_cfg_set_err(err_buf, err_cap, "Line %u: unknown key '%s' in node '%s'",
+                                  line_no, k, cur_nd->id);
                 return -1;
             }
         }
         else
         {
-            bench_cfg_set_err(err_buf, err_cap, "Line %u: key '%s' outside any section", line_no, k);
+            bench_cfg_set_err(err_buf, err_cap, "Line %u: key '%s' outside any section", line_no,
+                              k);
             return -1;
         }
     }

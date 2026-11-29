@@ -22,7 +22,7 @@
 #include "bench/bench_dag_internal.h"
 
 /**
- * bench_dag_dag_err() - Format a diagnostic message into an optional caller-supplied error buffer
+ * bench_dag_err() - Format a diagnostic message into an optional caller-supplied error buffer
  * @buf: Optional output buffer (safely ignored if NULL or @cap == 0).
  * @cap: Capacity of @buf in bytes including trailing NUL.
  * @fmt: printf-compatible format string.
@@ -33,7 +33,7 @@
  * Rationale:
  *   Centralizes NULL-safe `vsnprintf` formatting without touching global error state.
  */
-void bench_dag_dag_err(char *buf, size_t cap, const char *fmt, ...)
+void bench_dag_err(char *buf, size_t cap, const char *fmt, ...)
 {
     if (buf == NULL || cap == 0)
     {
@@ -77,7 +77,8 @@ int bench_dag_find_beam_name(const cacaosim_bench_ctx_t *ctx, const char *name)
 }
 
 /**
- * bench_dag_register_beam_name() - Register a newly produced optical beam and enforce single-producer safety
+ * bench_dag_register_beam_name() - Register a newly produced optical beam and enforce
+ *                                  single-producer safety
  * @ctx:     Bench context being compiled (must not be NULL).
  * @name:    Non-empty beam identifier produced by the entrance aperture or an optical node.
  * @err_buf: Optional diagnostic buffer populated on duplicate producer or capacity overflow.
@@ -105,12 +106,13 @@ int bench_dag_register_beam_name(
     }
     if (bench_dag_find_beam_name(ctx, name) >= 0)
     {
-        bench_dag_dag_err(err_buf, err_cap, "Duplicate producer for optical beam '%s'", name);
+        bench_dag_err(err_buf, err_cap, "Duplicate producer for optical beam '%s'", name);
         return -2;
     }
     if (ctx->n_beams >= CACAOSIM_BENCH_MAX_BEAMS)
     {
-        bench_dag_dag_err(err_buf, err_cap, "Exceeded max optical beams (%d)", CACAOSIM_BENCH_MAX_BEAMS);
+        bench_dag_err(err_buf, err_cap, "Exceeded max optical beams (%d)",
+                      CACAOSIM_BENCH_MAX_BEAMS);
         return -2;
     }
     int idx = (int) ctx->n_beams++;
@@ -121,7 +123,8 @@ int bench_dag_register_beam_name(
 }
 
 /**
- * bench_dag_init_node_imgids() - Mark all ImageStreamIO `IMGID` handles on a runtime node as disconnected
+ * bench_dag_init_node_imgids() - Mark all ImageStreamIO `IMGID` handles on a runtime node as
+ *                                disconnected
  * @nd: Runtime bench node struct whose `img_*` fields have just been zeroed (must not be NULL).
  *
  * Role:
@@ -190,7 +193,7 @@ uint32_t bench_dag_parse_chrom_lambdas_csv(const char *csv, float *out_um, uint3
 }
 
 /* Propagate dispersion descriptor through a static 2D registration preserving gen when steady */
-void bench_dag_bench_prop_disp(
+void bench_dag_prop_disp(
     const cacaosim_disp_t *in,
     const cacaosim_reg_t  *reg,
     cacaosim_disp_t       *out)
@@ -298,7 +301,8 @@ void bench_dag_bench_warn_chromatic_sampling(const cacaosim_bench_ctx_t *ctx)
 }
 
 /**
- * bench_dag_free_imgid_if_valid() - Disconnect an ImageStreamIO `IMGID` handle if bound and reset to `-1`
+ * bench_dag_free_imgid_if_valid() - Disconnect an ImageStreamIO `IMGID` handle if bound and reset
+ *                                   to `-1`
  * @img: Pointer to an `IMGID` handle (must not be NULL).
  *
  * Role:
@@ -352,7 +356,8 @@ const float *bench_dag_connect_opt_2df32(const char *name, uint32_t nwf, IMGID *
 }
 
 /**
- * bench_dag_load_opt_coro_mask() - Load an optional 2D/3D coronagraph mask from a FITS file or SHM stream
+ * bench_dag_load_opt_coro_mask() - Load an optional 2D/3D coronagraph mask from a FITS file or SHM
+ *                                  stream
  * @spec:        Mask specifier string (FITS path, SHM stream name, or empty `""`).
  * @connect_shm: Non-zero when SHM mask attachment is enabled; 0 in pure-C file-only mode.
  * @out:         Destination `cacaosim_mask_cube_t` zeroed on entry and populated if loaded.
@@ -394,7 +399,8 @@ int bench_dag_load_opt_coro_mask(
 }
 
 /**
- * bench_dag_upgrade_beam_poly() - Expand a beam slot from monochromatic `[1, nwf, nwf]` to `[nlam, nwf, nwf]`
+ * bench_dag_upgrade_beam_poly() - Expand a beam slot from monochromatic `[1, nwf, nwf]` to
+ *                                 `[nlam, nwf, nwf]`
  * @ctx:     Active bench context owning CPU/CUDA flags and `npix_wf` (must not be NULL).
  * @b:       Target beam slot to widen in place (must not be NULL).
  * @nlam:    Desired number of coherent wavelength planes (clamped to `[1..CORO_MAX_LAMBDA]`).
@@ -453,7 +459,8 @@ int bench_dag_upgrade_beam_poly(
     b->owns_buf = 1;
     if (!b->opd || !b->amp)
     {
-        bench_dag_dag_err(err_buf, err_cap, "Out of memory allocating %u-lambda beam '%s'", nlam, b->name);
+        bench_dag_err(err_buf, err_cap, "Out of memory allocating %u-lambda beam '%s'", nlam,
+                      b->name);
         return -1;
     }
     if (ctx->use_cuda)
@@ -464,7 +471,8 @@ int bench_dag_upgrade_beam_poly(
         b->d_amp = cacaosim_cuda_alloc_f32(tot);
         if (!b->d_opd || !b->d_amp)
         {
-            bench_dag_dag_err(err_buf, err_cap, "CUDA alloc failed for %u-lambda beam '%s'", nlam, b->name);
+            bench_dag_err(err_buf, err_cap, "CUDA alloc failed for %u-lambda beam '%s'", nlam,
+                          b->name);
             return -1;
         }
     }
@@ -473,7 +481,8 @@ int bench_dag_upgrade_beam_poly(
 }
 
 /**
- * bench_dag_topo_sort_and_wire_beams() - Validate beam connectivity and topologically sort optical nodes
+ * bench_dag_topo_sort_and_wire_beams() - Validate beam connectivity and topologically sort optical
+ *                                        nodes
  * @ctx:     Destination bench context receiving `beams[]` and sorted `nodes[]` (must not be NULL).
  * @cfg:     Source parsed bench configuration (must not be NULL).
  * @err_buf: Optional diagnostic buffer populated on missing/duplicate beam or optical cycle.
@@ -533,7 +542,7 @@ int bench_dag_topo_sort_and_wire_beams(
 
         if (nc->in_beam[0] == '\0')
         {
-            bench_dag_dag_err(err_buf, err_cap, "Node '%s' missing input beam ('in = ...')", nc->id);
+            bench_dag_err(err_buf, err_cap, "Node '%s' missing input beam ('in = ...')", nc->id);
             return -1;
         }
 
@@ -543,7 +552,8 @@ int bench_dag_topo_sort_and_wire_beams(
         {
             if (nc->out_beam[0] == '\0')
             {
-                bench_dag_dag_err(err_buf, err_cap, "Node '%s' missing output beam ('out = ...')", nc->id);
+                bench_dag_err(err_buf, err_cap, "Node '%s' missing output beam ('out = ...')",
+                              nc->id);
                 return -1;
             }
             int b = bench_dag_register_beam_name(ctx, nc->out_beam, err_buf, err_cap);
@@ -569,7 +579,8 @@ int bench_dag_topo_sort_and_wire_beams(
         {
             if (nc->out_refl[0] == '\0' && nc->out_trans[0] == '\0')
             {
-                bench_dag_dag_err(err_buf, err_cap, "Splitter '%s' needs out_refl and/or out_trans", nc->id);
+                bench_dag_err(err_buf, err_cap, "Splitter '%s' needs out_refl and/or out_trans",
+                              nc->id);
                 return -1;
             }
             if (nc->out_refl[0] != '\0')
@@ -603,8 +614,8 @@ int bench_dag_topo_sort_and_wire_beams(
         int bi = bench_dag_find_beam_name(ctx, cfg->nodes[i].in_beam);
         if (bi < 0)
         {
-            bench_dag_dag_err(err_buf, err_cap, "Node '%s' references unknown beam '%s'", cfg->nodes[i].id,
-                    cfg->nodes[i].in_beam);
+            bench_dag_err(err_buf, err_cap, "Node '%s' references unknown beam '%s'",
+                          cfg->nodes[i].id, cfg->nodes[i].in_beam);
             return -1;
         }
         raw_in[i] = bi;
@@ -628,7 +639,7 @@ int bench_dag_topo_sort_and_wire_beams(
         }
         if (found < 0)
         {
-            bench_dag_dag_err(err_buf, err_cap, "Optical cycle detected in .bench beam graph");
+            bench_dag_err(err_buf, err_cap, "Optical cycle detected in .bench beam graph");
             return -1;
         }
 
@@ -661,8 +672,8 @@ int bench_dag_topo_sort_and_wire_beams(
 }
 
 /**
- * bench_dag_propagate_spectra() - Propagate 32-bin stellar photon rates and integrate per-sensor exposure
- *                       flux
+ * bench_dag_propagate_spectra() - Propagate 32-bin stellar photon rates and integrate per-sensor
+ *                                 exposure flux
  * @ctx: Topologically sorted bench context with `eff_navg` already resolved (must not be NULL).
  *
  * Role:
@@ -694,7 +705,7 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
         if (nd->cfg.kind == CACAOSIM_NODE_DM || nd->cfg.kind == CACAOSIM_NODE_WFE)
         {
             cacaosim_spec_scale(in_spec, nd->cfg.tput, &ctx->beams[nd->out_idx].spec);
-            bench_dag_bench_prop_disp(in_disp, &nd->cfg.reg, &ctx->beams[nd->out_idx].disp);
+            bench_dag_prop_disp(in_disp, &nd->cfg.reg, &ctx->beams[nd->out_idx].disp);
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_ADC)
         {
@@ -719,7 +730,7 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
             cacaosim_spec_split(in_spec, &nd->cfg.split, r_sp, t_sp);
             if (nd->refl_idx >= 0)
             {
-                bench_dag_bench_prop_disp(in_disp, &nd->cfg.reg_refl, &ctx->beams[nd->refl_idx].disp);
+                bench_dag_prop_disp(in_disp, &nd->cfg.reg_refl, &ctx->beams[nd->refl_idx].disp);
             }
             if (nd->trans_idx >= 0)
             {
@@ -733,7 +744,7 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
                                         &t_disp, NULL);
                     nd->optic_ctx = tmp_opt;
                 }
-                bench_dag_bench_prop_disp(&t_disp, &nd->cfg.reg_trans, &ctx->beams[nd->trans_idx].disp);
+                bench_dag_prop_disp(&t_disp, &nd->cfg.reg_trans, &ctx->beams[nd->trans_idx].disp);
             }
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_CORO)
@@ -819,7 +830,8 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
  * Return: 0 on success, -1 on validation or topology failure.
  */
 /**
- * bench_dag_resolve_bench_timing() - Compute effective oversampled master clock and per-node cadences
+ * bench_dag_resolve_bench_timing() - Compute effective oversampled master clock and per-node
+ *                                    cadences
  * @ctx: Topologically sorted bench context (must not be NULL).
  *
  * Role:
@@ -914,7 +926,7 @@ int cacaosim_bench_analyze(
 {
     if (ctx == NULL || cfg == NULL)
     {
-        bench_dag_dag_err(err_buf, err_cap, "NULL bench context or config");
+        bench_dag_err(err_buf, err_cap, "NULL bench context or config");
         return -1;
     }
 
@@ -946,7 +958,7 @@ int cacaosim_bench_analyze(
         {
             if (ctx->n_dms >= CACAOSIM_BENCH_MAX_DMS)
             {
-                bench_dag_dag_err(err_buf, err_cap, "Exceeded max DMs (%d)", CACAOSIM_BENCH_MAX_DMS);
+                bench_dag_err(err_buf, err_cap, "Exceeded max DMs (%d)", CACAOSIM_BENCH_MAX_DMS);
                 return -1;
             }
             nd->dm_slot                    = (int32_t) ctx->n_dms;
@@ -965,7 +977,8 @@ int cacaosim_bench_analyze(
         {
             if (ctx->n_sensors >= CACAOSIM_BENCH_MAX_SENSORS)
             {
-                bench_dag_dag_err(err_buf, err_cap, "Exceeded max sensors (%d)", CACAOSIM_BENCH_MAX_SENSORS);
+                bench_dag_err(err_buf, err_cap, "Exceeded max sensors (%d)",
+                              CACAOSIM_BENCH_MAX_SENSORS);
                 return -1;
             }
             nd->sensor_slot                        = (int32_t) ctx->n_sensors;

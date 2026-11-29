@@ -17,7 +17,7 @@
 
 #define RP_PATH_MAX 1024
 
-/* ── Minimal Recursive-Descent JSON DOM ───────────────────────────────────── */
+/* -- Minimal Recursive-Descent JSON DOM ------------------------------------- */
 
 typedef enum
 {
@@ -52,7 +52,7 @@ const char      *rp_jstr(const rp_json_t *v, const char *def);
 int              rp_jbool(const rp_json_t *v, int def);
 int              rp_jlen(const rp_json_t *v);
 
-/* ── 2D/3D Float32 NPY + FITS Array Loader ────────────────────────────────── */
+/* -- 2D/3D Float32 NPY + FITS Array Loader ---------------------------------- */
 
 typedef struct
 {
@@ -75,7 +75,7 @@ double rp_percentile_masked(
 void rp_fmt_sci(double val, char *out, size_t cap);
 void rp_append_sup_int(int val, char *out, size_t cap);
 
-/* ── Report Header Context Shared Across Slots ────────────────────────────── */
+/* -- Report Header Context Shared Across Slots ------------------------------ */
 
 typedef struct
 {
@@ -89,7 +89,7 @@ typedef struct
     char             l0_lbl[64];
 } rp_ctx_t;
 
-/* ── Native C Plot Slot Renderers ─────────────────────────────────────────── */
+/* -- Native C Plot Slot Renderers ------------------------------------------- */
 
 int rp_plot_slot0_psf_comparison(const rp_ctx_t *ctx);
 int rp_plot_slot1_psf_radial(const rp_ctx_t *ctx);

@@ -101,7 +101,7 @@ typedef enum
 /** Opaque streaming H.264/MP4 encoder handle piping planar `yuv420p` into `ffmpeg`. */
 typedef struct cs_video_writer cs_video_writer_t;
 
-/* ── Canvas Lifecycle & Compositing ───────────────────────────────────────── */
+/* -- Canvas Lifecycle & Compositing ----------------------------------------- */
 
 int  cs_ras_init(cs_raster_t *r, int w, int h, cs_rgba_t bg);
 void cs_ras_free(cs_raster_t *r);
@@ -109,7 +109,7 @@ void cs_ras_clear(cs_raster_t *r, cs_rgba_t bg);
 int  cs_ras_copy(cs_raster_t *dst, const cs_raster_t *src);
 void cs_ras_blit_rgb(cs_raster_t *dst, int dx, int dy, const cs_raster_t *src);
 
-/* ── 2D Anti-Aliased Geometry Primitives ──────────────────────────────────── */
+/* -- 2D Anti-Aliased Geometry Primitives ------------------------------------ */
 
 void cs_ras_blend_px(cs_raster_t *r, int x, int y, cs_rgba_t c, uint8_t cov);
 void cs_ras_fill_rect(cs_raster_t *r, int x, int y, int w, int h, cs_rgba_t c);
@@ -165,7 +165,7 @@ void cs_ras_fill_poly(
     int          n,
     cs_rgba_t    c);
 
-/* ── Scientific Colormaps & Float32 Image Blitting ────────────────────────── */
+/* -- Scientific Colormaps & Float32 Image Blitting -------------------------- */
 
 cs_rgba_t cs_cmap_sample(cs_cmap_t cmap, float t);
 void      cs_ras_blit_f32(
@@ -184,7 +184,7 @@ void      cs_ras_blit_f32(
          int          flip_y,
          cs_rgba_t    bad_col);
 
-/* ── UTF-8 & Thread-Safe Text Rasterization ───────────────────────────────── */
+/* -- UTF-8 & Thread-Safe Text Rasterization --------------------------------- */
 
 uint32_t cs_utf8_decode(const char **p);
 int      cs_font_measure_text(
@@ -222,12 +222,12 @@ void cs_ras_draw_glyph_cell(
     cs_rgba_t       col,
     uint32_t        cp);
 
-/* ── Fast PNG Encoding & Filesystem Helpers ───────────────────────────────── */
+/* -- Fast PNG Encoding & Filesystem Helpers --------------------------------- */
 
 int cs_mkdir_p(const char *dir_path);
 int cs_ras_write_png(const cs_raster_t *r, const char *path);
 
-/* ── Streaming H.264 / MP4 Video Writer (yuv420p -> ffmpeg) ───────────────── */
+/* -- Streaming H.264 / MP4 Video Writer (yuv420p -> ffmpeg) ----------------- */
 
 int                cs_video_find_ffmpeg(char *out_path, size_t cap);
 void               cs_ras_to_yuv420p(const cs_raster_t *r, uint8_t *yuv_out);

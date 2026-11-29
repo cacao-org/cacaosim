@@ -36,12 +36,12 @@
 #include "bench/bench_plan_internal.h"
 
 /**
- * bench_plan_plan_err() - Format a diagnostic error string into caller-supplied `@err_buf`
+ * bench_plan_err() - Format a diagnostic error string into caller-supplied `@err_buf`
  * @err_buf: Optional destination character buffer (ignored if `NULL` or `@err_cap == 0`)
  * @err_cap: Capacity of `@err_buf` in bytes
  * @fmt:     `printf`-style format string
  */
-void bench_plan_plan_err(char *err_buf, size_t err_cap, const char *fmt, ...)
+void bench_plan_err(char *err_buf, size_t err_cap, const char *fmt, ...)
 {
     if (err_buf == NULL || err_cap == 0)
     {
@@ -73,7 +73,8 @@ uint64_t bench_plan_fnv1a_update(uint64_t h, const void *data, size_t len)
 }
 
 /**
- * bench_plan_fnv1a_str() - Mix a NUL-terminated string (including trailing NUL separator) into FNV-1a
+ * bench_plan_fnv1a_str() - Mix a NUL-terminated string (including trailing NUL separator) into
+ *                          FNV-1a
  * @h: Current 64-bit hash accumulator
  * @s: String to mix (`NULL` treated as `""`)
  *
@@ -86,7 +87,8 @@ uint64_t bench_plan_fnv1a_str(uint64_t h, const char *s)
 }
 
 /**
- * bench_plan_has_exe_in_path() - Check whether an executable exists on `PATH` with `X_OK` permission
+ * bench_plan_has_exe_in_path() - Check whether an executable exists on `PATH` with `X_OK`
+ *                                permission
  * @exe_name: Executable basename (e.g. `"milk-fpsexec-atmturb-mkwfs"`)
  *
  * Return: `1` if found and executable, `0` otherwise.
@@ -168,13 +170,13 @@ void bench_plan_sanitize_stem(const char *raw, char *out, size_t out_cap, size_t
 }
 
 /**
- * bench_plan_add_unique_item() - Append `@name` to a fixed-capacity string set if non-empty and new
+ * bench_plan_add_item() - Append `@name` to a fixed-capacity string set if non-empty and new
  * @arr:     Target 2D character array
  * @cnt:     In/out item count
  * @max_cnt: Maximum capacity of `@arr`
  * @name:    Candidate string (`NULL` or `""` ignored)
  */
-void bench_plan_add_unique_item(
+void bench_plan_add_item(
     char        arr[][CACAOSIM_BENCH_NAME_LEN],
     int        *cnt,
     int         max_cnt,
@@ -196,7 +198,8 @@ void bench_plan_add_unique_item(
 }
 
 /**
- * bench_plan_stage_fits_field() - Resolve a FITS mask field, register it in `loadfits`, and rewrite to SHM
+ * bench_plan_stage_fits() - Resolve a FITS mask field, register it in `loadfits`, and rewrite to
+ *                           SHM
  * @field:     In/out specifier buffer (`cfg.*` or `nd->*`)
  * @field_cap: Capacity of `@field` in bytes
  * @bench_dir: Directory of the source `.bench` file for relative path lookup
@@ -213,7 +216,7 @@ void bench_plan_add_unique_item(
  * Return: `1` if `@field` was a FITS path and rewritten to an SHM stem, `0` if unchanged SHM/empty,
  *         or `-1` if the FITS file could not be found on disk.
  */
-int bench_plan_stage_fits_field(
+int bench_plan_stage_fits(
     char         *field,
     size_t        field_cap,
     const char   *bench_dir,
@@ -253,7 +256,7 @@ int bench_plan_stage_fits_field(
 
     if (!found)
     {
-        bench_plan_plan_err(err_buf, err_cap, "FITS mask file not found: '%s'", raw);
+        bench_plan_err(err_buf, err_cap, "FITS mask file not found: '%s'", raw);
         return -1;
     }
 
@@ -282,7 +285,7 @@ int bench_plan_stage_fits_field(
 
     if (*n_stages >= PLAN_MAX_FITS)
     {
-        bench_plan_plan_err(err_buf, err_cap, "Exceeded max staged FITS files (%d)", PLAN_MAX_FITS);
+        bench_plan_err(err_buf, err_cap, "Exceeded max staged FITS files (%d)", PLAN_MAX_FITS);
         return -1;
     }
 
@@ -307,13 +310,14 @@ int bench_plan_stage_fits_field(
     snprintf(stages[*n_stages].abs_path, sizeof(stages[*n_stages].abs_path), "%s", abs_path);
     (*n_stages)++;
 
-    bench_plan_add_unique_item(streams, n_streams, PLAN_MAX_STREAMS, stem);
+    bench_plan_add_item(streams, n_streams, PLAN_MAX_STREAMS, stem);
     snprintf(field, field_cap, "%s", stem);
     return 1;
 }
 
 /**
- * bench_plan_open_plan_file() - Open `<plan_dir>/<rel_name>` for writing with diagnostic error reporting
+ * bench_plan_open_plan_file() - Open `<plan_dir>/<rel_name>` for writing with diagnostic error
+ *                               reporting
  * @plan_dir: Target plan directory
  * @rel_name: Relative filename inside `@plan_dir`
  * @err_buf:  Optional error buffer
@@ -332,13 +336,14 @@ FILE *bench_plan_open_plan_file(
     FILE *fp = fopen(path, "w");
     if (fp == NULL)
     {
-        bench_plan_plan_err(err_buf, err_cap, "Cannot write '%s': %s", path, strerror(errno));
+        bench_plan_err(err_buf, err_cap, "Cannot write '%s': %s", path, strerror(errno));
     }
     return fp;
 }
 
 /**
- * bench_plan_emit_str_if_set() - Write `<fps>.<key> = <val>` to `params.batch` only when `@val` is non-empty
+ * bench_plan_emit_str_if_set() - Write `<fps>.<key> = <val>` to `params.batch` only when `@val`
+ *                                is non-empty
  * @fp:  Open `params.batch` stream
  * @fps: Target FPS unit name
  * @key: Parameter suffix starting with `.` (e.g. `".in_beam"`)
@@ -353,7 +358,8 @@ void bench_plan_emit_str_if_set(FILE *fp, const char *fps, const char *key, cons
 }
 
 /**
- * bench_plan_emit_det_params() - Emit common `cacaosim_det_cfg_t` electronics parameters to `params.batch`
+ * bench_plan_emit_det_params() - Emit common `cacaosim_det_cfg_t` electronics parameters to
+ *                                `params.batch`
  * @fp:  Open `params.batch` stream
  * @fps: Target sensor FPS unit name
  * @det: Detector configuration struct
@@ -387,7 +393,8 @@ void bench_plan_emit_reg_params(FILE *fp, const char *fps, const cacaosim_reg_t 
 }
 
 /**
- * bench_plan_emit_atmturb_plan() - Append `csim_atmturb` manifest, batch params, and wave-0 readiness step
+ * bench_plan_emit_atmturb_plan() - Append `csim_atmturb` manifest, batch params, and wave-0
+ *                                  readiness step
  * @f_man:     Open `units.manifest` stream
  * @f_bat:     Open `params.batch` stream
  * @f_wav:     Open `waves.tsv` stream
@@ -467,8 +474,8 @@ void bench_plan_emit_atmturb_plan(
         fprintf(f_wav, "WAIT\t%s:%ux%u+1\n", pha, nwf, nwf);
     }
 
-    bench_plan_add_unique_item(units, n_units, PLAN_MAX_UNITS, "csim_atmturb");
-    bench_plan_add_unique_item(streams, n_streams, PLAN_MAX_STREAMS, pha);
+    bench_plan_add_item(units, n_units, PLAN_MAX_UNITS, "csim_atmturb");
+    bench_plan_add_item(streams, n_streams, PLAN_MAX_STREAMS, pha);
 }
 
 void cacaosim_plan_opts_defaults(cacaosim_plan_opts_t *opts)
@@ -523,7 +530,7 @@ int bench_plan_write_list_file(
     }
     if (fclose(fp) != 0)
     {
-        bench_plan_plan_err(err_buf, err_cap, "Failed flushing '%s/%s'", plan_dir, rel_name);
+        bench_plan_err(err_buf, err_cap, "Failed flushing '%s/%s'", plan_dir, rel_name);
         return -1;
     }
     return 0;

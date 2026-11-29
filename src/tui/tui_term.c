@@ -119,7 +119,8 @@ static const char g_seq_exit[] =
     "\033[?2004l\033[?1006l\033[?1003l\033[?1002l\033[?1000l\033[?25h\033[0m\033[?1049l";
 
 /**
- * cs_tui_write_all_fd() - Async-signal-safe loop writing @len bytes to @fd across `EINTR`/short writes
+ * cs_tui_write_all_fd() - Async-signal-safe loop writing @len bytes to @fd across `EINTR`/short
+ *   writes
  * @fd:  Open output file descriptor
  * @buf: Source byte buffer
  * @len: Number of bytes to transmit

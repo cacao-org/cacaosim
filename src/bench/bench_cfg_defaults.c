@@ -19,7 +19,8 @@
 #include "bench/bench_cfg_internal.h"
 
 /**
- * bench_cfg_set_err() - Format a printf-style diagnostic message into an optional caller error buffer
+ * bench_cfg_set_err() - Format a printf-style diagnostic message into an optional caller error
+ *                       buffer
  * @buf: Destination character buffer (safely ignored when NULL or @cap == 0).
  * @cap: Capacity of @buf in bytes including NUL terminator.
  * @fmt: printf-compatible format string.
@@ -44,7 +45,8 @@ void bench_cfg_set_err(char *buf, size_t cap, const char *fmt, ...)
 }
 
 /**
- * bench_cfg_copy_str() - Copy a NUL-terminated string into a fixed-capacity field with guaranteed NUL
+ * bench_cfg_copy_str() - Copy a NUL-terminated string into a fixed-capacity field with guaranteed
+ *                        NUL
  * @dst: Destination character array (safely ignored when NULL or @cap == 0).
  * @cap: Capacity of @dst in bytes.
  * @src: Source string (treated as empty string "" when NULL).
@@ -72,7 +74,8 @@ void bench_cfg_copy_str(char *dst, size_t cap, const char *src)
 }
 
 /**
- * bench_cfg_trim_inplace() - Strip outer ASCII whitespace and matching outer quotes from a mutable C string
+ * bench_cfg_trim_inplace() - Strip outer ASCII whitespace and matching outer quotes from a mutable
+ *                            C string
  * @s: Mutable NUL-terminated token buffer to trim in place (must not be NULL).
  *
  * Role:
@@ -107,7 +110,8 @@ char *bench_cfg_trim_inplace(char *s)
 }
 
 /**
- * bench_cfg_strip_comment() - Truncate a mutable line at the first unquoted '#' or ';' comment delimiter
+ * bench_cfg_strip_comment() - Truncate a mutable line at the first unquoted '#' or ';' comment
+ *                             delimiter
  * @line: Mutable NUL-terminated input line modified in place (must not be NULL).
  *
  * Role:
@@ -164,7 +168,8 @@ int bench_cfg_parse_bool(const char *v)
 }
 
 /**
- * bench_cfg_parse_backend() - Resolve compute backend token ("auto", "cpu", "cuda"/"gpu", or integer)
+ * bench_cfg_parse_backend() - Resolve compute backend token ("auto", "cpu", "cuda"/"gpu", or
+ *                             integer)
  * @v: Trimmed value string (must not be NULL).
  *
  * Role:
@@ -194,7 +199,8 @@ int bench_cfg_parse_backend(const char *v)
 }
 
 /**
- * bench_cfg_parse_dtype() - Resolve detector pixel datatype token ("uint16"/"u16", "float32"/"f32", or int)
+ * bench_cfg_parse_dtype() - Resolve detector pixel datatype token ("uint16"/"u16",
+ *                           "float32"/"f32", or int)
  * @v: Trimmed value string (must not be NULL).
  *
  * Role:
@@ -300,7 +306,8 @@ int bench_cfg_parse_coro_mode(const char *v)
 }
 
 /**
- * bench_cfg_parse_lowfs_mode() - Resolve coronagraph LOWFS pickoff plane token ("fpm_refl" vs "lyot_refl")
+ * bench_cfg_parse_lowfs_mode() - Resolve coronagraph LOWFS pickoff plane token ("fpm_refl" vs
+ *                                "lyot_refl")
  * @v: Trimmed value string (must not be NULL).
  *
  * Role:
@@ -381,7 +388,8 @@ void bench_cfg_init_det_defaults(cacaosim_det_cfg_t *det, float flux, float ron)
 }
 
 /**
- * bench_cfg_init_node_defaults() - Populate physically realistic defaults for a newly created optical node
+ * bench_cfg_init_node_defaults() - Populate physically realistic defaults for a newly created
+ *                                  optical node
  * @nd:     Destination node configuration struct (must not be NULL).
  * @kind:   Optical element category (`cacaosim_node_kind_t`).
  * @id:     Unique section identifier string used to synthesize default SHM stream names.
@@ -585,8 +593,8 @@ void bench_cfg_init_node_defaults(
  * @idx:    0-based node slot index for PRNG seed decorrelation.
  *
  * Role:
- *   Exposes `bench_cfg_init_node_defaults()` to external callers such as `cacaosim_bench_edit.c` and TUI
- *   builders with NULL-pointer safety.
+ *   Exposes `bench_cfg_init_node_defaults()` to external callers such as `cacaosim_bench_edit.c`
+ *   and TUI builders with NULL-pointer safety.
  *
  * Rationale:
  *   Avoids duplicating default parameter tables across the parser and interactive bench editor.

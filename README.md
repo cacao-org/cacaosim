@@ -16,10 +16,11 @@ interoperable layers:
    (`[OPD_um, Amplitude]` + 32-bin photon spectrum keywords).
 3. **Declarative `.bench` DAG Engine, `fpspipe` Orchestration & Interactive TUI**: INI/TOML-style
    `.bench` topology files inspected/edited in `cacaosim-CTRL` or `cacaosim-bench-view`, compiled by
-   `cacaosim_bench_plan.c` (`--emit-plan`), and deployed via `share/milk/commands.d/cacaosim.bash`
-   (`cacaosim.deploy` / `fpspipe.*` + event-driven `milk-stream-wait`) either **fused inside a
-   single zero-hop GPU/CPU process** (`cacaosim.htsim`) or **modularly across wave-ordered
-   semaphore-chained FPS processes** (`cacaosim-bench deploy --config ... --mode modular`).
+   `src/bench/bench_plan_emit.c` (`--emit-plan`), and deployed via
+   `share/milk/commands.d/cacaosim.bash` (`cacaosim.deploy` / `fpspipe.*` + event-driven
+   `milk-stream-wait`) either **fused inside a single zero-hop GPU/CPU process** (`cacaosim.htsim`)
+   or **modularly across wave-ordered semaphore-chained FPS processes**
+   (`cacaosim-bench deploy --config ... --mode modular`).
 
 ![cacaosim-CTRL F2:BUILDER 3-pane workspace](docs/assets/cacaosim-ctrl-builder.png)
 
@@ -31,7 +32,7 @@ parameter inspector.*
 
 ## Compute Units & Source Architecture
 
-All 12 compute units follow `milk_module_example` (`MILK_RUNNABLE`, `MILK_PARAMS_DEFINE`,
+All 14 compute units follow `milk_module_example` (`MILK_RUNNABLE`, `MILK_PARAMS_DEFINE`,
 `MILK_MODULE_RUNNABLES`, `EXPORT_FPSEXEC`) with zero `libCLIcore` dependency in standalone
 `milk-fpsexec-*` binaries:
 
@@ -39,6 +40,8 @@ All 12 compute units follow `milk_module_example` (`MILK_RUNNABLE`, `MILK_PARAMS
 | :--- | :--- | :--- | :--- |
 | `cacaosim.mkpupil` | `milk-fpsexec-cacaosim-mkpupil` | `pupil/` | Pupil + NCPA (`-> csim_pup`) |
 | `cacaosim.mkbeam` | `milk-fpsexec-cacaosim-mkbeam` | `beam/` | `[OPD, Amp]` + 32-bin spectrum |
+| `cacaosim.adc` | `milk-fpsexec-cacaosim-adc` | `adc/` | Prism-pair / LUT / manual ADC |
+| `cacaosim.optic` | `milk-fpsexec-cacaosim-optic` | `optic/` | Dispersive transmissive optic |
 | `cacaosim.wfe` | `milk-fpsexec-cacaosim-wfe` | `beam/` | Static wavefront error (`OPD [m]`) |
 | `cacaosim.dmsim` | `milk-fpsexec-cacaosim-dmsim` | `dm/` | Zonal DM / TTM (`in->out`, ZOH) |
 | `cacaosim.beamsplit` | `milk-fpsexec-cacaosim-beamsplit` | `beam/` | Gray/LP/SP/BP splitter |
@@ -56,8 +59,13 @@ CLI flag, see **[`docs/OPTIONS.md`](docs/OPTIONS.md)** or run `cacaosim-bench op
 
 Supporting infrastructure lives in `src/common/` (64-byte aligned memory, `CLOCK_MONOTONIC`
 `TIMER_ABSTIME` pacing, thread-local `xoshiro128++` & CUDA `Philox-2x32` PRNGs, 32-bin spectral
-radiometry, 2D/3D FITS/SHM mask I/O, detector readout) and `src/bench/` (`.bench` parser/serializer,
-topological beam-splicing editor, `cacaosim-bench-view`, and `cacaosim-CTRL`).
+radiometry, atmospheric dispersion, stochastic perturbations, 2D/3D FITS/SHM mask I/O, detector
+readout, shared FPS I/O, wavefront statistics, and native C 2D rasterizer/plot/H.264 engines),
+`src/bench/` (`.bench` parser/serializer, presets, topological editor, DAG runner, `fpspipe` plan
+compiler, option schema), `src/tui/` (`cacaosim-CTRL`), `src/view/` (`cacaosim-bench-view`),
+`src/tools/` (native C + OpenMP visualization binaries: `cacaosim-gui-screenshot`,
+`cacaosim-dm-ripple-video`, `cacaosim-telemetry-video`, `cacaosim-dm-poke-sim`), and
+`src/report/` (`cacaosim-report-plots` native C AO report plotter paired with `scripts/ao_report/`).
 
 ### Key Physical & Algorithmic Choices
 
@@ -363,16 +371,19 @@ int main(void)
 
 ## Validation & Measured Runtime Performance
 
-`cacaosim-validate` executes **56** quantitative optical physics, spectral photon-conservation,
-CPU-vs-CUDA numerical parity (`rel_L2 < 1e-5`), analytic & custom 2D/3D polychromatic coronagraphic
-mask suppression, dual-mode LOWFS (`fpm_refl` + `lowfs_pup_diam` & `lyot_refl`), static WFE `[m]`
-synthesis, topological hardware splicing, `cacaosim-CTRL` headless TUI snapshots, and multi-stage
-closed-loop AO tests (`H-band Strehl: open=0.153 -> Stage-1=0.815 -> 2-Stage=0.998`).
-`tests/test_closed_loop.sh` verifies zero `libCLIcore` linkage across all 11 `fpsexec` binaries,
+`cacaosim-validate` executes **112** quantitative optical physics, atmospheric dispersion & ADC,
+transmissive chromatic optic, spectral photon-conservation, CPU-vs-CUDA numerical parity
+(`rel_L2 < 1e-5`), analytic & custom 2D/3D polychromatic coronagraphic mask suppression, dual-mode
+LOWFS (`fpm_refl` + `lowfs_pup_diam` & `lyot_refl`), static WFE `[m]` synthesis, topological
+hardware splicing, `cacaosim-CTRL` headless TUI snapshots, and multi-stage closed-loop AO tests
+(`H-band Strehl: open=0.153 -> Stage-1=0.815 -> 2-Stage=0.998`).
+`tests/test_closed_loop.sh` verifies zero `libCLIcore` linkage across all 14 `fpsexec` binaries,
 `cacaosim-CTRL`, and `cacaosim-bench-view`, modular 3D beam SHM pipelines, zero-sleep `fpspipe`
 `fused`/`modular` `.bench` deployment (including warm `FPFLAG_WRITERUN` preservation, `--restart`,
 `>80`-char `.fits.gz` 3D WCS masks, and `teardown`), interactive `cacaosim-CTRL` PTY workflows, and
-`milk-cli` / `milk-script` integration.
+`milk-cli` / `milk-script` integration (`cacaosim.deploy`, `cacaosim.stop`, `cacaosim.status`,
+`cacaosim.teardown`, `cacaosim.screenshot`, `cacaosim.video`, `cacaosim.ripple_video`,
+`cacaosim.report`).
 
 Measured with `cacaosim-benchmark` on Intel Core i9-12950HX + NVIDIA RTX A5500 Laptop GPU:
 

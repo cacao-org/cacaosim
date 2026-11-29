@@ -662,7 +662,7 @@ MILK_HOT void cacaosim_bench_step(
                                                    ctx->nwf, bout->opd + off, bout->amp + off);
                     }
                 }
-                bench_dag_bench_prop_disp(&bin->disp, &nd->cfg.reg, &bout->disp);
+                bench_dag_prop_disp(&bin->disp, &nd->cfg.reg, &bout->disp);
                 bout->poly_mode = bin->poly_mode;
             }
         }
@@ -741,7 +741,7 @@ MILK_HOT void cacaosim_bench_step(
             if (nd->refl_idx >= 0 && beam_needed[nd->refl_idx])
             {
                 cacaosim_beam_slot_t *br = &ctx->beams[nd->refl_idx];
-                bench_dag_bench_prop_disp(&bin->disp, &nd->cfg.reg_refl, &br->disp);
+                bench_dag_prop_disp(&bin->disp, &nd->cfg.reg_refl, &br->disp);
                 br->poly_mode = bin->poly_mode;
                 if (bin->nlam > 1u && br->nlam == bin->nlam)
                 {
@@ -781,11 +781,11 @@ MILK_HOT void cacaosim_bench_step(
                     cacaosim_disp_t t_disp;
                     cacaosim_optic_step(&nd->optic_ctx, (double) ctx->cfg.tel_diam_m, &bin->disp,
                                         NULL, &t_disp, NULL);
-                    bench_dag_bench_prop_disp(&t_disp, &nd->cfg.reg_trans, &bt->disp);
+                    bench_dag_prop_disp(&t_disp, &nd->cfg.reg_trans, &bt->disp);
                 }
                 else
                 {
-                    bench_dag_bench_prop_disp(&bin->disp, &nd->cfg.reg_trans, &bt->disp);
+                    bench_dag_prop_disp(&bin->disp, &nd->cfg.reg_trans, &bt->disp);
                 }
                 bt->poly_mode = bin->poly_mode;
                 if (bin->nlam > 1u && bt->nlam == bin->nlam)
@@ -916,7 +916,7 @@ MILK_HOT void cacaosim_bench_step(
                                                 bout->amp + off);
                 }
             }
-            bench_dag_bench_prop_disp(&bin->disp, &nd->cfg.reg, &bout->disp);
+            bench_dag_prop_disp(&bin->disp, &nd->cfg.reg, &bout->disp);
             bout->poly_mode = bin->poly_mode;
             if (bin->nlam > 1u && bout->nlam == bin->nlam)
             {
@@ -979,7 +979,7 @@ MILK_HOT void cacaosim_bench_step(
             const cacaosim_disp_t *eff_disp = &bin->disp;
             if (nd->has_reg && cacaosim_disp_any_active(&bin->disp))
             {
-                bench_dag_bench_prop_disp(&bin->disp, &nd->cfg.reg, &reg_disp);
+                bench_dag_prop_disp(&bin->disp, &nd->cfg.reg, &reg_disp);
                 eff_disp = &reg_disp;
             }
 
@@ -1511,7 +1511,8 @@ static int bind_single_export_beam(
     bs->img_shm = cacaosim_beam_shm_create(bs->name, ctx->nwf, 2u * nl);
     if (bs->img_shm.ID == -1)
     {
-        bench_dag_dag_err(err_buf, err_cap, "Failed creating export SHM stream for beam '%s'", bs->name);
+        bench_dag_err(err_buf, err_cap, "Failed creating export SHM stream for beam '%s'",
+                      bs->name);
         return -1;
     }
     if (bs->img_shm.im != NULL && bs->img_shm.im->array.F != NULL)
@@ -1550,7 +1551,7 @@ int cacaosim_bench_bind_export_beams(
 {
     if (ctx == NULL)
     {
-        bench_dag_dag_err(err_buf, err_cap, "NULL bench context");
+        bench_dag_err(err_buf, err_cap, "NULL bench context");
         return -1;
     }
     if (!ctx->connect_shm || csv_beams == NULL || csv_beams[0] == '\0')
@@ -1607,7 +1608,7 @@ int cacaosim_bench_bind_export_beams(
             int bidx = bench_dag_find_beam_name(ctx, tok);
             if (bidx < 0)
             {
-                bench_dag_dag_err(err_buf, err_cap, "Unknown beam '%s' in .export_beams", tok);
+                bench_dag_err(err_buf, err_cap, "Unknown beam '%s' in .export_beams", tok);
                 return -1;
             }
             if (bind_single_export_beam(ctx, (uint32_t) bidx, err_buf, err_cap) != 0)

@@ -62,7 +62,7 @@ int cacaosim_bench_init(
 {
     if (ctx == NULL || cfg == NULL)
     {
-        bench_dag_dag_err(err_buf, err_cap, "NULL bench context or config");
+        bench_dag_err(err_buf, err_cap, "NULL bench context or config");
         return -1;
     }
 
@@ -111,7 +111,7 @@ int cacaosim_bench_init(
         if (ctx->fallback_pup == NULL)
         {
             cacaosim_bench_free(ctx);
-            bench_dag_dag_err(err_buf, err_cap, "Out of memory allocating pupil");
+            bench_dag_err(err_buf, err_cap, "Out of memory allocating pupil");
             return -1;
         }
         cacaosim_pupil_cfg_t pcfg = {
@@ -183,7 +183,7 @@ int cacaosim_bench_init(
              (!ctx->d_wf_prev || !ctx->d_wf_curr)))
         {
             cacaosim_bench_free(ctx);
-            bench_dag_dag_err(err_buf, err_cap, "CUDA allocation failed for entrance buffers");
+            bench_dag_err(err_buf, err_cap, "CUDA allocation failed for entrance buffers");
             return -1;
         }
         cacaosim_cuda_h2d_f32(ctx->d_pup_amp, ctx->pup_ptr, ctx->npix_wf, ctx->cuda_stream);
@@ -200,7 +200,7 @@ int cacaosim_bench_init(
         if (!ctx->h_wf_prev || !ctx->h_wf_curr)
         {
             cacaosim_bench_free(ctx);
-            bench_dag_dag_err(err_buf, err_cap, "Host allocation failed for WF lerp buffers");
+            bench_dag_err(err_buf, err_cap, "Host allocation failed for WF lerp buffers");
             return -1;
         }
     }
@@ -216,7 +216,8 @@ int cacaosim_bench_init(
         if (!ctx->beams[b].opd || !ctx->beams[b].amp)
         {
             cacaosim_bench_free(ctx);
-            bench_dag_dag_err(err_buf, err_cap, "Out of memory allocating beam '%s'", ctx->beams[b].name);
+            bench_dag_err(err_buf, err_cap, "Out of memory allocating beam '%s'",
+                          ctx->beams[b].name);
             return -1;
         }
         if (ctx->use_cuda)
@@ -226,7 +227,8 @@ int cacaosim_bench_init(
             if (!ctx->beams[b].d_opd || !ctx->beams[b].d_amp)
             {
                 cacaosim_bench_free(ctx);
-                bench_dag_dag_err(err_buf, err_cap, "CUDA alloc failed for beam '%s'", ctx->beams[b].name);
+                bench_dag_err(err_buf, err_cap, "CUDA alloc failed for beam '%s'",
+                              ctx->beams[b].name);
                 return -1;
             }
         }
@@ -235,8 +237,8 @@ int cacaosim_bench_init(
     /* Promote root entrance beam to multi-wavelength unwrapped OPD cube when chrom_turb active */
     if (ctx->wf_chrom_nwl >= 2u)
     {
-        if (bench_dag_upgrade_beam_poly(ctx, &ctx->beams[0], ctx->wf_chrom_nwl, ctx->wf_chrom_wls, err_buf,
-                              err_cap) != 0)
+        if (bench_dag_upgrade_beam_poly(ctx, &ctx->beams[0], ctx->wf_chrom_nwl,
+                                        ctx->wf_chrom_wls, err_buf, err_cap) != 0)
         {
             cacaosim_bench_free(ctx);
             return -1;
@@ -256,7 +258,7 @@ int cacaosim_bench_init(
                               ctx->use_cuda, ctx->cuda_stream) != 0)
     {
         cacaosim_bench_free(ctx);
-        bench_dag_dag_err(err_buf, err_cap, "Failed to initialize entrance-pupil perturbation engine");
+        bench_dag_err(err_buf, err_cap, "Failed to initialize entrance-pupil perturbation engine");
         return -1;
     }
 
@@ -270,7 +272,7 @@ int cacaosim_bench_init(
             if (ctx->n_dms >= CACAOSIM_BENCH_MAX_DMS)
             {
                 cacaosim_bench_free(ctx);
-                bench_dag_dag_err(err_buf, err_cap, "Exceeded max DMs (%d)", CACAOSIM_BENCH_MAX_DMS);
+                bench_dag_err(err_buf, err_cap, "Exceeded max DMs (%d)", CACAOSIM_BENCH_MAX_DMS);
                 return -1;
             }
             nd->dm_slot                    = (int32_t) ctx->n_dms;
@@ -296,7 +298,8 @@ int cacaosim_bench_init(
                 if (nd->img_cmd.ID == -1)
                 {
                     cacaosim_bench_free(ctx);
-                    bench_dag_dag_err(err_buf, err_cap, "Failed creating DM stream '%s'", nd->cfg.in_cmd);
+                    bench_dag_err(err_buf, err_cap, "Failed creating DM stream '%s'",
+                                  nd->cfg.in_cmd);
                     return -1;
                 }
                 /* Adopt existing SHM actuator dimensions if stream was pre-created by cacao */
@@ -323,14 +326,14 @@ int cacaosim_bench_init(
             if (cacaosim_dm_init(&nd->dm_ctx, &nd->cfg.dm, ctx->cuda_stream) != 0)
             {
                 cacaosim_bench_free(ctx);
-                bench_dag_dag_err(err_buf, err_cap, "Failed initializing DM '%s'", nd->cfg.id);
+                bench_dag_err(err_buf, err_cap, "Failed initializing DM '%s'", nd->cfg.id);
                 return -1;
             }
             /* Propagate polychromatic cube width if DM sits downstream of a poly coronagraph */
             const cacaosim_beam_slot_t *bin_dm = &ctx->beams[nd->in_idx];
             if (bin_dm->nlam > 1u &&
-                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_dm->nlam, bin_dm->lam_um,
-                                  err_buf, err_cap) != 0)
+                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_dm->nlam,
+                                            bin_dm->lam_um, err_buf, err_cap) != 0)
             {
                 cacaosim_bench_free(ctx);
                 return -1;
@@ -354,8 +357,8 @@ int cacaosim_bench_init(
             }
             const cacaosim_beam_slot_t *bin_adc = &ctx->beams[nd->in_idx];
             if (bin_adc->nlam > 1u &&
-                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_adc->nlam, bin_adc->lam_um,
-                                  err_buf, err_cap) != 0)
+                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_adc->nlam,
+                                            bin_adc->lam_um, err_buf, err_cap) != 0)
             {
                 cacaosim_bench_free(ctx);
                 return -1;
@@ -377,8 +380,8 @@ int cacaosim_bench_init(
             cacaosim_optic_init(&nd->optic_ctx, &nd->cfg.optic, (double) cfg->tel_diam_m);
             const cacaosim_beam_slot_t *bin_opt = &ctx->beams[nd->in_idx];
             if (bin_opt->nlam > 1u &&
-                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_opt->nlam, bin_opt->lam_um,
-                                  err_buf, err_cap) != 0)
+                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_opt->nlam,
+                                            bin_opt->lam_um, err_buf, err_cap) != 0)
             {
                 cacaosim_bench_free(ctx);
                 return -1;
@@ -396,7 +399,8 @@ int cacaosim_bench_init(
                     bench_dag_connect_opt_2df32(nd->cfg.ncpa_refl, ctx->nwf, &nd->img_ncpa_refl);
                 nd->h_ncpa_trans =
                     bench_dag_connect_opt_2df32(nd->cfg.ncpa_trans, ctx->nwf, &nd->img_ncpa_trans);
-                nd->h_pup_refl  = bench_dag_connect_opt_2df32(nd->cfg.pup_refl, ctx->nwf, &nd->img_pup_refl);
+                nd->h_pup_refl =
+                    bench_dag_connect_opt_2df32(nd->cfg.pup_refl, ctx->nwf, &nd->img_pup_refl);
                 nd->h_pup_trans =
                     bench_dag_connect_opt_2df32(nd->cfg.pup_trans, ctx->nwf, &nd->img_pup_trans);
             }
@@ -431,15 +435,15 @@ int cacaosim_bench_init(
             if (bin_sp->nlam > 1u)
             {
                 if (nd->refl_idx >= 0 &&
-                    bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->refl_idx], bin_sp->nlam, bin_sp->lam_um,
-                                      err_buf, err_cap) != 0)
+                    bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->refl_idx], bin_sp->nlam,
+                                                bin_sp->lam_um, err_buf, err_cap) != 0)
                 {
                     cacaosim_bench_free(ctx);
                     return -1;
                 }
                 if (nd->trans_idx >= 0 &&
-                    bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->trans_idx], bin_sp->nlam, bin_sp->lam_um,
-                                      err_buf, err_cap) != 0)
+                    bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->trans_idx], bin_sp->nlam,
+                                                bin_sp->lam_um, err_buf, err_cap) != 0)
                 {
                     cacaosim_bench_free(ctx);
                     return -1;
@@ -475,33 +479,33 @@ int cacaosim_bench_init(
             int                   m_rc  = 0;
             if (m_rc == 0)
             {
-                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_pup_amp, connect_shm, &masks.pup_amp, err_buf,
-                                          err_cap);
+                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_pup_amp, connect_shm,
+                                                    &masks.pup_amp, err_buf, err_cap);
             }
             if (m_rc == 0)
             {
-                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_pup_pha, connect_shm, &masks.pup_pha, err_buf,
-                                          err_cap);
+                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_pup_pha, connect_shm,
+                                                    &masks.pup_pha, err_buf, err_cap);
             }
             if (m_rc == 0)
             {
-                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_fpm_amp, connect_shm, &masks.fpm_amp, err_buf,
-                                          err_cap);
+                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_fpm_amp, connect_shm,
+                                                    &masks.fpm_amp, err_buf, err_cap);
             }
             if (m_rc == 0)
             {
-                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_fpm_pha, connect_shm, &masks.fpm_pha, err_buf,
-                                          err_cap);
+                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_fpm_pha, connect_shm,
+                                                    &masks.fpm_pha, err_buf, err_cap);
             }
             if (m_rc == 0)
             {
-                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_lyot, connect_shm, &masks.lyot_amp, err_buf,
-                                          err_cap);
+                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_lyot, connect_shm,
+                                                    &masks.lyot_amp, err_buf, err_cap);
             }
             if (m_rc == 0)
             {
-                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_lyot_pha, connect_shm, &masks.lyot_pha,
-                                          err_buf, err_cap);
+                m_rc = bench_dag_load_opt_coro_mask(nd->cfg.in_lyot_pha, connect_shm,
+                                                    &masks.lyot_pha, err_buf, err_cap);
             }
 
             int init_rc = (m_rc == 0) ? cacaosim_coro_init_masks(&nd->coro_ctx, &nd->cfg.coro,
@@ -519,7 +523,8 @@ int cacaosim_bench_init(
                 cacaosim_bench_free(ctx);
                 if (m_rc == 0)
                 {
-                    bench_dag_dag_err(err_buf, err_cap, "Failed initializing coronagraph '%s'", nd->cfg.id);
+                    bench_dag_err(err_buf, err_cap, "Failed initializing coronagraph '%s'",
+                                  nd->cfg.id);
                 }
                 return -1;
             }
@@ -530,8 +535,9 @@ int cacaosim_bench_init(
             }
             /* Widen output science and LOWFS beams to [eff_nlam, nwf, nwf] when broadband */
             if (nd->coro_ctx.eff_nlam > 1 &&
-                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], (uint32_t) nd->coro_ctx.eff_nlam,
-                                  nd->coro_ctx.lam_um, err_buf, err_cap) != 0)
+                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx],
+                                            (uint32_t) nd->coro_ctx.eff_nlam, nd->coro_ctx.lam_um,
+                                            err_buf, err_cap) != 0)
             {
                 cacaosim_bench_free(ctx);
                 return -1;
@@ -596,7 +602,7 @@ int cacaosim_bench_init(
                     if (nd->img_wfe.ID == -1)
                     {
                         cacaosim_bench_free(ctx);
-                        bench_dag_dag_err(err_buf, err_cap, "Failed creating WFE stream '%s'",
+                        bench_dag_err(err_buf, err_cap, "Failed creating WFE stream '%s'",
                                 nd->cfg.in_wfe);
                         return -1;
                     }
@@ -627,7 +633,8 @@ int cacaosim_bench_init(
                 if (nd->wfe_m_buf == NULL)
                 {
                     cacaosim_bench_free(ctx);
-                    bench_dag_dag_err(err_buf, err_cap, "Out of memory allocating WFE map '%s'", nd->cfg.id);
+                    bench_dag_err(err_buf, err_cap, "Out of memory allocating WFE map '%s'",
+                                  nd->cfg.id);
                     return -1;
                 }
                 cacaosim_make_wfe_m(ctx->nwf, cfg->pup_diam, ctx->pup_ptr, rms_m,
@@ -647,7 +654,8 @@ int cacaosim_bench_init(
                 if (nd->d_wfe_m == NULL)
                 {
                     cacaosim_bench_free(ctx);
-                    bench_dag_dag_err(err_buf, err_cap, "CUDA alloc failed for WFE map '%s'", nd->cfg.id);
+                    bench_dag_err(err_buf, err_cap, "CUDA alloc failed for WFE map '%s'",
+                                  nd->cfg.id);
                     return -1;
                 }
                 cacaosim_cuda_h2d_f32(nd->d_wfe_m, src_wfe, ctx->npix_wf, ctx->cuda_stream);
@@ -655,8 +663,8 @@ int cacaosim_bench_init(
 
             const cacaosim_beam_slot_t *bin_wfe = &ctx->beams[nd->in_idx];
             if (bin_wfe->nlam > 1u &&
-                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_wfe->nlam, bin_wfe->lam_um,
-                                  err_buf, err_cap) != 0)
+                bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_wfe->nlam,
+                                            bin_wfe->lam_um, err_buf, err_cap) != 0)
             {
                 cacaosim_bench_free(ctx);
                 return -1;
@@ -668,7 +676,8 @@ int cacaosim_bench_init(
             if (ctx->n_sensors >= CACAOSIM_BENCH_MAX_SENSORS)
             {
                 cacaosim_bench_free(ctx);
-                bench_dag_dag_err(err_buf, err_cap, "Exceeded max sensors (%d)", CACAOSIM_BENCH_MAX_SENSORS);
+                bench_dag_err(err_buf, err_cap, "Exceeded max sensors (%d)",
+                              CACAOSIM_BENCH_MAX_SENSORS);
                 return -1;
             }
             nd->sensor_slot                        = (int32_t) ctx->n_sensors;
@@ -851,7 +860,7 @@ int cacaosim_bench_init(
             if (rc != 0)
             {
                 cacaosim_bench_free(ctx);
-                bench_dag_dag_err(err_buf, err_cap, "Failed initializing sensor '%s'", nd->cfg.id);
+                bench_dag_err(err_buf, err_cap, "Failed initializing sensor '%s'", nd->cfg.id);
                 return -1;
             }
 
@@ -863,7 +872,7 @@ int cacaosim_bench_init(
                 if (nd->img_cam.ID == -1)
                 {
                     cacaosim_bench_free(ctx);
-                    bench_dag_dag_err(err_buf, err_cap, "Failed creating camera stream '%s'",
+                    bench_dag_err(err_buf, err_cap, "Failed creating camera stream '%s'",
                             nd->cfg.out_cam);
                     return -1;
                 }
@@ -891,8 +900,8 @@ int cacaosim_bench_init(
 
     /*
      * Zero-copy pointer aliasing for identity splitter arms (no NCPA, no stop mask, identity 2D
-     * registration). Performed after all polychromatic `bench_dag_upgrade_beam_poly()` expansions complete
-     * so downstream consumers read upstream `[OPD_um, Amplitude]` buffers directly.
+     * registration). Performed after all polychromatic `bench_dag_upgrade_beam_poly()` expansions
+     * complete so downstream consumers read upstream `[OPD_um, Amplitude]` buffers directly.
      */
     for (uint32_t i = 0; i < ctx->n_nodes; i++)
     {
@@ -1183,7 +1192,8 @@ void cacaosim_bench_print_summary(const cacaosim_bench_ctx_t *ctx, FILE *fp)
         else if (nd->cfg.kind == CACAOSIM_NODE_ADC)
         {
             fprintf(fp,
-                    "  [%u] %-8s %-12s : %s -> %s (%s, %s/%s, psi=%.1fdeg, res Vis/J/H=%.1f/%.1f/%.1fmas)\n",
+                    "  [%u] %-8s %-12s : %s -> %s (%s, %s/%s, psi=%.1fdeg, "
+                    "res Vis/J/H=%.1f/%.1f/%.1fmas)\n",
                     i, ks, nd->cfg.id, nd->cfg.in_beam, nd->cfg.out_beam,
                     cacaosim_adc_preset_name(nd->cfg.adc.preset),
                     cacaosim_adc_mode_name(nd->cfg.adc.mode),

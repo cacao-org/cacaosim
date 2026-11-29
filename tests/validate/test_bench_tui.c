@@ -750,8 +750,9 @@ void test_options_schema_and_tui_coverage(void)
             }
             else
             {
-                snprintf(doc, sizeof(doc), "[bench]\nnwf = 64\n[%s.t0]\nin = \"b_pup\"\n%s = \"%s\"\n",
-                         sec_tok, p, sval);
+                snprintf(doc, sizeof(doc),
+                         "[bench]\nnwf = 64\n[%s.t0]\nin = \"b_pup\"\n%s = \"%s\"\n", sec_tok,
+                         p, sval);
             }
             if (cacaosim_bench_parse_str(doc, &tcfg, err, sizeof(err)) != 0)
             {

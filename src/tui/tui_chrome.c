@@ -146,7 +146,8 @@ static void render_header_and_tabs(cs_tui_app_t *app)
             break;
         }
         rx_cur -= alen;
-        cs_tui_draw_btn(app, rx_cur, 1, acts[a].lbl, acts[a].hk, 0, acts[a].fg, acts[a].bg, acts[a].tip);
+        cs_tui_draw_btn(app, rx_cur, 1, acts[a].lbl, acts[a].hk, 0, acts[a].fg, acts[a].bg,
+                        acts[a].tip);
         rx_cur -= 1;
     }
 }
@@ -225,8 +226,8 @@ static void render_bottom_bars(cs_tui_app_t *app)
         rx += cs_tui_draw_btn(app, rx, sy, t_lbl, CS_HIT_THEME_BTN, 0, pal->fg_accent, pal->bg_bar,
                        "Open color theme selector [T]") +
               1;
-        rx += cs_tui_draw_btn(app, rx, sy, "[q:exit]", CS_HIT_EXIT_BTN, 0, pal->fg_error, pal->bg_bar,
-                       "Quit cacaosim-CTRL [q]") +
+        rx += cs_tui_draw_btn(app, rx, sy, "[q:exit]", CS_HIT_EXIT_BTN, 0, pal->fg_error,
+                              pal->bg_bar, "Quit cacaosim-CTRL [q]") +
               2;
 
         time_t     wall = time(NULL);
@@ -334,8 +335,8 @@ static void render_modal(cs_tui_app_t *app)
         }
         cs_printf_at(&app->scr, mx + 2, my + 15, mw - 4, pal->fg_muted, pal->bg_popup, 0u, 1, "%s",
                      descs[(app->modal_sel >= 0 && app->modal_sel < 11) ? app->modal_sel : 0]);
-        cs_tui_draw_btn(app, mx + mw - 22, my + 16, "[Enter:Insert]", CS_HIT_MODAL_OK, 0, pal->fg_active,
-                 pal->bg_panel_alt, "Insert selected optical element");
+        cs_tui_draw_btn(app, mx + mw - 22, my + 16, "[Enter:Insert]", CS_HIT_MODAL_OK, 0,
+                        pal->fg_active, pal->bg_panel_alt, "Insert selected optical element");
         cs_tui_draw_btn(app, mx + mw - 7, my + 16, "[Esc]", CS_HIT_MODAL_CANCEL, 0, pal->fg_error,
                  pal->bg_panel_alt, "Cancel");
         return;
@@ -470,8 +471,8 @@ static void render_modal(cs_tui_app_t *app)
         cs_fill_rect(&app->scr, mx + 2, my + 3, mw - 4, 1, pal->fg_bright, pal->bg_input);
         cs_printf_at(&app->scr, mx + 2, my + 3, mw - 5, pal->fg_accent, pal->bg_input, CS_ATTR_BOLD,
                      1, "%s_", app->modal_input);
-        cs_tui_draw_btn(app, mx + mw - 18, my + 5, "[Enter:Confirm]", CS_HIT_MODAL_OK, 0, pal->fg_active,
-                 pal->bg_panel_alt, "Confirm file operation");
+        cs_tui_draw_btn(app, mx + mw - 18, my + 5, "[Enter:Confirm]", CS_HIT_MODAL_OK, 0,
+                        pal->fg_active, pal->bg_panel_alt, "Confirm file operation");
         return;
     }
 
@@ -488,8 +489,8 @@ static void render_modal(cs_tui_app_t *app)
         cs_put_str(&app->scr, mx + 2, my + 2, mw - 4,
                    "Discard unsaved optical bench edits and continue?", pal->fg_bright,
                    pal->bg_popup, 0u, 1);
-        cs_tui_draw_btn(app, mx + 12, my + 4, "[y: Discard & Continue]", CS_HIT_MODAL_OK, 0, pal->fg_error,
-                 pal->bg_panel_alt, "Proceed without saving");
+        cs_tui_draw_btn(app, mx + 12, my + 4, "[y: Discard & Continue]", CS_HIT_MODAL_OK, 0,
+                        pal->fg_error, pal->bg_panel_alt, "Proceed without saving");
         cs_tui_draw_btn(app, mx + 38, my + 4, "[n: Cancel]", CS_HIT_MODAL_CANCEL, 0, pal->fg_active,
                  pal->bg_panel_alt, "Return to builder");
         return;
@@ -565,7 +566,8 @@ static void render_modal(cs_tui_app_t *app)
                 matches[n_match++] = i;
                 continue;
             }
-            const char *fields[5] = { o->section, o->key, o->aliases, o->fps_param, o->description };
+            const char *fields[5] = { o->section, o->key, o->aliases, o->fps_param,
+                                      o->description };
             int         hit       = 0;
             for (int f = 0; f < 5 && !hit; f++)
             {

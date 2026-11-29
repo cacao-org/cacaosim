@@ -4,7 +4,8 @@
 
 /**
  * @file    cacaosim_optic_FPS.c
- * @brief   MILK_RUNNABLE FPS compute unit for inline transmissive optical elements (`cacaosim.optic`)
+ * @brief   MILK_RUNNABLE FPS compute unit for inline transmissive optical elements
+ *          (`cacaosim.optic`)
  */
 
 #include <stdio.h>

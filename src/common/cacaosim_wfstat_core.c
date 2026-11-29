@@ -167,7 +167,7 @@ int cacaosim_wfstat_init(
         for (int c = 0; c < CACAOSIM_WFSTAT_NB_STREHL; c++)
         {
             cacaosim_wfstat_strehl_t *st = &ws->strehl[c];
-            st->img                      = stream_connect(cacaosim_wfstat_strehl_defs[c].stream_name);
+            st->img = stream_connect(cacaosim_wfstat_strehl_defs[c].stream_name);
             if (st->img.ID != -1 && st->img.md != NULL)
             {
                 st->cap     = ws->ts_cap;

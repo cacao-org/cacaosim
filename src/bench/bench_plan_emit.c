@@ -44,7 +44,7 @@ int cacaosim_bench_emit_plan(
 {
     if (plan_dir == NULL || plan_dir[0] == '\0')
     {
-        bench_plan_plan_err(err_buf, err_cap, "Empty plan_dir passed to cacaosim_bench_emit_plan()");
+        bench_plan_err(err_buf, err_cap, "Empty plan_dir passed to cacaosim_bench_emit_plan()");
         return -1;
     }
 
@@ -60,7 +60,8 @@ int cacaosim_bench_emit_plan(
 
     if (mkdir(plan_dir, 0775) != 0 && errno != EEXIST)
     {
-        bench_plan_plan_err(err_buf, err_cap, "Cannot create plan_dir '%s': %s", plan_dir, strerror(errno));
+        bench_plan_err(err_buf, err_cap, "Cannot create plan_dir '%s': %s", plan_dir,
+                       strerror(errno));
         return -1;
     }
 
@@ -137,7 +138,7 @@ int cacaosim_bench_emit_plan(
             goto fail_close;
         }
 
-        bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_pup");
+        bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_pup");
 
         if (inc_atmturb)
         {
@@ -175,11 +176,11 @@ int cacaosim_bench_emit_plan(
                     nact, nact, wfs_ncam, wfs_ncam, fp_ncam, fp_ncam, fp_plus, fp_ncam, fp_ncam,
                     fp_plus);
 
-            bench_plan_add_unique_item(units, &n_units, PLAN_MAX_UNITS, "csim_htsim");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "aol0_dmC");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "aol0_wfsim");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_fpcam");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_fplong");
+            bench_plan_add_item(units, &n_units, PLAN_MAX_UNITS, "csim_htsim");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "aol0_dmC");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "aol0_wfsim");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_fpcam");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_fplong");
         }
         else
         {
@@ -231,14 +232,14 @@ int cacaosim_bench_emit_plan(
             fprintf(f_wav, "WAIT\taol0_wfsim:%ux%u+1 csim_fpcam:%ux%u+1 csim_fplong:%ux%u+1\n",
                     wfs_ncam, wfs_ncam, fp_ncam, fp_ncam, fp_ncam, fp_ncam);
 
-            bench_plan_add_unique_item(units, &n_units, PLAN_MAX_UNITS, "csim_dmsim");
-            bench_plan_add_unique_item(units, &n_units, PLAN_MAX_UNITS, "csim_pyrwfs");
-            bench_plan_add_unique_item(units, &n_units, PLAN_MAX_UNITS, "csim_fpcam");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "dm00disp");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_dmopd");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "aol0_wfsim");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_fpcam");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_fplong");
+            bench_plan_add_item(units, &n_units, PLAN_MAX_UNITS, "csim_dmsim");
+            bench_plan_add_item(units, &n_units, PLAN_MAX_UNITS, "csim_pyrwfs");
+            bench_plan_add_item(units, &n_units, PLAN_MAX_UNITS, "csim_fpcam");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "dm00disp");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_dmopd");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "aol0_wfsim");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_fpcam");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, "csim_fplong");
         }
 
         fprintf(f_meta, "BENCH_NAME\tflat_scao\n");
@@ -262,7 +263,7 @@ int cacaosim_bench_emit_plan(
     {
         if (bench_file == NULL || bench_file[0] == '\0')
         {
-            bench_plan_plan_err(err_buf, err_cap, "Missing .bench file path");
+            bench_plan_err(err_buf, err_cap, "Missing .bench file path");
             return -1;
         }
 
@@ -289,15 +290,16 @@ int cacaosim_bench_emit_plan(
         snprintf(bench_dir_buf, sizeof(bench_dir_buf), "%s", bench_file);
         const char *bench_dir = dirname(bench_dir_buf);
 
-        int pup_is_fits = bench_plan_stage_fits_field(cfg.in_pup, sizeof(cfg.in_pup), bench_dir, "bench",
+        int pup_is_fits = bench_plan_stage_fits(cfg.in_pup, sizeof(cfg.in_pup), bench_dir, "bench",
                                            "pup", stages, &n_stages, streams, &n_streams, &sig,
                                            err_buf, err_cap);
         if (pup_is_fits < 0)
         {
             return -1;
         }
-        if (bench_plan_stage_fits_field(cfg.in_ncpa, sizeof(cfg.in_ncpa), bench_dir, "bench", "ncpa", stages,
-                             &n_stages, streams, &n_streams, &sig, err_buf, err_cap) < 0)
+        if (bench_plan_stage_fits(cfg.in_ncpa, sizeof(cfg.in_ncpa), bench_dir, "bench", "ncpa",
+                                  stages, &n_stages, streams, &n_streams, &sig, err_buf,
+                                  err_cap) < 0)
         {
             return -1;
         }
@@ -305,44 +307,45 @@ int cacaosim_bench_emit_plan(
         for (uint32_t i = 0; i < cfg.n_nodes; i++)
         {
             cacaosim_node_cfg_t *nd = &cfg.nodes[i];
-            if (bench_plan_stage_fits_field(nd->in_pup_amp, sizeof(nd->in_pup_amp), bench_dir, nd->id, "pamp",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->in_pup_pha, sizeof(nd->in_pup_pha), bench_dir, nd->id, "ppha",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->in_fpm_amp, sizeof(nd->in_fpm_amp), bench_dir, nd->id, "famp",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->in_fpm_pha, sizeof(nd->in_fpm_pha), bench_dir, nd->id, "fpha",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->in_lyot, sizeof(nd->in_lyot), bench_dir, nd->id, "lamp",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->in_lyot_pha, sizeof(nd->in_lyot_pha), bench_dir, nd->id,
-                                 "lpha", stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->in_flat, sizeof(nd->in_flat), bench_dir, nd->id, "flat",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->in_ncpa, sizeof(nd->in_ncpa), bench_dir, nd->id, "ncpa",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->ncpa_refl, sizeof(nd->ncpa_refl), bench_dir, nd->id, "rncp",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->ncpa_trans, sizeof(nd->ncpa_trans), bench_dir, nd->id, "tncp",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->pup_refl, sizeof(nd->pup_refl), bench_dir, nd->id, "rpup",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->pup_trans, sizeof(nd->pup_trans), bench_dir, nd->id, "tpup",
-                                 stages, &n_stages, streams, &n_streams, &sig, err_buf,
-                                 err_cap) < 0 ||
-                bench_plan_stage_fits_field(nd->in_wfe, sizeof(nd->in_wfe), bench_dir, nd->id, "wfe", stages,
-                                 &n_stages, streams, &n_streams, &sig, err_buf, err_cap) < 0)
+            if (bench_plan_stage_fits(nd->in_pup_amp, sizeof(nd->in_pup_amp), bench_dir, nd->id,
+                                      "pamp", stages, &n_stages, streams, &n_streams, &sig,
+                                      err_buf, err_cap) < 0 ||
+                bench_plan_stage_fits(nd->in_pup_pha, sizeof(nd->in_pup_pha), bench_dir, nd->id,
+                                      "ppha", stages, &n_stages, streams, &n_streams, &sig,
+                                      err_buf, err_cap) < 0 ||
+                bench_plan_stage_fits(nd->in_fpm_amp, sizeof(nd->in_fpm_amp), bench_dir, nd->id,
+                                      "famp", stages, &n_stages, streams, &n_streams, &sig,
+                                      err_buf, err_cap) < 0 ||
+                bench_plan_stage_fits(nd->in_fpm_pha, sizeof(nd->in_fpm_pha), bench_dir, nd->id,
+                                      "fpha", stages, &n_stages, streams, &n_streams, &sig,
+                                      err_buf, err_cap) < 0 ||
+                bench_plan_stage_fits(nd->in_lyot, sizeof(nd->in_lyot), bench_dir, nd->id, "lamp",
+                                      stages, &n_stages, streams, &n_streams, &sig, err_buf,
+                                      err_cap) < 0 ||
+                bench_plan_stage_fits(nd->in_lyot_pha, sizeof(nd->in_lyot_pha), bench_dir, nd->id,
+                                      "lpha", stages, &n_stages, streams, &n_streams, &sig,
+                                      err_buf, err_cap) < 0 ||
+                bench_plan_stage_fits(nd->in_flat, sizeof(nd->in_flat), bench_dir, nd->id, "flat",
+                                      stages, &n_stages, streams, &n_streams, &sig, err_buf,
+                                      err_cap) < 0 ||
+                bench_plan_stage_fits(nd->in_ncpa, sizeof(nd->in_ncpa), bench_dir, nd->id, "ncpa",
+                                      stages, &n_stages, streams, &n_streams, &sig, err_buf,
+                                      err_cap) < 0 ||
+                bench_plan_stage_fits(nd->ncpa_refl, sizeof(nd->ncpa_refl), bench_dir, nd->id,
+                                      "rncp", stages, &n_stages, streams, &n_streams, &sig,
+                                      err_buf, err_cap) < 0 ||
+                bench_plan_stage_fits(nd->ncpa_trans, sizeof(nd->ncpa_trans), bench_dir, nd->id,
+                                      "tncp", stages, &n_stages, streams, &n_streams, &sig,
+                                      err_buf, err_cap) < 0 ||
+                bench_plan_stage_fits(nd->pup_refl, sizeof(nd->pup_refl), bench_dir, nd->id, "rpup",
+                                      stages, &n_stages, streams, &n_streams, &sig, err_buf,
+                                      err_cap) < 0 ||
+                bench_plan_stage_fits(nd->pup_trans, sizeof(nd->pup_trans), bench_dir, nd->id,
+                                      "tpup", stages, &n_stages, streams, &n_streams, &sig,
+                                      err_buf, err_cap) < 0 ||
+                bench_plan_stage_fits(nd->in_wfe, sizeof(nd->in_wfe), bench_dir, nd->id, "wfe",
+                                      stages, &n_stages, streams, &n_streams, &sig, err_buf,
+                                      err_cap) < 0)
             {
                 return -1;
             }
@@ -392,7 +395,7 @@ int cacaosim_bench_emit_plan(
         const char *mkpupil_out = (!pup_is_fits && cfg.in_pup[0] != '\0') ? cfg.in_pup : "";
         if (cfg.in_pup[0] != '\0')
         {
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, cfg.in_pup);
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, cfg.in_pup);
         }
 
         float base_rate = (cfg.master_hz > 0.1f) ? cfg.master_hz : 2000.0f;
@@ -402,11 +405,11 @@ int cacaosim_bench_emit_plan(
 
         if (inc_atmturb)
         {
-            bench_plan_emit_atmturb_plan(f_man, f_bat, f_wav, cfg.nwf, atm_rate, cfg.pup_diam, cfg.tel_diam_m,
-                              cfg.ref_lambda, opts.seeing_arcsec, atm_master, cfg.in_wf,
-                              cfg.atm_disp.zenith_deg, cfg.atm_disp.disp_pa_deg, cfg.site_alt_m,
-                              cfg.chrom_turb, cfg.chrom_lambdas, units, &n_units, streams,
-                              &n_streams);
+            bench_plan_emit_atmturb_plan(f_man, f_bat, f_wav, cfg.nwf, atm_rate, cfg.pup_diam,
+                                         cfg.tel_diam_m, cfg.ref_lambda, opts.seeing_arcsec,
+                                         atm_master, cfg.in_wf, cfg.atm_disp.zenith_deg,
+                                         cfg.atm_disp.disp_pa_deg, cfg.site_alt_m, cfg.chrom_turb,
+                                         cfg.chrom_lambdas, units, &n_units, streams, &n_streams);
         }
 
         if (!opts.modular_mode)
@@ -450,14 +453,14 @@ int cacaosim_bench_emit_plan(
                         uint32_t ny = (nd->cfg.dm.dm_mode == 1) ? 1u : nd->cfg.dm.nact_y;
                         fprintf(f_wav, "%s%s:%ux%u", first_w ? "" : " ", nd->cfg.in_cmd, nx, ny);
                         first_w = 0;
-                        bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_cmd);
+                        bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_cmd);
                     }
                     if (nd->cfg.out_opd[0] != '\0')
                     {
                         fprintf(f_wav, "%s%s:%ux%u+1", first_w ? "" : " ", nd->cfg.out_opd,
                                 cfg.nwf, cfg.nwf);
                         first_w = 0;
-                        bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_opd);
+                        bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_opd);
                     }
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_WFE && nd->cfg.in_wfe[0] != '\0')
@@ -465,7 +468,7 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_wav, "%s%s:%ux%u", first_w ? "" : " ", nd->cfg.in_wfe, cfg.nwf,
                             cfg.nwf);
                     first_w = 0;
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_wfe);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_wfe);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_ADC)
                 {
@@ -473,14 +476,15 @@ int cacaosim_bench_emit_plan(
                     {
                         fprintf(f_wav, "%s%s:2x1", first_w ? "" : " ", nd->cfg.in_cmd);
                         first_w = 0;
-                        bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_cmd);
+                        bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_cmd);
                     }
                     if (nd->cfg.out_state[0] != '\0')
                     {
                         fprintf(f_wav, "%s%s:%ux1+1", first_w ? "" : " ", nd->cfg.out_state,
                                 (unsigned) CACAOSIM_ADC_STATE_LEN);
                         first_w = 0;
-                        bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_state);
+                        bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS,
+                                            nd->cfg.out_state);
                     }
                 }
                 else if (nd->cfg.kind >= CACAOSIM_NODE_PYRWFS &&
@@ -492,19 +496,20 @@ int cacaosim_bench_emit_plan(
                         fprintf(f_wav, "%s%s:%ux%u%s", first_w ? "" : " ", nd->cfg.out_cam,
                                 nd->ncam, nd->ncam, plus);
                         first_w = 0;
-                        bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
+                        bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
                     }
                     if (nd->cfg.kind == CACAOSIM_NODE_FPCAM && nd->cfg.out_long[0] != '\0')
                     {
                         fprintf(f_wav, "%s%s:%ux%u%s", first_w ? "" : " ", nd->cfg.out_long,
                                 nd->ncam, nd->ncam, plus);
                         first_w = 0;
-                        bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_long);
+                        bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS,
+                                            nd->cfg.out_long);
                     }
                 }
             }
             fprintf(f_wav, "\n");
-            bench_plan_add_unique_item(units, &n_units, PLAN_MAX_UNITS, "csim_htsim");
+            bench_plan_add_item(units, &n_units, PLAN_MAX_UNITS, "csim_htsim");
         }
         else
         {
@@ -620,8 +625,8 @@ int cacaosim_bench_emit_plan(
             {
                 fprintf(f_wav, "WAIT\t%s:%ux%ux2+1\n", root_beam, cfg.nwf, cfg.nwf);
             }
-            bench_plan_add_unique_item(units, &n_units, PLAN_MAX_UNITS, "csim_mkbeam");
-            bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, root_beam);
+            bench_plan_add_item(units, &n_units, PLAN_MAX_UNITS, "csim_mkbeam");
+            bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, root_beam);
 
             /* Emit manifest + batch parameters for every topologically sorted optical node */
             for (uint32_t i = 0; i < ctx.n_nodes; i++)
@@ -629,7 +634,7 @@ int cacaosim_bench_emit_plan(
                 const cacaosim_bench_node_t *nd = &ctx.nodes[i];
                 char                         fps[CACAOSIM_BENCH_NAME_LEN];
                 snprintf(fps, sizeof(fps), "csim_%.56s", nd->cfg.id);
-                bench_plan_add_unique_item(units, &n_units, PLAN_MAX_UNITS, fps);
+                bench_plan_add_item(units, &n_units, PLAN_MAX_UNITS, fps);
 
                 const char *inb = ctx.beams[nd->in_idx].name;
 
@@ -693,9 +698,9 @@ int cacaosim_bench_emit_plan(
                     bench_plan_emit_reg_params(f_bat, fps, &nd->cfg.reg);
                     fprintf(f_bat, "%s.backend = %d\n", fps, cfg.backend);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, cmd);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, opd);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, cmd);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, opd);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_SPLITTER)
                 {
@@ -733,7 +738,8 @@ int cacaosim_bench_emit_plan(
                     {
                         fprintf(f_bat, "%s.trans_preset = %s\n", fps,
                                 cacaosim_optic_preset_name(nd->cfg.trans_optic.preset));
-                        bench_plan_emit_str_if_set(f_bat, fps, ".trans_mat", nd->cfg.trans_optic.mat1);
+                        bench_plan_emit_str_if_set(f_bat, fps, ".trans_mat",
+                                                   nd->cfg.trans_optic.mat1);
                         fprintf(f_bat, "%s.trans_thick_mm = %.8g\n", fps,
                                 nd->cfg.trans_optic.thick1_mm);
                         fprintf(f_bat, "%s.trans_aoi_deg = %.8g\n", fps,
@@ -751,8 +757,8 @@ int cacaosim_bench_emit_plan(
                                 nd->cfg.trans_optic.subtract_ref);
                     }
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_refl);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_trans);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_refl);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_trans);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_CORO)
                 {
@@ -765,7 +771,8 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.out_beam = %s\n", fps, nd->cfg.out_beam);
                     bench_plan_emit_str_if_set(f_bat, fps, ".out_lowfs", nd->cfg.out_lowfs);
                     bench_plan_emit_str_if_set(f_bat, fps, ".out_pre_lyot", nd->cfg.out_pre_lyot);
-                    bench_plan_emit_str_if_set(f_bat, fps, ".out_pre_lyot_long", nd->cfg.out_pre_lyot_long);
+                    bench_plan_emit_str_if_set(f_bat, fps, ".out_pre_lyot_long",
+                                               nd->cfg.out_pre_lyot_long);
                     bench_plan_emit_str_if_set(f_bat, fps, ".in_pup_amp", nd->cfg.in_pup_amp);
                     bench_plan_emit_str_if_set(f_bat, fps, ".in_pup_pha", nd->cfg.in_pup_pha);
                     bench_plan_emit_str_if_set(f_bat, fps, ".in_fpm_amp", nd->cfg.in_fpm_amp);
@@ -800,10 +807,11 @@ int cacaosim_bench_emit_plan(
                             nd->cfg.coro.lyot_spider_offset);
                     fprintf(f_bat, "%s.backend = %d\n", fps, cfg.backend);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_lowfs);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_pre_lyot);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS,
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_lowfs);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS,
+                                        nd->cfg.out_pre_lyot);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS,
                                     nd->cfg.out_pre_lyot_long);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_WFE)
@@ -835,8 +843,8 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.tput = %.8g\n", fps, nd->cfg.tput);
                     bench_plan_emit_reg_params(f_bat, fps, &nd->cfg.reg);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, wfe_s);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, wfe_s);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_ADC)
                 {
@@ -887,9 +895,9 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.tput_base = %.8g\n", fps, nd->cfg.adc.tput_base);
                     fprintf(f_bat, "%s.dt_sec = %.7f\n", fps, dt_s);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_cmd);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_state);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.in_cmd);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_state);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
                 {
@@ -924,7 +932,7 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.lambda_cut = %.8g\n", fps, nd->cfg.optic.lambda_cut);
                     fprintf(f_bat, "%s.roll_um = %.8g\n", fps, nd->cfg.optic.roll_um);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_beam);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_PYRWFS)
                 {
@@ -963,7 +971,7 @@ int cacaosim_bench_emit_plan(
                             (unsigned long long) nd->cfg.pyrwfs.rng_seed);
                     fprintf(f_bat, "%s.backend = %d\n", fps, cfg.backend);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_SHWFS)
                 {
@@ -995,7 +1003,7 @@ int cacaosim_bench_emit_plan(
                             (unsigned long long) nd->cfg.shwfs.rng_seed);
                     fprintf(f_bat, "%s.backend = %d\n", fps, cfg.backend);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_ZWFS)
                 {
@@ -1029,7 +1037,7 @@ int cacaosim_bench_emit_plan(
                             (unsigned long long) nd->cfg.zwfs.rng_seed);
                     fprintf(f_bat, "%s.backend = %d\n", fps, cfg.backend);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
                 }
                 else if (nd->cfg.kind == CACAOSIM_NODE_FPCAM)
                 {
@@ -1063,8 +1071,8 @@ int cacaosim_bench_emit_plan(
                             (unsigned long long) nd->cfg.fpcam.rng_seed);
                     fprintf(f_bat, "%s.backend = %d\n", fps, cfg.backend);
 
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
-                    bench_plan_add_unique_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_long);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_cam);
+                    bench_plan_add_item(streams, &n_streams, PLAN_MAX_STREAMS, nd->cfg.out_long);
                 }
 
                 fprintf(f_bat, "%s.procinfo.triggermode = 3\n", fps);
@@ -1294,7 +1302,8 @@ int cacaosim_bench_emit_plan(
     f_wav = NULL;
 
     if (bench_plan_write_list_file(plan_dir, "units.list", units, n_units, err_buf, err_cap) != 0 ||
-        bench_plan_write_list_file(plan_dir, "streams.list", streams, n_streams, err_buf, err_cap) != 0)
+        bench_plan_write_list_file(plan_dir, "streams.list", streams, n_streams, err_buf,
+                                   err_cap) != 0)
     {
         return -1;
     }
@@ -1302,7 +1311,7 @@ int cacaosim_bench_emit_plan(
     return 0;
 
 fail_io:
-    bench_plan_plan_err(err_buf, err_cap, "I/O error flushing deployment plan in '%s'", plan_dir);
+    bench_plan_err(err_buf, err_cap, "I/O error flushing deployment plan in '%s'", plan_dir);
 fail_close:
     if (f_meta != NULL)
     {

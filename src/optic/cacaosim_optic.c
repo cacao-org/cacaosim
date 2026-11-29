@@ -64,33 +64,57 @@ typedef struct
 
 static const optic_mat_entry_t k_optic_mats[] = {
     /* Malitson (1965) IR/UV Fused Silica (nd = 1.458464, vd = 67.82) */
-    { "SiO2",          0, { 0.6961663,   0.4079426,   0.8974794,   0.004679148, 0.013512063, 97.9340025  } },
-    { "FS",            0, { 0.6961663,   0.4079426,   0.8974794,   0.004679148, 0.013512063, 97.9340025  } },
-    { "F_SILICA",      0, { 0.6961663,   0.4079426,   0.8974794,   0.004679148, 0.013512063, 97.9340025  } },
-    { "FusedSilica",   0, { 0.6961663,   0.4079426,   0.8974794,   0.004679148, 0.013512063, 97.9340025  } },
-    { "IRFS",          0, { 0.6961663,   0.4079426,   0.8974794,   0.004679148, 0.013512063, 97.9340025  } },
+    { "SiO2",        0,
+      { 0.6961663,   0.4079426,   0.8974794,    0.004679148,  0.013512063,  97.9340025 } },
+    { "FS",          0,
+      { 0.6961663,   0.4079426,   0.8974794,    0.004679148,  0.013512063,  97.9340025 } },
+    { "F_SILICA",    0,
+      { 0.6961663,   0.4079426,   0.8974794,    0.004679148,  0.013512063,  97.9340025 } },
+    { "FusedSilica", 0,
+      { 0.6961663,   0.4079426,   0.8974794,    0.004679148,  0.013512063,  97.9340025 } },
+    { "IRFS",        0,
+      { 0.6961663,   0.4079426,   0.8974794,    0.004679148,  0.013512063,  97.9340025 } },
     /* Ghosh (1999) Crystalline alpha-Quartz ordinary & extraordinary (0.198..2.05 um) */
-    { "Quartz_o",      1, { 1.28604141,  1.07044083,  0.0100585997, 1.10202242, 100.0,       0.0         } },
-    { "Quartz_e",      1, { 1.28851804,  1.09509924,  0.0102101864, 1.15662475, 100.0,       0.0         } },
+    { "Quartz_o",    1,
+      { 1.28604141,  1.07044083,  0.0100585997, 1.10202242,   100.0,        0.0        } },
+    { "Quartz_e",    1,
+      { 1.28851804,  1.09509924,  0.0102101864, 1.15662475,   100.0,        0.0        } },
     /* Dodge (1984) Magnesium Fluoride ordinary & extraordinary (0.20..7.0 um) */
-    { "MgF2_o",        0, { 0.48755108,  0.39875031,  2.3120353,   0.0018821784, 0.0089518885, 566.13559 } },
-    { "MgF2_e",        0, { 0.41344023,  0.50497499,  2.4904862,   0.0013573786, 0.0082376717, 565.10775 } },
+    { "MgF2_o",      0,
+      { 0.48755108,  0.39875031,  2.3120353,    0.0018821784, 0.0089518885, 566.13559  } },
+    { "MgF2_e",      0,
+      { 0.41344023,  0.50497499,  2.4904862,    0.0013573786, 0.0082376717, 565.10775  } },
     /* Malitson (1963) Calcium Fluoride (nd = 1.433849, vd = 95.00) */
-    { "CaF2",          0, { 0.5675888,   0.4710914,   3.8484723,   0.002526430, 0.010078333, 1200.5560   } },
+    { "CaF2",        0,
+      { 0.5675888,   0.4710914,   3.8484723,    0.002526430,  0.010078333,  1200.5560  } },
     /* Malitson (1964) Barium Fluoride (nd = 1.474478, vd = 81.61) */
-    { "BaF2",          0, { 0.64335600,  0.50676200,  3.82610000,  0.003339569, 0.012029702, 2151.6981   } },
-    /* Official Ohara catalog S-LAH60 (nd = 1.834000, vd = 37.16) & S-BAH27 (nd = 1.701536, vd = 41.24) */
-    { "S-LAH60",       0, { 1.95243469,  0.307100210, 1.56578094,  0.0106442437, 0.0456735302, 110.281410 } },
-    { "S-BAH27",       0, { 1.68939052,  0.133081013, 1.41165515,  0.0103598193, 0.0533982239, 126.515503 } },
+    { "BaF2",        0,
+      { 0.64335600,  0.50676200,  3.82610000,   0.003339569,  0.012029702,  2151.6981  } },
+    /*
+     * Official Ohara catalog S-LAH60 (nd = 1.834000, vd = 37.16) &
+     * S-BAH27 (nd = 1.701536, vd = 41.24)
+     */
+    { "S-LAH60",     0,
+      { 1.95243469,  0.307100210, 1.56578094,   0.0106442437, 0.0456735302, 110.281410 } },
+    { "S-BAH27",     0,
+      { 1.68939052,  0.133081013, 1.41165515,   0.0103598193, 0.0533982239, 126.515503 } },
     /* Common optical crown/flint/IR glasses */
-    { "N-BK7",         0, { 1.03961212,  0.231792344, 1.01046945,  0.006000699, 0.020017914, 103.560653  } },
-    { "BK7",           0, { 1.03961212,  0.231792344, 1.01046945,  0.006000699, 0.020017914, 103.560653  } },
-    { "S-FPL51",       0, { 1.17010505,  0.047571078, 0.763832445, 0.006162039, 0.026337288, 141.882642  } },
-    { "S-FPL53",       0, { 0.983532327, 0.069568814, 1.11409238,  0.004922350, 0.019358109, 264.275294  } },
-    { "S-NBH5",        0, { 1.47544521,  0.193060095, 1.50939010,  0.009558367, 0.046043048, 126.422746  } },
-    { "ZnSe",          0, { 4.45813734,  0.467216334, 2.89566290,  0.040344681, 0.153171390, 2221.82237  } },
-    { "Sapphire",      0, { 1.4313493,   0.65054713,  5.3414021,   0.0052799261, 0.0142382647, 325.017834 } },
-    { "Al2O3",         0, { 1.4313493,   0.65054713,  5.3414021,   0.0052799261, 0.0142382647, 325.017834 } },
+    { "N-BK7",       0,
+      { 1.03961212,  0.231792344, 1.01046945,   0.006000699,  0.020017914,  103.560653 } },
+    { "BK7",         0,
+      { 1.03961212,  0.231792344, 1.01046945,   0.006000699,  0.020017914,  103.560653 } },
+    { "S-FPL51",     0,
+      { 1.17010505,  0.047571078, 0.763832445,  0.006162039,  0.026337288,  141.882642 } },
+    { "S-FPL53",     0,
+      { 0.983532327, 0.069568814, 1.11409238,   0.004922350,  0.019358109,  264.275294 } },
+    { "S-NBH5",      0,
+      { 1.47544521,  0.193060095, 1.50939010,   0.009558367,  0.046043048,  126.422746 } },
+    { "ZnSe",        0,
+      { 4.45813734,  0.467216334, 2.89566290,   0.040344681,  0.153171390,  2221.82237 } },
+    { "Sapphire",    0,
+      { 1.4313493,   0.65054713,  5.3414021,    0.0052799261, 0.0142382647, 325.017834 } },
+    { "Al2O3",       0,
+      { 1.4313493,   0.65054713,  5.3414021,    0.0052799261, 0.0142382647, 325.017834 } },
 };
 
 static int str_eq_ci(const char *a, const char *b)
@@ -152,7 +176,10 @@ double cacaosim_optic_glass_n(
                       cacaosim_optic_glass_n("MgF2_e", lam_um));
     }
 
-    /* Check our verified catalog FIRST (avoids OpticsMaterials SiO2 = crystalline quartz mismatch) */
+    /*
+     * Check our verified catalog FIRST (avoids OpticsMaterials SiO2 = crystalline quartz
+     * mismatch)
+     */
     const size_t n_tbl = sizeof(k_optic_mats) / sizeof(k_optic_mats[0]);
     for (size_t i = 0; i < n_tbl; i++)
     {
@@ -312,7 +339,10 @@ void cacaosim_optic_apply_preset(
     switch (preset)
     {
     case CACAOSIM_OPTIC_PRESET_AO188_HWP:
-        /* AO188 superachromatic HWP (McIntosh et al. 2026): 1.653 mm Quartz + 1.291 mm MgF2, f/13.6 */
+        /*
+         * AO188 superachromatic HWP (McIntosh et al. 2026):
+         * 1.653 mm Quartz + 1.291 mm MgF2, f/13.6
+         */
         snprintf(cfg->mat1, sizeof(cfg->mat1), "Quartz");
         cfg->thick1_mm = 1.653f;
         cfg->aoi1_deg  = 0.0f;
@@ -336,7 +366,10 @@ void cacaosim_optic_apply_preset(
         break;
 
     case CACAOSIM_OPTIC_PRESET_AO188_BS_IRCS:
-        /* AO188 BS1 IRCS (AO188_112312.zmx S58-S64): 20.43 mm CaF2 @ 45.007 deg + 0.197 deg wedge */
+        /*
+         * AO188 BS1 IRCS (AO188_112312.zmx S58-S64):
+         * 20.43 mm CaF2 @ 45.007 deg + 0.197 deg wedge
+         */
         snprintf(cfg->mat1, sizeof(cfg->mat1), "CaF2");
         cfg->thick1_mm  = 20.43f;
         cfg->aoi1_deg   = 45.007f;
@@ -360,7 +393,10 @@ void cacaosim_optic_apply_preset(
         break;
 
     case CACAOSIM_OPTIC_PRESET_LTAO_PICKOFF_COMP:
-        /* LTAO 589 nm pickoff (10.16 mm FS @ 45 deg, az=0) + crossed compensator (11 mm BaF2 @ 45, az=90) */
+        /*
+         * LTAO 589 nm pickoff (10.16 mm FS @ 45 deg, az=0) +
+         * crossed compensator (11 mm BaF2 @ 45, az=90)
+         */
         snprintf(cfg->mat1, sizeof(cfg->mat1), "SiO2");
         cfg->thick1_mm = 10.16f;
         cfg->aoi1_deg  = 45.0f;
@@ -375,7 +411,10 @@ void cacaosim_optic_apply_preset(
         break;
 
     case CACAOSIM_OPTIC_PRESET_NIRWFS_V2:
-        /* NIRWFS v2 pickoff transmitted substrate: 5.0 mm IR Fused Silica @ 12 deg, f/-13.92 diverging */
+        /*
+         * NIRWFS v2 pickoff transmitted substrate:
+         * 5.0 mm IR Fused Silica @ 12 deg, f/-13.92 diverging
+         */
         snprintf(cfg->mat1, sizeof(cfg->mat1), "SiO2");
         cfg->thick1_mm = 5.0f;
         cfg->aoi1_deg  = 12.0f;
@@ -386,7 +425,10 @@ void cacaosim_optic_apply_preset(
         break;
 
     case CACAOSIM_OPTIC_PRESET_SCEXAO_DM_WINDOW:
-        /* SCExAO Boston 2k MEMS DM window (Jovanovic 2015): 12 mm IRFS, double-pass, 18 mm coll beam */
+        /*
+         * SCExAO Boston 2k MEMS DM window (Jovanovic 2015):
+         * 12 mm IRFS, double-pass, 18 mm coll beam
+         */
         snprintf(cfg->mat1, sizeof(cfg->mat1), "SiO2");
         cfg->thick1_mm    = 12.0f;
         cfg->aoi1_deg     = 5.0f;
@@ -399,7 +441,10 @@ void cacaosim_optic_apply_preset(
         break;
 
     case CACAOSIM_OPTIC_PRESET_SCEXAO_VIS_IR:
-        /* SCExAO main 940 nm VIS/IR dichroic substrate (Jovanovic 2015): 7 mm IRFS @ 45 deg, 18 mm coll */
+        /*
+         * SCExAO main 940 nm VIS/IR dichroic substrate (Jovanovic 2015):
+         * 7 mm IRFS @ 45 deg, 18 mm coll
+         */
         snprintf(cfg->mat1, sizeof(cfg->mat1), "SiO2");
         cfg->thick1_mm    = 7.0f;
         cfg->aoi1_deg     = 45.0f;

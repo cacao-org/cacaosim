@@ -137,7 +137,8 @@ static void write_samples_json(FILE *jfp, const cacaosim_wfstat_t *ws, double dt
                 break;
             }
             fprintf(jfp, "%s        \"%s\": {\"%s\": %.4f, \"%s\": %.4f}", first_ex ? "" : ",\n",
-                    cacaosim_wfstat_extra_defs[e].key, k1, ws->extras[e].m1[s], k2, ws->extras[e].m2[s]);
+                    cacaosim_wfstat_extra_defs[e].key, k1, ws->extras[e].m1[s], k2,
+                    ws->extras[e].m2[s]);
             first_ex = 0;
         }
         fprintf(jfp, "\n      }\n");
@@ -233,7 +234,8 @@ static uint64_t write_strehl_timeseries_csv(
         fprintf(fp, "exposure,frame,t_phys_s");
         for (int c = 0; c < 6; c++)
         {
-            fprintf(fp, ",%s_inst,%s_long", cacaosim_wfstat_strehl_defs[c].key, cacaosim_wfstat_strehl_defs[c].key);
+            fprintf(fp, ",%s_inst,%s_long", cacaosim_wfstat_strehl_defs[c].key,
+                    cacaosim_wfstat_strehl_defs[c].key);
         }
         if (has_coro)
         {
@@ -479,7 +481,8 @@ int cacaosim_wfstat_write(cacaosim_wfstat_t *ws, const char *out_dir, double dt_
         cacaosim_wfstat_extra_t *es = &ws->extras[e];
         if (es->active && ws->nsamp > 0)
         {
-            snprintf(fpath, sizeof(fpath), "%s/%s_samples.fits", out_dir, cacaosim_wfstat_extra_defs[e].key);
+            snprintf(fpath, sizeof(fpath), "%s/%s_samples.fits", out_dir,
+                     cacaosim_wfstat_extra_defs[e].key);
             cacaosim_mask_save_fits(fpath, es->cube, es->nx, es->ny, (uint32_t) ws->nsamp, NULL);
         }
     }

@@ -465,10 +465,18 @@ static void MILK_HOT zwfs_propagate_poly_cpu(
         const float *z6_c     = ctx->disp_z_active
                                     ? &ctx->disp_z[(size_t) c * CACAOSIM_DISP_NZERN]
                                     : NULL;
-        const float *o0       = (beam_opd != NULL) ? (beam_opd + (uint64_t) m0 * chan_stride) : NULL;
-        const float *a0       = (beam_amp != NULL) ? (beam_amp + (uint64_t) m0 * chan_stride) : NULL;
-        const float *o1       = (beam_opd != NULL) ? (beam_opd + (uint64_t) m1 * chan_stride) : NULL;
-        const float *a1       = (beam_amp != NULL) ? (beam_amp + (uint64_t) m1 * chan_stride) : NULL;
+        const float *o0       = (beam_opd != NULL)
+                                    ? (beam_opd + (uint64_t) m0 * chan_stride)
+                                    : NULL;
+        const float *a0       = (beam_amp != NULL)
+                                    ? (beam_amp + (uint64_t) m0 * chan_stride)
+                                    : NULL;
+        const float *o1       = (beam_opd != NULL)
+                                    ? (beam_opd + (uint64_t) m1 * chan_stride)
+                                    : NULL;
+        const float *a1       = (beam_amp != NULL)
+                                    ? (beam_amp + (uint64_t) m1 * chan_stride)
+                                    : NULL;
 
 #pragma omp parallel for num_threads(nth) if (nth > 1) schedule(static)
         for (uint32_t iy = 0; iy < nwf; iy++)

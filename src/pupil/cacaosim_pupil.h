@@ -148,9 +148,9 @@ void cacaosim_make_ncpa(
  *   Real optical surfaces exhibit both low-order mount/figure errors (Zernikes)
  *   and mid-spatial-frequency polishing ripples that scatter stellar halo speckles
  *   into coronagraphic control radii (`2..8` cycles/pupil). Combining 8 polar
- *   Zernike modes with a randomized `k^-alpha` 2D Fourier mode bank — and
+ *   Zernike modes with a randomized `k^-alpha` 2D Fourier mode bank -- and
  *   extending unmasked support to a `2%` radial guard band (`r^2 <= 1.04`) while
- *   normalizing RMS strictly over `r^2 <= 1.0` — prevents edge cliffs under
+ *   normalizing RMS strictly over `r^2 <= 1.0` -- prevents edge cliffs under
  *   downstream sub-pixel registration shifts while delivering exact SI `[meter]`
  *   RMS scaling.
  */

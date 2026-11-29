@@ -1171,10 +1171,12 @@ extern "C" void cacaosim_coro_cuda_step_poly(
     float          *dout_a        = (d_out_amp != NULL) ? d_out_amp : cs->d_out_amp;
     uint64_t        dev_out_str   = (d_out_opd != NULL) ? out_stride : npix_wf;
     int             want_lo       = (d_lowfs_opd != NULL || h_lowfs_opd != NULL) ? 1 : 0;
-    float          *dlo_o         = want_lo ? ((d_lowfs_opd != NULL) ? d_lowfs_opd : cs->d_lowfs_opd)
-                                            : NULL;
-    float          *dlo_a         = want_lo ? ((d_lowfs_amp != NULL) ? d_lowfs_amp : cs->d_lowfs_amp)
-                                            : NULL;
+    float          *dlo_o         = want_lo
+                                        ? ((d_lowfs_opd != NULL) ? d_lowfs_opd : cs->d_lowfs_opd)
+                                        : NULL;
+    float          *dlo_a         = want_lo
+                                        ? ((d_lowfs_amp != NULL) ? d_lowfs_amp : cs->d_lowfs_amp)
+                                        : NULL;
     uint64_t        dev_lo_str    = (d_lowfs_opd != NULL) ? out_stride : npix_wf;
 
     /* Stage host SHM slices to contiguous GPU buffers when not running purely device-resident */

@@ -33,19 +33,19 @@ uint64_t bench_plan_fnv1a_str(uint64_t h, const char *s);
 FILE    *bench_plan_open_plan_file(const char *plan_dir, const char *fname,
                                    char *err_buf, size_t err_cap);
 
-void bench_plan_plan_err(char *err_buf, size_t err_cap, const char *fmt, ...);
+void bench_plan_err(char *err_buf, size_t err_cap, const char *fmt, ...);
 
 int bench_plan_has_exe_in_path(const char *exe_name);
 
 void bench_plan_sanitize_stem(const char *raw, char *out, size_t out_cap, size_t max_chars);
 
-void bench_plan_add_unique_item(
+void bench_plan_add_item(
     char        arr[][CACAOSIM_BENCH_NAME_LEN],
     int        *cnt,
     int         max_cnt,
     const char *name);
 
-int bench_plan_stage_fits_field(
+int bench_plan_stage_fits(
     char         *field,
     size_t        field_cap,
     const char   *bench_dir,

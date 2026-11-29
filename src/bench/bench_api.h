@@ -559,7 +559,7 @@ int cacaosim_bench_find_sensor(
  * @dm_slot: DM slot index in `[0 .. ctx->n_dms - 1]` from cacaosim_bench_find_dm().
  *
  * Role:
- *   Returns a direct pointer to the `[nact_x * nact_y]` float32 actuator command buffer—either
+ *   Returns a direct pointer to the `[nact_x * nact_y]` float32 actuator command buffer--either
  *   the live SHM `img_cmd.im->array.F` when `connect_shm == 1` or the internal host `cmd_buf`
  *   when `connect_shm == 0`.
  *

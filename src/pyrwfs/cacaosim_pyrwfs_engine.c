@@ -609,10 +609,18 @@ static void MILK_HOT pyrwfs_propagate_poly_cpu(
         cacaosim_poly_interp_bracket_ex(ctx->lam_um[c], beam_lam_um, beam_nlam, def_l0, def_l1,
                                         unwrapped, &m0, &m1, &alpha);
 
-        const float *o0       = (beam_opd != NULL) ? (beam_opd + (uint64_t) m0 * chan_stride) : NULL;
-        const float *a0       = (beam_amp != NULL) ? (beam_amp + (uint64_t) m0 * chan_stride) : NULL;
-        const float *o1       = (beam_opd != NULL) ? (beam_opd + (uint64_t) m1 * chan_stride) : NULL;
-        const float *a1       = (beam_amp != NULL) ? (beam_amp + (uint64_t) m1 * chan_stride) : NULL;
+        const float *o0       = (beam_opd != NULL)
+                                    ? (beam_opd + (uint64_t) m0 * chan_stride)
+                                    : NULL;
+        const float *a0       = (beam_amp != NULL)
+                                    ? (beam_amp + (uint64_t) m0 * chan_stride)
+                                    : NULL;
+        const float *o1       = (beam_opd != NULL)
+                                    ? (beam_opd + (uint64_t) m1 * chan_stride)
+                                    : NULL;
+        const float *a1       = (beam_amp != NULL)
+                                    ? (beam_amp + (uint64_t) m1 * chan_stride)
+                                    : NULL;
         const float  kc       = ctx->k_rad[c];
         const float  w0       = 1.0f - alpha;
         const float  w1       = alpha;

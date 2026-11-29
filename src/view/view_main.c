@@ -583,8 +583,9 @@ int main(int argc, char **argv)
             return 1;
         }
         char status_msg[320] = { 0 };
-        int  rc = cacaosim_cli_run_bench_action(exe_dir, "start", resolved, deploy_mode, with_atmturb, seeing,
-                                   status_msg, sizeof(status_msg));
+        int  rc = cacaosim_cli_run_bench_action(exe_dir, "start", resolved, deploy_mode,
+                                                with_atmturb, seeing, status_msg,
+                                                sizeof(status_msg));
         cacaosim_bench_render_file(resolved, &opts, stdout);
         printf("  %s\n", status_msg);
         return (rc == 0) ? 0 : 1;

@@ -381,7 +381,8 @@ void test_atm_disp_and_ao188_adc(void)
         double meas_r = hypot(cx - 32.0, cy - 32.0);
         double exp_r  = hypot(ex_dx, ex_dy);
         double r_err  = fabs(meas_r - exp_r);
-        snprintf(det, sizeof(det), "centroid=(%.2f,%.2f), |dr|=%.2f px vs analytic %.2f px (err=%.3f)",
+        snprintf(det, sizeof(det),
+                 "centroid=(%.2f,%.2f), |dr|=%.2f px vs analytic %.2f px (err=%.3f)",
                  cx, cy, meas_r, exp_r, r_err);
         check_cond(r_err < 0.15 && meas_r > 3.0,
                    "FPCAM chromatic PSF shift matches Ciddor dispersion", det);
@@ -600,7 +601,8 @@ void test_transmissive_optics_and_ao188_train(void)
         snprintf(det, sizeof(det),
                  "max(0.55-1.65)=%.1f vs nom %.1f mas (ratio=%.4f), null=%.2e, H-LUT %.1f->%.2fmas",
                  sp_z, sp_n, ratio, sp_null, raw_h, res_h);
-        check_cond(fabs(ratio - 1.0) < 0.025 && sp_null < 1e-6 && res_h < 2.0 && res_h < 0.1 * raw_h,
+        check_cond(fabs(ratio - 1.0) < 0.025 && sp_null < 1e-6 && res_h < 2.0 &&
+                       res_h < 0.1 * raw_h,
                    "AO188 Zemax ADC (S-LAH60/S-BAH27) matches Table 10 & cancels atm", det);
     }
 
@@ -686,8 +688,8 @@ void test_transmissive_optics_and_ao188_train(void)
         cacaosim_optic_build_disp(&c_off, d_tel, &d_off);
 
         snprintf(det, sizeof(det),
-                 "LTAO_cancel=%.1f%% chromZ6=%.2fnm, NIRWFS=%.1fmas/Z4=%.1fnm, DMwin(0/w)=%.2f/%.1fmas, "
-                 "VisIR_px=%.2e",
+                 "LTAO_cancel=%.1f%% chromZ6=%.2fnm, NIRWFS=%.1fmas/Z4=%.1fnm, "
+                 "DMwin(0/w)=%.2f/%.1fmas, VisIR_px=%.2e",
                  cancel_frac * 100.0, comp_chrom_z6, nir_disp, nir_z4, dmw0_disp, dmw1_disp,
                  fabs(px_v));
         check_cond(cancel_frac > 0.85 && fabs(comp_chrom_z6) < 1.5 && nir_disp > 5.0 &&
@@ -855,7 +857,8 @@ void test_transmissive_optics_and_ao188_train(void)
 
         char                 err[256] = "";
         cacaosim_bench_cfg_t cfg_on, cfg_off;
-        int                  p_ok = (cacaosim_bench_parse_str(opt_bench, &cfg_on, err, sizeof(err)) == 0);
+        int                  p_ok =
+            (cacaosim_bench_parse_str(opt_bench, &cfg_on, err, sizeof(err)) == 0);
         cfg_off                   = cfg_on;
         cfg_off.nodes[0].optic.enabled = 0;
         cfg_off.nodes[1].trans_optic.enabled = 0;
@@ -899,7 +902,8 @@ void test_transmissive_optics_and_ao188_train(void)
                     pk_off = im_off[k];
                 }
             }
-            snprintf(det, sizeof(det), "vis_peak_on/off=%.4f (BS_LTAO chromatic WFE+disp lowers peak)",
+            snprintf(det, sizeof(det),
+                     "vis_peak_on/off=%.4f (BS_LTAO chromatic WFE+disp lowers peak)",
                      (pk_off > 0.0f) ? (pk_on / pk_off) : 0.0f);
             check_cond(pk_off > 0.0f && pk_on < pk_off * 0.85f,
                        "Transmissive optic chromatic WFE+disp degrades off-ref Vis PSF", det);
@@ -977,7 +981,8 @@ void test_transmissive_optics_and_ao188_train(void)
                     }
                 }
             }
-            snprintf(det, sizeof(det), "parse=%d analyze=%d nodes=%u beams=%u optics=%d split_sub=%d",
+            snprintf(det, sizeof(det),
+                     "parse=%d analyze=%d nodes=%u beams=%u optics=%d split_sub=%d",
                      prc, arc, (arc == 0) ? pctx.n_nodes : 0u, (arc == 0) ? pctx.n_beams : 0u,
                      n_opt, n_sub);
             check_cond(prc == 0 && arc == 0 && n_opt == 4 && n_sub == 2,

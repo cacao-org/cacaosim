@@ -130,9 +130,13 @@ static int segment_pupil_islands(
     const float *pup_amp,
     int32_t     *labels)
 {
-    uint64_t npix = (uint64_t) nwf * nwf;
-    int32_t *raw  = (int32_t *) malloc(npix * sizeof(int32_t));
-    uint32_t *q   = (uint32_t *) malloc(npix * sizeof(uint32_t));
+    if (nwf == 0)
+    {
+        return 0;
+    }
+    uint64_t  npix = (uint64_t) nwf * nwf;
+    int32_t  *raw  = (int32_t *) calloc(npix, sizeof(int32_t));
+    uint32_t *q    = (uint32_t *) malloc(npix * sizeof(uint32_t));
     if (!raw || !q)
     {
         free(raw);
@@ -664,7 +668,9 @@ static void step_petaling(
 
     /* 75% variance in differential island pistons, 25% split equally in local tip & tilt */
     double np_d    = (double) np;
-    double sig_pis = stoch_on ? (rms_um * sqrt(0.75 * np_d / ((np > 1) ? (np_d - 1.0) : 1.0))) : 0.0;
+    double sig_pis = stoch_on
+                         ? (rms_um * sqrt(0.75 * np_d / ((np > 1) ? (np_d - 1.0) : 1.0)))
+                         : 0.0;
     double sig_tt  = stoch_on ? (rms_um * sqrt(0.125)) : 0.0;
 
     double pis_raw[CACAOSIM_PERTURB_MAX_PETALS];
@@ -676,9 +682,12 @@ static void step_petaling(
         int i2 = 3 * p + 2;
         if (stoch_on)
         {
-            perturb_matern32_step(&ctx->petal_u[i0], &ctx->petal_v[i0], dt_s, tau_s, &ctx->petal_rng);
-            perturb_matern32_step(&ctx->petal_u[i1], &ctx->petal_v[i1], dt_s, tau_s, &ctx->petal_rng);
-            perturb_matern32_step(&ctx->petal_u[i2], &ctx->petal_v[i2], dt_s, tau_s, &ctx->petal_rng);
+            perturb_matern32_step(&ctx->petal_u[i0], &ctx->petal_v[i0], dt_s, tau_s,
+                                  &ctx->petal_rng);
+            perturb_matern32_step(&ctx->petal_u[i1], &ctx->petal_v[i1], dt_s, tau_s,
+                                  &ctx->petal_rng);
+            perturb_matern32_step(&ctx->petal_u[i2], &ctx->petal_v[i2], dt_s, tau_s,
+                                  &ctx->petal_rng);
             pis_raw[p] = sig_pis * ctx->petal_u[i0];
         }
         else
