@@ -91,6 +91,7 @@ typedef struct
     float              bw_frac;           /**< Fractional bandpass dlambda/lambda0 (0 = mono) */
     int32_t            nlambda;           /**< Spectral slices (0 = auto -> 2 if bw_frac > 0) */
     float              chrom_sep;         /**< Prism dispersion d(pup_sep)/d(lam/lam0) (def: 0) */
+    int32_t            align_center_lam;  /**< 1 = recenter (TT) & refocus (Z4) at lambda_um */
     int32_t            has_ext_chan;      /**< 1 to use ext_lam_um / ext_weight channel tables */
     float              ext_lam_um[CACAOSIM_MAX_LAMBDA]; /**< Optional channel wavelengths [um] */
     float              ext_weight[CACAOSIM_MAX_LAMBDA]; /**< Optional channel photon weights */

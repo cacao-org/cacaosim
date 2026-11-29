@@ -534,6 +534,7 @@ void bench_cfg_init_node_defaults(
         nd->pyrwfs.roof_ld           = 0.0f;
         nd->pyrwfs.fstop_frac        = 0.45f;
         nd->pyrwfs.chrom_sep         = 0.0f;
+        nd->pyrwfs.align_center_lam  = 0;
         nd->pyrwfs.rng_seed          = seed_base;
         bench_cfg_init_det_defaults(&nd->pyrwfs.det, 100000.0f, 0.5f);
     }

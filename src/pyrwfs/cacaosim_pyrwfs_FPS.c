@@ -72,6 +72,7 @@ static int32_t  param_mod_rev                                = 1;
 static float    param_mod_phase_deg                          = 0.0f;
 static float    param_pup_sep                                = 0.50f;
 static float    param_roof_ld                                = 0.0f;
+static int64_t  param_align_center_lam                       = 0;
 static float    param_shift_x                                = 0.0f;
 static float    param_shift_y                                = 0.0f;
 static float    param_rot_deg                                = 0.0f;
@@ -162,6 +163,9 @@ static int32_t  param_backend                                = 0;
       "Sub-pupil center separation fraction of FFT grid (default: 0.50)")               \
     X(".roof_ld", &param_roof_ld, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,              \
       "Pyramid vertex roof width [lambda/D] (default: 0.0)")                            \
+    X(".align_center_lam", &param_align_center_lam, FPTYPE_ONOFF, 0,                    \
+      FPFLAG_DEFAULT_INPUT,                                                             \
+      "Recenter (TT) and refocus (Z4) chromatic disp at WFS lambda_um")                 \
     X(".shift_x", &param_shift_x, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,              \
       "WFS pupil X registration shift [pixels] (default: 0)")                           \
     X(".shift_y", &param_shift_y, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,              \
@@ -322,6 +326,7 @@ static MILK_HOT errno_t pyrwfs_compute(const MILK_RUNNABLE *self)
         .mod_subframes     = (param_navg >= 1u) ? param_navg : 1u,
         .pup_sep           = param_pup_sep,
         .roof_ld           = param_roof_ld,
+        .align_center_lam  = (int32_t) param_align_center_lam,
         .fstop_frac        = 0.45f,
         .wf_unit           = param_wf_unit,
         .ref_lambda        = param_ref_lambda,

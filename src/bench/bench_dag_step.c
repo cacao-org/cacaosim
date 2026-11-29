@@ -206,10 +206,25 @@ MILK_HOT void cacaosim_bench_step(
                              (1.0 + 1.0e-6 * (double) nd->cfg.clock_drift_ppm);
         double   next_p    = nd->clock_phase + pstep;
         int      will_read = (next_p >= 1.0 - 1.0e-9);
-        uint32_t st        = (nd->eff_stride >= 1u) ? nd->eff_stride : 1u;
-        int      do_acc    = (st <= 1u) ||
-                             (((ctx->tick_cnt + nd->stagger_tick) % st) == 0ULL) ||
-                             (will_read && cur_subf == 0u);
+        uint32_t st = (nd->eff_stride >= 1u) ? nd->eff_stride : 1u;
+        int      do_acc;
+        if (st <= 1u)
+        {
+            do_acc = 1;
+        }
+        else
+        {
+            /*
+             * Rotate stagger phase across stride blocks (and every st^2 ticks) so strided
+             * cameras sample all sub-tick lerp & 1-kHz DM-cycle phases uniformly instead of
+             * phase-locking *_stg1 vs *_final to opposite sub-ticks, keeping exact load balance.
+             */
+            uint64_t blk = ctx->tick_cnt / (uint64_t) st;
+            uint64_t rot = (blk + (blk / (uint64_t) st)) % (uint64_t) st;
+            do_acc       = ((((ctx->tick_cnt + (uint64_t) nd->stagger_tick + rot) %
+                              (uint64_t) st) == 0ULL) ||
+                            (will_read && cur_subf == 0u));
+        }
 
         nd->clock_phase = next_p;
         if (will_read)

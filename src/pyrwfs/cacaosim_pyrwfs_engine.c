@@ -1207,6 +1207,23 @@ void cacaosim_pyrwfs_set_disp(
         cacaosim_disp_eval_slopes(disp, ctx->lam_um, (uint32_t) ctx->eff_nlam, diam, ctx->cfg.nwf,
                                   ctx->cfg.pup_diam, ctx->disp_sx, ctx->disp_sy);
         cacaosim_disp_eval_zernikes(disp, ctx->lam_um, (uint32_t) ctx->eff_nlam, ctx->disp_z);
+        if (ctx->cfg.align_center_lam)
+        {
+            float lam0 = (ctx->cfg.lambda_um > 0.05f) ? ctx->cfg.lambda_um : 0.75f;
+            float sx0  = 0.0f;
+            float sy0  = 0.0f;
+            float z6_0[CACAOSIM_DISP_NZERN];
+            cacaosim_disp_eval_slopes(disp, &lam0, 1u, diam, ctx->cfg.nwf, ctx->cfg.pup_diam, &sx0,
+                                      &sy0);
+            cacaosim_disp_eval_zernikes(disp, &lam0, 1u, z6_0);
+            for (int32_t c = 0; c < ctx->eff_nlam; c++)
+            {
+                ctx->disp_sx[c] -= sx0;
+                ctx->disp_sy[c] -= sy0;
+                ctx->disp_z[(size_t) c * CACAOSIM_DISP_NZERN + CACAOSIM_DISP_Z_DEFOCUS] -=
+                    z6_0[CACAOSIM_DISP_Z_DEFOCUS];
+            }
+        }
         ctx->disp_active   = disp->active ? 1 : 0;
         ctx->disp_z_active = disp->wfe_active ? 1 : 0;
         ctx->disp_gen      = disp->gen;

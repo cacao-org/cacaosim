@@ -531,7 +531,24 @@ def analyze_band_stage(img, dl_sum, cfg, tel_diam_m=TEL_DIAM_M, stage=None):
     fwhm_mas = fwhm_pix * pix_mas
     fwhm_ld = fwhm_mas / ld_mas
 
-    centers_pix, prof, rr_pix = radial_profile(img, float(c0), float(c0), dr=0.5)
+    # Center radial profile & encircled energy on the PSF core peak for AO/DL PSFs so static
+    # chromatic/optic tilts (e.g. tilted SiO2 plates) do not collapse EE(1.22 l/D); keep the
+    # geometric image center for broad seeing-limited open-loop speckle clouds.
+    ee_cx, ee_cy = float(c0), float(c0)
+    if stage != "raw" and 1 <= px < nx - 1 and 1 <= py < ny - 1:
+        patch = np.maximum(
+            np.asarray(img[py - 1 : py + 2, px - 1 : px + 2], dtype=np.float64),
+            0.0,
+        )
+        psum = float(np.sum(patch))
+        if psum > 0.0:
+            py_g, px_g = np.indices((3, 3), dtype=np.float64)
+            ee_cx = float(px - 1 + np.sum(patch * px_g) / psum)
+            ee_cy = float(py - 1 + np.sum(patch * py_g) / psum)
+        else:
+            ee_cx, ee_cy = float(px), float(py)
+
+    centers_pix, prof, rr_pix = radial_profile(img, ee_cx, ee_cy, dr=0.5)
     rr_ld = rr_pix / cfg["pixscale_ld"]
     rr_mas = rr_pix * pix_mas
 

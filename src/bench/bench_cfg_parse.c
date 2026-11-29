@@ -1373,6 +1373,10 @@ static int apply_node_kv(cacaosim_node_cfg_t *nd, const char *k, const char *v)
         {
             nd->pyrwfs.chrom_sep = strtof(v, NULL);
         }
+        else if (strcmp(k, "align_center_lam") == 0)
+        {
+            nd->pyrwfs.align_center_lam = bench_cfg_parse_bool(v);
+        }
         else
         {
             return -1;

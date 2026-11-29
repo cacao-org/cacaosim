@@ -965,6 +965,8 @@ int cacaosim_bench_emit_plan(
                             nd->cfg.pyrwfs.mod_phase_deg);
                     fprintf(f_bat, "%s.pup_sep = %.8g\n", fps, nd->cfg.pyrwfs.pup_sep);
                     fprintf(f_bat, "%s.roof_ld = %.8g\n", fps, nd->cfg.pyrwfs.roof_ld);
+                    fprintf(f_bat, "%s.align_center_lam = %s\n", fps,
+                            nd->cfg.pyrwfs.align_center_lam ? "ON" : "OFF");
                     bench_plan_emit_reg_params(f_bat, fps, &nd->cfg.reg);
                     bench_plan_emit_det_params(f_bat, fps, &nd->cfg.pyrwfs.det);
                     fprintf(f_bat, "%s.frame_rate = 0\n", fps);

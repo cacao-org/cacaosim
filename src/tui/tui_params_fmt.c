@@ -646,6 +646,9 @@ void cs_param_format_val(
     case PID_PYR_CHROM_SEP:
         snprintf(buf, cap, "%.3f", nd->pyrwfs.chrom_sep);
         break;
+    case PID_PYR_ALIGN_CTR:
+        snprintf(buf, cap, "%s", nd->pyrwfs.align_center_lam ? "ON" : "OFF");
+        break;
     case PID_SH_NSUB:
         snprintf(buf, cap, "%u", nd->shwfs.n_sub);
         break;

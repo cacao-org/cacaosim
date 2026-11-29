@@ -628,6 +628,9 @@ const cacaosim_bench_opt_t cacaosim_schema_bench_table[] = {
       "", 0, T_ADV, 1, "Focal-plane field stop radius fraction preventing sub-pupil aliasing" },
     { "pyrwfs", "pyrwfs", "chrom_sep", "", "float", "", "0.0", "", "[-0.5..0.5]", "optics", M_FUSD,
       "", 0, T_ADV, 1, "Glass dispersion chromatic pupil-separation coefficient d(sep)/d(ln lam)" },
+    { "pyrwfs", "pyrwfs", "align_center_lam", "", "bool", "0|1", "0", "", "0|1", "optics", M_BOTH,
+      "pyrwfs.align_center_lam", 0, T_ADV, 1,
+      "Recenter (TT) and refocus (Z4) chromatic disp at WFS lambda_um" },
 
     /* [shwfs.<id>] — Diffractive Shack-Hartmann Lenslet WFS */
     { "shwfs", "shwfs", "n_sub", "", "uint", "", "16", "sub", "[2..64]", "optics", M_BOTH,

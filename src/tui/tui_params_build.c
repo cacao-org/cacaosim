@@ -870,6 +870,9 @@ int cs_params_build(
                 add_pd(out, &n, max_out, PID_PYR_CHROM_SEP, "chrom_sep", "Chrom Pup Sep", "",
                        CS_PTYPE_FLOAT, -0.5, 0.5, 0.02,
                        "Glass dispersion d(pup_sep)/d(ln lam) (fused-only)");
+                add_pd(out, &n, max_out, PID_PYR_ALIGN_CTR, "align_center_lam", "Align Ctr Lam", "",
+                       CS_PTYPE_BOOL, 0, 1, 1,
+                       "Recenter (TT) and refocus (Z4) chromatic disp at WFS lambda_um");
             }
         }
         else if (nd->kind == CACAOSIM_NODE_SHWFS)

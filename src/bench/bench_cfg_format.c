@@ -1030,6 +1030,10 @@ int cacaosim_bench_format_str(
             {
                 cw_printf(&w, "chrom_sep     = %.4g\n", nd->pyrwfs.chrom_sep);
             }
+            if (nd->pyrwfs.align_center_lam)
+            {
+                cw_printf(&w, "align_center_lam = 1\n");
+            }
             cw_printf(&w, "bw_frac       = %.4g\n", nd->bw_frac);
             if (nd->pyrwfs.nlambda > 0)
             {

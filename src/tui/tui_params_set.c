@@ -841,6 +841,9 @@ int cs_param_set_str(
     case PID_PYR_CHROM_SEP:
         nd->pyrwfs.chrom_sep = (float) dv;
         break;
+    case PID_PYR_ALIGN_CTR:
+        nd->pyrwfs.align_center_lam = iv ? 1 : 0;
+        break;
     case PID_SH_NSUB:
         nd->shwfs.n_sub = (uint32_t) iv;
         break;
