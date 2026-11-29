@@ -20,8 +20,18 @@ set(SRCNAME "cacaosim")
 
 find_package(OpenMP REQUIRED)
 find_package(PkgConfig REQUIRED)
+if(EXISTS "$ENV{HOME}/.local/envs/cacao/lib/pkgconfig")
+    if(DEFINED ENV{PKG_CONFIG_PATH} AND NOT "$ENV{PKG_CONFIG_PATH}" STREQUAL "")
+        set(ENV{PKG_CONFIG_PATH} "$ENV{PKG_CONFIG_PATH}:$ENV{HOME}/.local/envs/cacao/lib/pkgconfig")
+    else()
+        set(ENV{PKG_CONFIG_PATH} "$ENV{HOME}/.local/envs/cacao/lib/pkgconfig")
+    endif()
+endif()
 pkg_check_modules(FFTW3F REQUIRED fftw3f)
 find_library(FFTW3F_OMP_LIB NAMES fftw3f_omp HINTS ${FFTW3F_LIBRARY_DIRS})
+find_package(ZLIB REQUIRED)
+pkg_check_modules(FREETYPE QUIET freetype2)
+pkg_check_modules(CFITSIO QUIET cfitsio)
 
 pkg_check_modules(OPENBLAS QUIET openblas)
 if(OPENBLAS_FOUND)
@@ -50,6 +60,9 @@ set(COMMON_SOURCES
     src/common/cacaosim_fps_io.c
     src/common/cacaosim_term_theme.c
     src/common/cacaosim_cli_util.c
+    src/common/cacaosim_raster.c
+    src/common/cacaosim_font.c
+    src/common/cacaosim_video.c
 )
 
 set(PHYSICS_SOURCES
@@ -114,6 +127,7 @@ set(TUI_SOURCES
     src/tui/tui_chrome.c
     src/tui/tui_actions.c
     src/tui/tui_app.c
+    src/tui/tui_screenshot.c
 )
 
 set(SOURCEFILES
@@ -152,6 +166,7 @@ set(INCLUDEFILES
     src/common/cacaosim_fps_io.h
     src/common/cacaosim_term_theme.h
     src/common/cacaosim_cli_util.h
+    src/common/cacaosim_raster.h
     src/adc/cacaosim_adc.h
     src/adc/cacaosim_adc_FPS.h
     src/optic/cacaosim_optic.h
@@ -186,9 +201,7 @@ set(INCLUDEFILES
 set(SCRIPTS
     scripts/cacaosim-bench
     scripts/cacaosim-ao-report
-    scripts/cacaosim-gui-screenshot
     scripts/cacaosim-telemetry-video
-    scripts/cacaosim-dm-ripple-video
 )
 
 set(USE_CUDA_ACCEL OFF)
@@ -232,6 +245,7 @@ set(CACAOSIM_MATH_LIBS
     OpenMP::OpenMP_C
     ${FFTW3F_LINK_LIBRARIES}
     ${CBLAS_LIBRARIES}
+    ZLIB::ZLIB
     m
 )
 if(NOT FFTW3F_LINK_LIBRARIES)
@@ -239,6 +253,29 @@ if(NOT FFTW3F_LINK_LIBRARIES)
 endif()
 if(FFTW3F_OMP_LIB)
     list(APPEND CACAOSIM_MATH_LIBS ${FFTW3F_OMP_LIB})
+endif()
+
+set(CACAOSIM_GFX_INCS ${ZLIB_INCLUDE_DIRS})
+set(CACAOSIM_GFX_DEFS "")
+if(FREETYPE_FOUND)
+    list(APPEND CACAOSIM_GFX_DEFS HAVE_FREETYPE)
+    list(APPEND CACAOSIM_GFX_INCS ${FREETYPE_INCLUDE_DIRS})
+    if(FREETYPE_LINK_LIBRARIES)
+        list(APPEND CACAOSIM_MATH_LIBS ${FREETYPE_LINK_LIBRARIES})
+    else()
+        list(APPEND CACAOSIM_MATH_LIBS ${FREETYPE_LIBRARIES})
+    endif()
+    message(STATUS "milkcacaosim: FreeType2 ENABLED (${FREETYPE_VERSION})")
+endif()
+if(CFITSIO_FOUND)
+    list(APPEND CACAOSIM_GFX_DEFS HAVE_CFITSIO)
+    list(APPEND CACAOSIM_GFX_INCS ${CFITSIO_INCLUDE_DIRS})
+    if(CFITSIO_LINK_LIBRARIES)
+        list(APPEND CACAOSIM_MATH_LIBS ${CFITSIO_LINK_LIBRARIES})
+    else()
+        list(APPEND CACAOSIM_MATH_LIBS ${CFITSIO_LIBRARIES})
+    endif()
+    message(STATUS "milkcacaosim: cfitsio ENABLED (${CFITSIO_VERSION})")
 endif()
 
 if(COMMAND milk_add_runnable_module)
@@ -254,27 +291,34 @@ if(COMMAND milk_add_runnable_module)
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
             ${FFTW3F_INCLUDE_DIRS}
             ${CBLAS_INCLUDE_DIRS}
+            ${CACAOSIM_GFX_INCS}
             $<INSTALL_INTERFACE:include>
             $<INSTALL_INTERFACE:include/${SRCNAME}>
     )
+    if(CACAOSIM_GFX_DEFS)
+        target_compile_definitions(${LIBNAME} PRIVATE ${CACAOSIM_GFX_DEFS})
+    endif()
     if(USE_CUDA_ACCEL)
         target_link_libraries(${LIBNAME} PRIVATE CUDA::cudart CUDA::cufft CUDA::cublas)
     endif()
     milk_add_fpsexec_stubs(${LIBNAME})
 
-    add_executable(cacaosim-bench-view src/view/view_main.c src/view/view_watch.c)
-    target_compile_definitions(cacaosim-bench-view PRIVATE MILK_NO_CLI)
-    target_compile_options(cacaosim-bench-view PRIVATE ${CACAOSIM_C_OPT_FLAGS})
-    target_include_directories(cacaosim-bench-view PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_link_libraries(cacaosim-bench-view PRIVATE ${LIBNAME} milkfps m)
-    install(TARGETS cacaosim-bench-view DESTINATION bin)
-
-    add_executable(cacaosim-CTRL src/tui/ctrl_main.c)
-    target_compile_definitions(cacaosim-CTRL PRIVATE MILK_NO_CLI)
-    target_compile_options(cacaosim-CTRL PRIVATE ${CACAOSIM_C_OPT_FLAGS})
-    target_include_directories(cacaosim-CTRL PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_link_libraries(cacaosim-CTRL PRIVATE ${LIBNAME} milkfps m)
-    install(TARGETS cacaosim-CTRL DESTINATION bin)
+    foreach(_tool
+        "cacaosim-bench-view;src/view/view_main.c;src/view/view_watch.c"
+        "cacaosim-CTRL;src/tui/ctrl_main.c"
+        "cacaosim-gui-screenshot;src/tools/gui_screenshot_main.c"
+        "cacaosim-dm-ripple-video;src/tools/dm_ripple_video.c"
+    )
+        list(GET _tool 0 _tname)
+        list(SUBLIST _tool 1 -1 _tsrcs)
+        add_executable(${_tname} ${_tsrcs})
+        target_compile_definitions(${_tname} PRIVATE MILK_NO_CLI ${CACAOSIM_GFX_DEFS})
+        target_compile_options(${_tname} PRIVATE ${CACAOSIM_C_OPT_FLAGS})
+        target_include_directories(${_tname} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${CACAOSIM_GFX_INCS})
+        target_link_libraries(${_tname} PRIVATE ${LIBNAME} milkfps ${CACAOSIM_MATH_LIBS})
+        install(TARGETS ${_tname} DESTINATION bin)
+    endforeach()
 
     install(DIRECTORY src/ DESTINATION include/${SRCNAME} FILES_MATCHING PATTERN "*.h")
     install(
@@ -399,7 +443,7 @@ else()
         BUILD_RPATH "${CMAKE_CURRENT_BINARY_DIR};${CMAKE_INSTALL_RPATH}"
         INSTALL_RPATH "${CMAKE_INSTALL_RPATH}"
     )
-    target_compile_definitions(${LIBNAME} PRIVATE MILK_NO_CLI)
+    target_compile_definitions(${LIBNAME} PRIVATE MILK_NO_CLI ${CACAOSIM_GFX_DEFS})
     target_compile_options(${LIBNAME} PRIVATE
         $<$<COMPILE_LANGUAGE:C>:${CACAOSIM_C_OPT_FLAGS}>
         $<$<COMPILE_LANGUAGE:CUDA>:-O3 --use_fast_math>
@@ -408,6 +452,7 @@ else()
         ${MILK_STANDALONE_INCLUDES}
         ${FFTW3F_INCLUDE_DIRS}
         ${CBLAS_INCLUDE_DIRS}
+        ${CACAOSIM_GFX_INCS}
     )
     target_include_directories(${LIBNAME} PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
@@ -512,7 +557,7 @@ int main(int argc, char *argv[])
     # ── Standalone Visualizer, Validation & Benchmark Executables ────────────
     function(cacaosim_add_standalone_exe target_name)
         add_executable(${target_name} ${ARGN})
-        target_compile_definitions(${target_name} PRIVATE MILK_NO_CLI)
+        target_compile_definitions(${target_name} PRIVATE MILK_NO_CLI ${CACAOSIM_GFX_DEFS})
         target_compile_options(${target_name} PRIVATE ${CACAOSIM_C_OPT_FLAGS})
         target_include_directories(${target_name} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -521,6 +566,7 @@ int main(int argc, char *argv[])
         target_include_directories(${target_name} SYSTEM PRIVATE
             ${MILK_STANDALONE_INCLUDES}
             ${CBLAS_INCLUDE_DIRS}
+            ${CACAOSIM_GFX_INCS}
         )
         target_link_libraries(${target_name} PRIVATE
             ${LIBNAME}
@@ -536,6 +582,8 @@ int main(int argc, char *argv[])
 
     cacaosim_add_standalone_exe(cacaosim-bench-view src/view/view_main.c src/view/view_watch.c)
     cacaosim_add_standalone_exe(cacaosim-CTRL src/tui/ctrl_main.c)
+    cacaosim_add_standalone_exe(cacaosim-gui-screenshot src/tools/gui_screenshot_main.c)
+    cacaosim_add_standalone_exe(cacaosim-dm-ripple-video src/tools/dm_ripple_video.c)
 
     enable_testing()
 

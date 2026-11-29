@@ -160,6 +160,62 @@ int cacaosim_tui_render_headless(
     char                       *out_buf,
     size_t                      out_cap);
 
+/**
+ * @brief Options controlling offscreen TrueColor PNG rendering of a `cacaosim-CTRL` view.
+ */
+typedef struct
+{
+    int         view_id;     /**< Target workspace tab (`cacaosim_tui_view_t` [0..4]) */
+    int         cols;        /**< Terminal width in columns (`0` = auto-fit from bench layout) */
+    int         rows;        /**< Terminal height in rows (`0` = auto-fit from bench layout) */
+    int         theme;       /**< Palette index (`cacaosim_view_theme_t`, default DARK) */
+    int         ascii_only;  /**< 0 for UTF-8 box/block glyphs (default), 1 for 7-bit ASCII */
+    int         cell_w;      /**< Cell pixel width (`0` = default 14 px) */
+    int         cell_h;      /**< Cell pixel height (`0` = default 28 px) */
+    int         sel_item;    /**< Selected item (`-1` = auto first DM in Builder, 0 else) */
+    int         scan_shm;    /**< 1 to probe live `MILK_SHM_DIR`, 0 for isolated offline render */
+    const char *title;       /**< Optional window titlebar override (NULL = auto command title) */
+    const char *bench_label; /**< Display basename for header/titlebar (NULL = `"bench"`) */
+} cacaosim_tui_shot_opts_t;
+
+/** Populate default options for `cacaosim_tui_render_screenshot_png()`. */
+void cacaosim_tui_shot_opts_defaults(cacaosim_tui_shot_opts_t *opts);
+
+/**
+ * cacaosim_tui_probe_layout() - Measure tight viewport columns/rows for a `.bench` view
+ * @cfg:          Parsed bench configuration
+ * @view_id:      Target workspace tab (`cacaosim_tui_view_t`)
+ * @out_cols:     Output recommended columns (may be NULL)
+ * @out_rows:     Output recommended rows (may be NULL)
+ * @out_first_dm: Output 1-based item index of first DM/TTM node, or 0 if none (may be NULL)
+ *
+ * Return: 0 on success, -1 on invalid arguments.
+ */
+int cacaosim_tui_probe_layout(
+    const cacaosim_bench_cfg_t *cfg,
+    int                         view_id,
+    int                        *out_cols,
+    int                        *out_rows,
+    int                        *out_first_dm);
+
+/**
+ * cacaosim_tui_render_screenshot_png() - Directly rasterize a `cacaosim-CTRL` view to PNG
+ * @cfg:          Parsed bench configuration to visualize (must not be NULL)
+ * @opts:         Optional screenshot parameters (NULL applies defaults)
+ * @out_png_path: Destination PNG file path (must not be NULL)
+ *
+ * Role:
+ *   Renders the requested TUI workspace directly into an in-memory 24-bit `cs_screen_t` cell
+ *   grid (with zero PTY spawn or ANSI escape parsing) and rasterizes it into a framed terminal
+ *   window PNG using FreeType glyphs and crisp vector box/block primitives.
+ *
+ * Return: 0 on success, -1 on failure.
+ */
+int cacaosim_tui_render_screenshot_png(
+    const cacaosim_bench_cfg_t     *cfg,
+    const cacaosim_tui_shot_opts_t *opts,
+    const char                     *out_png_path);
+
 #ifdef __cplusplus
 }
 #endif
