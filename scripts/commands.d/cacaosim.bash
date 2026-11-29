@@ -437,3 +437,81 @@ cacaosim.teardown() {
           "${shm_dir}/csim_active.bench"
     return 0
 }
+
+# Capture native TrueColor PNG screenshot(s) of the cacaosim-CTRL hardware GUI
+cacaosim.screenshot() {
+    @args 'bench_file:str=:path to .bench file (empty uses active SHM bench)' \
+          'out_png:str=:single PNG output path' \
+          'outdir:str=:directory for multi-view report GUI screenshot suite' \
+          'view:str=schematic:workspace tab (builder, schematic, tables, status, source)' \
+          'theme:str=dark:palette theme (dark, night, accessible, light, nordic)' \
+          'isolate_shm:bool=0:skip probing live MILK_SHM_DIR streams' -- "$@"
+
+    local -a cmd=(cacaosim-gui-screenshot --view "${view}" --theme "${theme}")
+    [[ -n "${bench_file}" ]] && cmd+=(-c "${bench_file}")
+    [[ -n "${outdir}" ]] && cmd+=(--outdir "${outdir}")
+    [[ -n "${out_png}" ]] && cmd+=(-o "${out_png}")
+    (( isolate_shm )) && cmd+=(--isolate-shm)
+    "${cmd[@]}"
+}
+
+# Render synchronized multi-panel WF, DM, WFS & PSF MP4 video from AO telemetry
+cacaosim.video() {
+    @args 'telemetry_dir:str:telemetry directory created by --save-telemetry' \
+          'report_dir:str=:AO report directory with DL PSFs and wf_timeseries.csv' \
+          'out_mp4:str=:output MP4 file path' \
+          't_start:float=5.0:physical clip start time [s]' \
+          'duration_ms:float=200.0:physical clip duration [ms]' \
+          'fps:int=30:output video frame rate [fps]' \
+          'realtime:bool=0:render full simulation duration at 1.0x real time' -- "$@"
+
+    local -a cmd=(
+        cacaosim-telemetry-video
+        --telemetry-dir "${telemetry_dir}"
+        --t-start "${t_start}"
+        --duration-ms "${duration_ms}"
+        --fps "${fps}"
+    )
+    [[ -n "${report_dir}" ]] && cmd+=(--report-dir "${report_dir}")
+    [[ -n "${out_mp4}" ]] && cmd+=(--out "${out_mp4}")
+    (( realtime )) && cmd+=(--realtime)
+    "${cmd[@]}"
+}
+
+# Render 20 kHz ALPAO DM poke ripple contact sheet PNG & comparison MP4 video
+cacaosim.ripple_video() {
+    @args 'indir:str:output directory created by cacaosim-dm-poke-sim' \
+          'fps:float=7.55:output MP4 framerate [fps]' \
+          'panel_px:int=256:pixel size of each 2x3 sub-panel' \
+          'diff_mode:str=boxcar:1 ms diff operator (boxcar or pointwise)' \
+          'no_video:bool=0:skip MP4 encoding and write contact sheet PNG only' \
+          'save_fits:bool=0:also export 1 ms diff FITS cubes' -- "$@"
+
+    local -a cmd=(
+        cacaosim-dm-ripple-video
+        --fps "${fps}"
+        --panel-px "${panel_px}"
+        --diff-mode "${diff_mode}"
+    )
+    (( no_video )) && cmd+=(--no-video)
+    (( save_fits )) && cmd+=(--save-fits)
+    cmd+=("${indir}")
+    "${cmd[@]}"
+}
+
+# Compile AO optical/control performance metrics, figures, and REPORT.md
+cacaosim.report() {
+    @args 'work_dir:str:AO loop working directory' \
+          'out_dir:str:output report directory' \
+          'seeing:float=0.6:atmospheric seeing at 0.50 um [arcsec]' \
+          'phys_time:float=10.0:simulated physical duration [s]' \
+          'master_ticks:int=20000:total master-clock frames' \
+          'wall_elapsed:float=1.0:wall-clock elapsed time [s]' \
+          'gain1:float=0.35:Stage 1 modal loop gain' \
+          'gain2:float=0.35:Stage 2 modal loop gain' \
+          'mult1:float=0.99:Stage 1 modal leaky multiplier' \
+          'mult2:float=0.99:Stage 2 modal leaky multiplier' -- "$@"
+
+    cacaosim-ao-report "${work_dir}" "${out_dir}" "${seeing}" "${phys_time}" \
+        "${master_ticks}" "${wall_elapsed}" "${gain1}" "${gain2}" "${mult1}" "${mult2}"
+}

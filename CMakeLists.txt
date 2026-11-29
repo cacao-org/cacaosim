@@ -310,6 +310,7 @@ if(COMMAND milk_add_runnable_module)
         "cacaosim-gui-screenshot;src/tools/gui_screenshot_main.c"
         "cacaosim-dm-ripple-video;src/tools/dm_ripple_video.c"
         "cacaosim-telemetry-video;src/tools/tlm_io.c;src/tools/tlm_panels.c;src/tools/tlm_render.c;src/tools/tlm_main.c"
+        "cacaosim-report-plots;src/report/report_json_npy.c;src/report/report_plots_psf_wf.c;src/report/report_plots_hw_eof.c;src/report/report_plots_main.c"
     )
         list(GET _tool 0 _tname)
         list(SUBLIST _tool 1 -1 _tsrcs)
@@ -329,6 +330,11 @@ if(COMMAND milk_add_runnable_module)
         FILES_MATCHING PATTERN "*.bench"
     )
     install(PROGRAMS ${SCRIPTS} DESTINATION bin)
+    install(
+        DIRECTORY scripts/ao_report
+        DESTINATION share/${SRCNAME}
+        FILES_MATCHING PATTERN "*.py"
+    )
     install(FILES scripts/commands.d/cacaosim.bash DESTINATION share/milk/commands.d)
 else()
     # ── Out-of-tree standalone build against milk (feat/bash-engine) ─────────
@@ -489,6 +495,11 @@ else()
         FILES_MATCHING PATTERN "*.bench"
     )
     install(PROGRAMS ${SCRIPTS} DESTINATION bin)
+    install(
+        DIRECTORY scripts/ao_report
+        DESTINATION share/${SRCNAME}
+        FILES_MATCHING PATTERN "*.py"
+    )
     install(FILES scripts/commands.d/cacaosim.bash DESTINATION share/milk/commands.d)
 
     # ── Generate standalone milk-fpsexec-cacaosim-* executables (no CLIcore) ─
@@ -592,6 +603,13 @@ int main(int argc, char *argv[])
         src/tools/tlm_panels.c
         src/tools/tlm_render.c
         src/tools/tlm_main.c
+    )
+    cacaosim_add_standalone_exe(
+        cacaosim-report-plots
+        src/report/report_json_npy.c
+        src/report/report_plots_psf_wf.c
+        src/report/report_plots_hw_eof.c
+        src/report/report_plots_main.c
     )
 
     enable_testing()

@@ -827,6 +827,67 @@ void cs_ax_draw_colorbar(
     }
 }
 
+void cs_ax_draw_colorbar_h(
+    cs_raster_t       *r,
+    int                bx,
+    int                by,
+    int                bw,
+    int                bh,
+    float              vmin,
+    float              vmax,
+    cs_cmap_t          cmap,
+    const char        *label,
+    const double      *ticks,
+    const char *const *tick_lbls,
+    int                n_ticks)
+{
+    if (r == NULL || bw < 8 || bh < 4)
+    {
+        return;
+    }
+    cs_rgba_t spine = cs_rgb(51u, 65u, 85u);
+    cs_rgba_t ink   = cs_rgb(15u, 23u, 42u);
+    for (int col = 0; col < bw; col++)
+    {
+        float     t = (float) col / (float) (bw > 1 ? bw - 1 : 1);
+        cs_rgba_t c = cs_cmap_sample(cmap, t);
+        cs_ras_fill_rect(r, bx + col, by, 1, bh, c);
+    }
+    cs_ras_stroke_rect(r, bx, by, bw, bh, 1, spine);
+
+    double auto_t[8];
+    int    nt = n_ticks;
+    if (ticks == NULL || nt <= 0)
+    {
+        nt    = cs_ax_nice_ticks((double) vmin, (double) vmax, 5, 0, auto_t, 8);
+        ticks = auto_t;
+    }
+    double dv   = (double) vmax - (double) vmin;
+    double span = (fabs(dv) > 1e-12) ? dv : 1.0;
+    for (int i = 0; i < nt; i++)
+    {
+        double f  = (ticks[i] - (double) vmin) / span;
+        int    px = bx + (int) lround(f * (double) (bw - 1));
+        if (px < bx - 1 || px > bx + bw + 1)
+        {
+            continue;
+        }
+        cs_ras_fill_rect(r, px, by + bh, 1, 3, spine);
+        char        buf[32];
+        const char *lbl = (tick_lbls != NULL && tick_lbls[i] != NULL) ? tick_lbls[i] : buf;
+        if (tick_lbls == NULL || tick_lbls[i] == NULL)
+        {
+            cs_ax_fmt_tick(ticks[i], 0, buf, sizeof(buf));
+        }
+        cs_ras_draw_text(r, px, by + bh + 5, CS_FONT_SANS, 10, ink, CS_ALIGN_CENTER, lbl);
+    }
+    if (label != NULL && label[0] != '\0')
+    {
+        cs_ras_draw_text(r, bx + bw / 2, by + bh + 18, CS_FONT_SANS, 11, ink, CS_ALIGN_CENTER,
+                         label);
+    }
+}
+
 void cs_ax_draw_legend(
     cs_raster_t         *r,
     const cs_axes_t     *ax,

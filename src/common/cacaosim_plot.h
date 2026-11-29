@@ -196,6 +196,20 @@ void cs_ax_draw_colorbar(
     const char *const *tick_lbls,
     int                n_ticks);
 
+void cs_ax_draw_colorbar_h(
+    cs_raster_t       *r,
+    int                bx,
+    int                by,
+    int                bw,
+    int                bh,
+    float              vmin,
+    float              vmax,
+    cs_cmap_t          cmap,
+    const char        *label,
+    const double      *ticks,
+    const char *const *tick_lbls,
+    int                n_ticks);
+
 void cs_ax_draw_legend(
     cs_raster_t         *r,
     const cs_axes_t     *ax,
