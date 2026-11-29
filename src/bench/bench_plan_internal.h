@@ -77,6 +77,8 @@ void bench_plan_emit_atmturb_plan(
     float       seeing,
     uint32_t    master_sz,
     const char *out_pha,
+    const char *out_amp,
+    int         fresnel_mode,
     float       zenith_deg,
     float       disp_pa_deg,
     float       site_alt_m,

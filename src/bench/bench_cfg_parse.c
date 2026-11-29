@@ -321,6 +321,27 @@ static int apply_bench_kv(cacaosim_bench_cfg_t *cfg, const char *k, const char *
     {
         bench_cfg_copy_str(cfg->chrom_lambdas, sizeof(cfg->chrom_lambdas), v);
     }
+    else if (strcmp(k, "atmturb_fresnel") == 0)
+    {
+        if (strcasecmp(v, "geom") == 0 || strcasecmp(v, "geometric") == 0)
+        {
+            cfg->atmturb_fresnel = 0;
+        }
+        else if (strcasecmp(v, "splitstep") == 0 || strcasecmp(v, "split-step") == 0 ||
+                 strcasecmp(v, "fresnel") == 0)
+        {
+            cfg->atmturb_fresnel = 1;
+        }
+        else if (strcasecmp(v, "rytov") == 0)
+        {
+            cfg->atmturb_fresnel = 2;
+        }
+        else
+        {
+            int fv               = atoi(v);
+            cfg->atmturb_fresnel = (fv < 0) ? 0 : ((fv > 2) ? 2 : fv);
+        }
+    }
     else if (strcmp(k, "backend") == 0)
     {
         cfg->backend = bench_cfg_parse_backend(v);

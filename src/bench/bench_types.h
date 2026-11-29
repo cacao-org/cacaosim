@@ -322,6 +322,7 @@ typedef struct
     float                   site_alt_m;
     int32_t                 chrom_turb;
     char                    chrom_lambdas[CACAOSIM_BENCH_NAME_LEN];
+    int32_t                 atmturb_fresnel;
     int32_t                 backend;
 
     uint32_t            n_nodes;
@@ -577,15 +578,20 @@ typedef struct
     const float          *ncpa_ptr;
     float                *h_wf_prev;
     float                *h_wf_curr;
+    float                *h_amp_prev;
+    float                *h_amp_curr;
     float                *d_pup_amp;
     float                *d_ncpa_opd;
     float                *d_wf_in;
     float                *d_wf_prev;
     float                *d_wf_curr;
     float                *d_atm_amp;
+    float                *d_amp_prev;
+    float                *d_amp_curr;
     uint64_t              wf_prev_cnt0;
     uint32_t              wf_substep;
     int32_t               wf_interp_primed;
+    int32_t               amp_interp_primed;
     uint32_t              wf_chrom_nwl;
     int32_t               wf_chrom_unit;
     float                 wf_chrom_wls[8];

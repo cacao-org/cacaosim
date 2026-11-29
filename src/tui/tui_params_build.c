@@ -323,6 +323,9 @@ int cs_params_build(
                        "Enable multi-wavelength chromatic turbulence shear (Bouguer ray shift)");
                 add_pd(out, &n, max_out, PID_B_CHROM_LAMS, "chrom_lambdas", "Chrom Lambdas", "um",
                        CS_PTYPE_STR, 0, 0, 0, "CSV anchor wavelengths [um] for chromatic cube");
+                add_enum_pd(out, &n, max_out, PID_B_ATMTURB_FRESNEL, "atmturb_fresnel",
+                            "Atm Fresnel", 3, "geom", "splitstep", "rytov", NULL,
+                            "Atmospheric diffraction mode (0=geom, 1=split-step, 2=Fourier Rytov)");
                 add_pd(out, &n, max_out, PID_B_VIB_ENABLE, "vib_enable", "Vibrations", "",
                        CS_PTYPE_BOOL, 0, 1, 1, "Enable stochastic telescope/bench vibrations");
                 add_pd(out, &n, max_out, PID_B_VIB_RMS, "vib_rms_nm", "Vib OPD RMS", "nm",

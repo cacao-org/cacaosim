@@ -605,6 +605,44 @@ float cacaosim_spec_sample_band(
  *   Gating OpenMP parallelization on `npix >= 8192` (`> 64x64`) avoids thread-barrier overhead on
  *   small test grids while saturating memory bandwidth via SIMD vectorization on ELT-scale grids.
  */
+void MILK_HOT cacaosim_beam_init_ex_cpu(
+    const float *__restrict pup_amp,
+    const float *__restrict atm_amp,
+    float                   amp_gain,
+    const float *__restrict wf_in,
+    const float *__restrict ncpa_opd,
+    float                   wf_to_opd,
+    uint32_t                nwf,
+    float *__restrict       out_opd,
+    float *__restrict       out_amp)
+{
+    const uint64_t npix      = (uint64_t) nwf * nwf;
+    const int      apply_amp = (atm_amp != NULL && amp_gain > 0.0f) ? 1 : 0;
+    const int      unit_amp  = (apply_amp && fabsf(amp_gain - 1.0f) < 1e-6f) ? 1 : 0;
+
+#pragma omp parallel for simd schedule(static) if (npix >= 262144)
+    for (uint64_t p = 0; p < npix; p++)
+    {
+        float a = (pup_amp != NULL) ? pup_amp[p] : 1.0f;
+        if (unit_amp)
+        {
+            a *= atm_amp[p];
+        }
+        else if (apply_amp)
+        {
+            float a_eff = 1.0f + amp_gain * (atm_amp[p] - 1.0f);
+            a *= (a_eff > 0.0f) ? a_eff : 0.0f;
+        }
+        float o = (wf_in != NULL) ? (wf_to_opd * wf_in[p]) : 0.0f;
+        if (ncpa_opd != NULL)
+        {
+            o += ncpa_opd[p];
+        }
+        out_opd[p] = o;
+        out_amp[p] = a;
+    }
+}
+
 void MILK_HOT cacaosim_beam_init_cpu(
     const float *__restrict pup_amp,
     const float *__restrict atm_amp,
@@ -615,24 +653,8 @@ void MILK_HOT cacaosim_beam_init_cpu(
     float *__restrict       out_opd,
     float *__restrict       out_amp)
 {
-    const uint64_t npix = (uint64_t) nwf * nwf;
-
-#pragma omp parallel for simd schedule(static) if (npix >= 262144)
-    for (uint64_t p = 0; p < npix; p++)
-    {
-        float a = (pup_amp != NULL) ? pup_amp[p] : 1.0f;
-        if (atm_amp != NULL)
-        {
-            a *= atm_amp[p];
-        }
-        float o = (wf_in != NULL) ? (wf_to_opd * wf_in[p]) : 0.0f;
-        if (ncpa_opd != NULL)
-        {
-            o += ncpa_opd[p];
-        }
-        out_opd[p] = o;
-        out_amp[p] = a;
-    }
+    cacaosim_beam_init_ex_cpu(pup_amp, atm_amp, 1.0f, wf_in, ncpa_opd, wf_to_opd, nwf, out_opd,
+                              out_amp);
 }
 
 /**
@@ -655,9 +677,11 @@ void MILK_HOT cacaosim_beam_init_cpu(
  *   Fuses `(1 - alpha) * wf_prev + alpha * wf_curr`, unit conversion, NCPA addition, and pupil
  *   amplitude multiplication into a single SIMD sweep.
  */
-void MILK_HOT cacaosim_beam_init_lerp_cpu(
+void MILK_HOT cacaosim_beam_init_lerp_ex_cpu(
     const float *__restrict pup_amp,
-    const float *__restrict atm_amp,
+    const float *           amp_prev,
+    const float *           amp_curr,
+    float                   amp_gain,
     const float *           wf_prev,
     const float *           wf_curr,
     float                   wf_alpha,
@@ -667,17 +691,32 @@ void MILK_HOT cacaosim_beam_init_lerp_cpu(
     float *__restrict       out_opd,
     float *__restrict       out_amp)
 {
-    const uint64_t npix = (uint64_t) nwf * nwf;
-    const float    w0   = (1.0f - wf_alpha) * wf_to_opd;
-    const float    w1   = wf_alpha * wf_to_opd;
+    const uint64_t npix      = (uint64_t) nwf * nwf;
+    const float    a0        = 1.0f - wf_alpha;
+    const float    a1        = wf_alpha;
+    const float    w0        = a0 * wf_to_opd;
+    const float    w1        = a1 * wf_to_opd;
+    const int      apply_amp = (amp_gain > 0.0f && (amp_prev != NULL || amp_curr != NULL)) ? 1 : 0;
+    const int      unit_amp  = (apply_amp && fabsf(amp_gain - 1.0f) < 1e-6f) ? 1 : 0;
 
 #pragma omp parallel for simd schedule(static) if (npix >= 262144)
     for (uint64_t p = 0; p < npix; p++)
     {
         float a = (pup_amp != NULL) ? pup_amp[p] : 1.0f;
-        if (atm_amp != NULL)
+        if (apply_amp)
         {
-            a *= atm_amp[p];
+            float a_atm = (amp_prev != NULL && amp_curr != NULL)
+                              ? (a0 * amp_prev[p] + a1 * amp_curr[p])
+                              : ((amp_curr != NULL) ? amp_curr[p] : amp_prev[p]);
+            if (unit_amp)
+            {
+                a *= a_atm;
+            }
+            else
+            {
+                float a_eff = 1.0f + amp_gain * (a_atm - 1.0f);
+                a *= (a_eff > 0.0f) ? a_eff : 0.0f;
+            }
         }
         float o = 0.0f;
         if (wf_prev != NULL && wf_curr != NULL)
@@ -699,6 +738,22 @@ void MILK_HOT cacaosim_beam_init_lerp_cpu(
         out_opd[p] = o;
         out_amp[p] = a;
     }
+}
+
+void MILK_HOT cacaosim_beam_init_lerp_cpu(
+    const float *__restrict pup_amp,
+    const float *__restrict atm_amp,
+    const float *           wf_prev,
+    const float *           wf_curr,
+    float                   wf_alpha,
+    const float *__restrict ncpa_opd,
+    float                   wf_to_opd,
+    uint32_t                nwf,
+    float *__restrict       out_opd,
+    float *__restrict       out_amp)
+{
+    cacaosim_beam_init_lerp_ex_cpu(pup_amp, NULL, atm_amp, 1.0f, wf_prev, wf_curr, wf_alpha,
+                                   ncpa_opd, wf_to_opd, nwf, out_opd, out_amp);
 }
 
 /**

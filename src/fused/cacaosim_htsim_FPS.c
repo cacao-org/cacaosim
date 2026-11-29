@@ -1511,7 +1511,8 @@ static MILK_HOT errno_t htsim_compute(const MILK_RUNNABLE *self)
                                img_wf.md->size[0] == nwf)
                                   ? img_wf.im->array.F
                                   : NULL;
-        const float *amp_ptr = (img_amp.ID != -1 && img_amp.md->datatype == _DATATYPE_FLOAT &&
+        const float *amp_ptr = (fabsf(param_turb_gain) > 0.0f && img_amp.ID != -1 &&
+                                img_amp.md->datatype == _DATATYPE_FLOAT &&
                                 img_amp.md->size[0] == nwf)
                                    ? img_amp.im->array.F
                                    : NULL;

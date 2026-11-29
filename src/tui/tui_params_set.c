@@ -307,6 +307,9 @@ int cs_param_set_str(
         case PID_B_CHROM_LAMS:
             snprintf(cfg->chrom_lambdas, sizeof(cfg->chrom_lambdas), "%s", val_str);
             break;
+        case PID_B_ATMTURB_FRESNEL:
+            cfg->atmturb_fresnel = (iv < 0) ? 0 : ((iv > 2) ? 2 : iv);
+            break;
         case PID_B_BACKEND:
             cfg->backend = iv;
             break;

@@ -659,7 +659,9 @@ void cacaosim_bench_cfg_defaults(cacaosim_bench_cfg_t *cfg)
     cfg->parallactic_rate_dps = 0.0f;
     cfg->site_alt_m          = 4205.0f;
     cfg->chrom_turb          = 0;
-    bench_cfg_copy_str(cfg->chrom_lambdas, sizeof(cfg->chrom_lambdas), "0.75,1.22,1.65");
+    bench_cfg_copy_str(cfg->chrom_lambdas, sizeof(cfg->chrom_lambdas),
+                       "0.65,0.75,1.22,1.65,1.85");
+    cfg->atmturb_fresnel     = 2;
     cfg->backend    = CACAOSIM_BACKEND_AUTO;
 }
 

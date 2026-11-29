@@ -270,6 +270,21 @@ void cacaosim_cuda_beam_init(
     void        *cuda_stream);
 
 /**
+ * cacaosim_cuda_beam_init_ex() - Synthesize `[OPD, Amp]` beam on GPU with scintillation gain
+ */
+void cacaosim_cuda_beam_init_ex(
+    const float *d_pup_amp,
+    const float *d_atm_amp,
+    float        amp_gain,
+    const float *d_wf_in,
+    const float *d_ncpa_opd,
+    float        wf_to_opd,
+    uint32_t     nwf,
+    float       *d_out_opd,
+    float       *d_out_amp,
+    void        *cuda_stream);
+
+/**
  * cacaosim_cuda_beam_init_lerp() - Synthesize `[OPD, Amp]` beam on GPU with linear WF interpolation
  * @d_pup_amp:   Device static pupil amplitude `[nwf * nwf]` (`NULL` -> `1.0f`)
  * @d_atm_amp:   Optional device scintillation amplitude `[nwf * nwf]` (`NULL` -> `1.0f`)
@@ -294,6 +309,24 @@ void cacaosim_cuda_beam_init(
 void cacaosim_cuda_beam_init_lerp(
     const float *d_pup_amp,
     const float *d_atm_amp,
+    const float *d_wf_prev,
+    const float *d_wf_curr,
+    float        wf_alpha,
+    const float *d_ncpa_opd,
+    float        wf_to_opd,
+    uint32_t     nwf,
+    float       *d_out_opd,
+    float       *d_out_amp,
+    void        *cuda_stream);
+
+/**
+ * cacaosim_cuda_beam_init_lerp_ex() - Synthesize `[OPD, Amp]` beam on GPU with coupled WF+Amp lerp
+ */
+void cacaosim_cuda_beam_init_lerp_ex(
+    const float *d_pup_amp,
+    const float *d_amp_prev,
+    const float *d_amp_curr,
+    float        amp_gain,
     const float *d_wf_prev,
     const float *d_wf_curr,
     float        wf_alpha,

@@ -369,11 +369,25 @@ MILK_HOT void cacaosim_bench_step(
     b0->poly_mode = (cnwl >= 2u) ? (int32_t) CACAOSIM_POLY_UNWRAPPED_OPD
                                  : (int32_t) CACAOSIM_POLY_NONE;
 
-    size_t wf_copy_pix = (wf_is_3d ? (size_t) cnwl : 1u) * ctx->npix_wf;
-    int    do_lerp     = (ext_wf == NULL && wf_ptr != NULL && ctx->cfg.atm_interp &&
-                          eff_ov > 1u && fabsf(turb_gain) > 0.0f &&
-                          ((ctx->use_cuda && ctx->d_wf_curr != NULL) ||
-                           (!ctx->use_cuda && ctx->h_wf_curr != NULL)));
+    int amp_is_3d = 0;
+    if (cnwl >= 2u && ext_amp == NULL && amp_ptr != NULL && ctx->connect_shm &&
+        ctx->img_amp.ID != -1 && ctx->img_amp.md->naxis >= 3 && ctx->img_amp.md->size[2] >= cnwl)
+    {
+        amp_is_3d = 1;
+    }
+    else if (cnwl >= 2u && ext_amp != NULL && ctx->cfg.chrom_turb)
+    {
+        amp_is_3d = 1;
+    }
+
+    int    amp_active   = (amp_ptr != NULL && !ctx->calib_fast && fabsf(turb_gain) > 0.0f) ? 1 : 0;
+    float  amp_gain     = amp_active ? fminf(1.0f, fabsf(turb_gain)) : 0.0f;
+    size_t wf_copy_pix  = (wf_is_3d ? (size_t) cnwl : 1u) * ctx->npix_wf;
+    size_t amp_copy_pix = (amp_is_3d ? (size_t) cnwl : 1u) * ctx->npix_wf;
+    int    do_lerp      = (ext_wf == NULL && wf_ptr != NULL && ctx->cfg.atm_interp &&
+                           eff_ov > 1u && fabsf(turb_gain) > 0.0f &&
+                           ((ctx->use_cuda && ctx->d_wf_curr != NULL) ||
+                            (!ctx->use_cuda && ctx->h_wf_curr != NULL)));
 
     if (do_lerp)
     {
@@ -383,10 +397,20 @@ MILK_HOT void cacaosim_bench_step(
             if (ctx->use_cuda)
             {
                 cacaosim_cuda_h2d_f32(ctx->d_wf_curr, wf_ptr, wf_copy_pix, ctx->cuda_stream);
+                if (amp_active && ctx->d_amp_curr != NULL)
+                {
+                    cacaosim_cuda_h2d_f32(ctx->d_amp_curr, amp_ptr, amp_copy_pix, ctx->cuda_stream);
+                    ctx->amp_interp_primed = 1;
+                }
             }
             else
             {
                 memcpy(ctx->h_wf_curr, wf_ptr, wf_copy_pix * sizeof(float));
+                if (amp_active && ctx->h_amp_curr != NULL)
+                {
+                    memcpy(ctx->h_amp_curr, amp_ptr, amp_copy_pix * sizeof(float));
+                    ctx->amp_interp_primed = 1;
+                }
             }
             ctx->wf_prev_cnt0     = cur_cnt0;
             ctx->wf_substep       = 0u;
@@ -400,6 +424,21 @@ MILK_HOT void cacaosim_bench_step(
                 ctx->d_wf_prev = ctx->d_wf_curr;
                 ctx->d_wf_curr = tmp;
                 cacaosim_cuda_h2d_f32(ctx->d_wf_curr, wf_ptr, wf_copy_pix, ctx->cuda_stream);
+                if (amp_active && ctx->d_amp_curr != NULL && ctx->d_amp_prev != NULL)
+                {
+                    if (ctx->amp_interp_primed >= 1)
+                    {
+                        float *atmp     = ctx->d_amp_prev;
+                        ctx->d_amp_prev = ctx->d_amp_curr;
+                        ctx->d_amp_curr = atmp;
+                        ctx->amp_interp_primed = 2;
+                    }
+                    else
+                    {
+                        ctx->amp_interp_primed = 1;
+                    }
+                    cacaosim_cuda_h2d_f32(ctx->d_amp_curr, amp_ptr, amp_copy_pix, ctx->cuda_stream);
+                }
             }
             else
             {
@@ -407,10 +446,38 @@ MILK_HOT void cacaosim_bench_step(
                 ctx->h_wf_prev = ctx->h_wf_curr;
                 ctx->h_wf_curr = tmp;
                 memcpy(ctx->h_wf_curr, wf_ptr, wf_copy_pix * sizeof(float));
+                if (amp_active && ctx->h_amp_curr != NULL && ctx->h_amp_prev != NULL)
+                {
+                    if (ctx->amp_interp_primed >= 1)
+                    {
+                        float *atmp     = ctx->h_amp_prev;
+                        ctx->h_amp_prev = ctx->h_amp_curr;
+                        ctx->h_amp_curr = atmp;
+                        ctx->amp_interp_primed = 2;
+                    }
+                    else
+                    {
+                        ctx->amp_interp_primed = 1;
+                    }
+                    memcpy(ctx->h_amp_curr, amp_ptr, amp_copy_pix * sizeof(float));
+                }
             }
             ctx->wf_prev_cnt0     = cur_cnt0;
             ctx->wf_substep       = 0u;
             ctx->wf_interp_primed = 2;
+        }
+        else if (amp_active && ctx->amp_interp_primed == 0)
+        {
+            if (ctx->use_cuda && ctx->d_amp_curr != NULL)
+            {
+                cacaosim_cuda_h2d_f32(ctx->d_amp_curr, amp_ptr, amp_copy_pix, ctx->cuda_stream);
+                ctx->amp_interp_primed = 1;
+            }
+            else if (!ctx->use_cuda && ctx->h_amp_curr != NULL)
+            {
+                memcpy(ctx->h_amp_curr, amp_ptr, amp_copy_pix * sizeof(float));
+                ctx->amp_interp_primed = 1;
+            }
         }
 
         float alpha = (ctx->wf_interp_primed >= 2)
@@ -429,23 +496,26 @@ MILK_HOT void cacaosim_bench_step(
         {
             if (ctx->use_cuda)
             {
-                const float *d_amp = NULL;
-                if (amp_ptr != NULL)
-                {
-                    cacaosim_cuda_h2d_f32(ctx->d_atm_amp, amp_ptr, ctx->npix_wf, ctx->cuda_stream);
-                    d_amp = ctx->d_atm_amp;
-                }
                 for (uint32_t m = 0; m < cnwl; m++)
                 {
                     size_t       src_off = wf_is_3d ? ((size_t) m * ctx->npix_wf) : 0u;
+                    size_t       amp_off = amp_is_3d ? ((size_t) m * ctx->npix_wf) : 0u;
                     size_t       dst_off = (size_t) m * ctx->npix_wf;
                     const float *d_prev  = (ctx->wf_interp_primed >= 2)
                                                ? (ctx->d_wf_prev + src_off)
                                                : NULL;
-                    cacaosim_cuda_beam_init_lerp(
-                        ctx->d_pup_amp, d_amp, d_prev, ctx->d_wf_curr + src_off, alpha,
-                        ctx->d_ncpa_opd, slice_scale[m], ctx->nwf, b0->d_opd + dst_off,
-                        b0->d_amp + dst_off, ctx->cuda_stream);
+                    const float *d_aprev = (amp_active && ctx->amp_interp_primed >= 2 &&
+                                            ctx->d_amp_prev != NULL)
+                                               ? (ctx->d_amp_prev + amp_off)
+                                               : NULL;
+                    const float *d_acurr = (amp_active && ctx->amp_interp_primed >= 1 &&
+                                            ctx->d_amp_curr != NULL)
+                                               ? (ctx->d_amp_curr + amp_off)
+                                               : NULL;
+                    cacaosim_cuda_beam_init_lerp_ex(
+                        ctx->d_pup_amp, d_aprev, d_acurr, amp_gain, d_prev,
+                        ctx->d_wf_curr + src_off, alpha, ctx->d_ncpa_opd, slice_scale[m], ctx->nwf,
+                        b0->d_opd + dst_off, b0->d_amp + dst_off, ctx->cuda_stream);
                 }
             }
             else
@@ -453,14 +523,23 @@ MILK_HOT void cacaosim_bench_step(
                 for (uint32_t m = 0; m < cnwl; m++)
                 {
                     size_t       src_off = wf_is_3d ? ((size_t) m * ctx->npix_wf) : 0u;
+                    size_t       amp_off = amp_is_3d ? ((size_t) m * ctx->npix_wf) : 0u;
                     size_t       dst_off = (size_t) m * ctx->npix_wf;
                     const float *h_prev  = (ctx->wf_interp_primed >= 2)
                                                ? (ctx->h_wf_prev + src_off)
                                                : NULL;
-                    cacaosim_beam_init_lerp_cpu(
-                        ctx->pup_ptr, amp_ptr, h_prev, ctx->h_wf_curr + src_off, alpha,
-                        ctx->ncpa_ptr, slice_scale[m], ctx->nwf, b0->opd + dst_off,
-                        b0->amp + dst_off);
+                    const float *h_aprev = (amp_active && ctx->amp_interp_primed >= 2 &&
+                                            ctx->h_amp_prev != NULL)
+                                               ? (ctx->h_amp_prev + amp_off)
+                                               : NULL;
+                    const float *h_acurr = (amp_active && ctx->amp_interp_primed >= 1 &&
+                                            ctx->h_amp_curr != NULL)
+                                               ? (ctx->h_amp_curr + amp_off)
+                                               : NULL;
+                    cacaosim_beam_init_lerp_ex_cpu(
+                        ctx->pup_ptr, h_aprev, h_acurr, amp_gain, h_prev,
+                        ctx->h_wf_curr + src_off, alpha, ctx->ncpa_ptr, slice_scale[m], ctx->nwf,
+                        b0->opd + dst_off, b0->amp + dst_off);
                 }
             }
         }
@@ -476,19 +555,21 @@ MILK_HOT void cacaosim_bench_step(
                 cacaosim_cuda_h2d_f32(ctx->d_wf_in, wf_ptr, wf_copy_pix, ctx->cuda_stream);
                 d_wf = ctx->d_wf_in;
             }
-            if (amp_ptr != NULL)
+            if (amp_active)
             {
-                cacaosim_cuda_h2d_f32(ctx->d_atm_amp, amp_ptr, ctx->npix_wf, ctx->cuda_stream);
+                cacaosim_cuda_h2d_f32(ctx->d_atm_amp, amp_ptr, amp_copy_pix, ctx->cuda_stream);
                 d_amp = ctx->d_atm_amp;
             }
             for (uint32_t m = 0; m < cnwl; m++)
             {
                 size_t       src_off = wf_is_3d ? ((size_t) m * ctx->npix_wf) : 0u;
+                size_t       amp_off = amp_is_3d ? ((size_t) m * ctx->npix_wf) : 0u;
                 size_t       dst_off = (size_t) m * ctx->npix_wf;
                 const float *d_wfm   = (d_wf != NULL) ? (d_wf + src_off) : NULL;
-                cacaosim_cuda_beam_init(ctx->d_pup_amp, d_amp, d_wfm, ctx->d_ncpa_opd,
-                                        slice_scale[m], ctx->nwf, b0->d_opd + dst_off,
-                                        b0->d_amp + dst_off, ctx->cuda_stream);
+                const float *d_ampm  = (d_amp != NULL) ? (d_amp + amp_off) : NULL;
+                cacaosim_cuda_beam_init_ex(ctx->d_pup_amp, d_ampm, amp_gain, d_wfm, ctx->d_ncpa_opd,
+                                           slice_scale[m], ctx->nwf, b0->d_opd + dst_off,
+                                           b0->d_amp + dst_off, ctx->cuda_stream);
             }
         }
         else
@@ -496,10 +577,14 @@ MILK_HOT void cacaosim_bench_step(
             for (uint32_t m = 0; m < cnwl; m++)
             {
                 size_t       src_off = wf_is_3d ? ((size_t) m * ctx->npix_wf) : 0u;
+                size_t       amp_off = amp_is_3d ? ((size_t) m * ctx->npix_wf) : 0u;
                 size_t       dst_off = (size_t) m * ctx->npix_wf;
-                const float *h_wfm   = (wf_ptr != NULL) ? (wf_ptr + src_off) : NULL;
-                cacaosim_beam_init_cpu(ctx->pup_ptr, amp_ptr, h_wfm, ctx->ncpa_ptr, slice_scale[m],
-                                       ctx->nwf, b0->opd + dst_off, b0->amp + dst_off);
+                const float *h_wfm =
+                    (wf_ptr != NULL && fabsf(turb_gain) > 0.0f) ? (wf_ptr + src_off) : NULL;
+                const float *h_ampm = amp_active ? (amp_ptr + amp_off) : NULL;
+                cacaosim_beam_init_ex_cpu(ctx->pup_ptr, h_ampm, amp_gain, h_wfm, ctx->ncpa_ptr,
+                                          slice_scale[m], ctx->nwf, b0->opd + dst_off,
+                                          b0->amp + dst_off);
             }
         }
     }
@@ -1442,8 +1527,9 @@ void cacaosim_bench_reset_wfs_accum(cacaosim_bench_ctx_t *ctx)
     {
         return;
     }
-    ctx->wf_interp_primed = 0;
-    ctx->wf_substep       = 0u;
+    ctx->wf_interp_primed  = 0;
+    ctx->amp_interp_primed = 0;
+    ctx->wf_substep        = 0u;
     for (uint32_t i = 0; i < ctx->n_nodes; i++)
     {
         cacaosim_bench_node_t *nd = &ctx->nodes[i];

@@ -449,6 +449,10 @@ int cacaosim_bench_format_str(
             cw_printf(&w, "chrom_lambdas    = \"%s\"\n", cfg->chrom_lambdas);
         }
     }
+    if (cfg->atmturb_fresnel != 2 || cfg->in_amp[0] != '\0')
+    {
+        cw_printf(&w, "atmturb_fresnel  = %d\n", cfg->atmturb_fresnel);
+    }
     if (cfg->backend == CACAOSIM_BACKEND_CPU)
     {
         cw_printf(&w, "backend    = \"cpu\"\n");

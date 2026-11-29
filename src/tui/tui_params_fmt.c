@@ -196,6 +196,12 @@ void cs_param_format_val(
         case PID_B_CHROM_LAMS:
             snprintf(buf, cap, "%s", cfg->chrom_lambdas);
             break;
+        case PID_B_ATMTURB_FRESNEL:
+            snprintf(buf, cap, "%s",
+                     (cfg->atmturb_fresnel == 0)
+                         ? "geom"
+                         : ((cfg->atmturb_fresnel == 1) ? "splitstep" : "rytov"));
+            break;
         case PID_B_BACKEND:
             snprintf(buf, cap, "%s",
                      (cfg->backend == 1) ? "cpu" : (cfg->backend == 2 ? "cuda" : "auto"));

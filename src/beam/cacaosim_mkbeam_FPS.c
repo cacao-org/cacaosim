@@ -32,6 +32,7 @@
  *     multi-process tmux benches start cleanly regardless of process launch order.
  */
 
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -433,6 +434,8 @@ static MILK_HOT errno_t mkbeam_compute(const MILK_RUNNABLE *self)
              cacaosim_wf_shm_read_chrom(img_wf.im, &live_nwl, &live_unit, live_wls) &&
              live_nwl == chrom_nwl && img_beam.md->size[2] >= 2u * chrom_nwl);
 
+        float amp_gain = (fabsf(param_turb_gain) > 0.0f) ? fminf(1.0f, fabsf(param_turb_gain)) : 0.0f;
+
         if (use_chrom)
         {
             const float inv_2pi = (float) (1.0 / (2.0 * M_PI));
@@ -443,12 +446,13 @@ static MILK_HOT errno_t mkbeam_compute(const MILK_RUNNABLE *self)
                 float s_m = (live_unit == 0) ? param_turb_gain
                                              : (live_wls[m] * inv_2pi * param_turb_gain);
                 const float *wf_m  = wf_ptr + (uint64_t) m * npix;
-                const float *amp_m = (amp_ptr != NULL)
+                const float *amp_m = (amp_ptr != NULL && amp_gain > 0.0f)
                                          ? (amp_is_3d ? (amp_ptr + (uint64_t) m * npix) : amp_ptr)
                                          : NULL;
                 float       *out_o = img_beam.im->array.F + (uint64_t) (2u * m) * npix;
                 float       *out_a = out_o + npix;
-                cacaosim_beam_init_cpu(pup_ptr, amp_m, wf_m, ncpa_ptr, s_m, nwf, out_o, out_a);
+                cacaosim_beam_init_ex_cpu(pup_ptr, amp_m, amp_gain, wf_m, ncpa_ptr, s_m, nwf, out_o,
+                                          out_a);
             }
             if (cacaosim_perturb_any_active(&pcfg))
             {
@@ -468,8 +472,9 @@ static MILK_HOT errno_t mkbeam_compute(const MILK_RUNNABLE *self)
         }
         else
         {
-            cacaosim_beam_init_cpu(pup_ptr, amp_ptr, wf_ptr, ncpa_ptr, wf_to_opd, nwf,
-                                   img_beam.im->array.F, img_beam.im->array.F + npix);
+            const float *amp_eff = (amp_gain > 0.0f) ? amp_ptr : NULL;
+            cacaosim_beam_init_ex_cpu(pup_ptr, amp_eff, amp_gain, wf_ptr, ncpa_ptr, wf_to_opd, nwf,
+                                      img_beam.im->array.F, img_beam.im->array.F + npix);
             if (cacaosim_perturb_any_active(&pcfg))
             {
                 cacaosim_perturb_step_apply(&pctx, &pcfg, dt_s, param_turb_gain,

@@ -175,12 +175,14 @@ int cacaosim_bench_init(
         ctx->d_atm_amp = cacaosim_cuda_alloc_f32(wf_tot_pix);
         if (cfg->atm_interp && ctx->eff_oversample > 1u)
         {
-            ctx->d_wf_prev = cacaosim_cuda_alloc_f32(wf_tot_pix);
-            ctx->d_wf_curr = cacaosim_cuda_alloc_f32(wf_tot_pix);
+            ctx->d_wf_prev  = cacaosim_cuda_alloc_f32(wf_tot_pix);
+            ctx->d_wf_curr  = cacaosim_cuda_alloc_f32(wf_tot_pix);
+            ctx->d_amp_prev = cacaosim_cuda_alloc_f32(wf_tot_pix);
+            ctx->d_amp_curr = cacaosim_cuda_alloc_f32(wf_tot_pix);
         }
         if (!ctx->d_pup_amp || !ctx->d_wf_in || !ctx->d_atm_amp ||
             (cfg->atm_interp && ctx->eff_oversample > 1u &&
-             (!ctx->d_wf_prev || !ctx->d_wf_curr)))
+             (!ctx->d_wf_prev || !ctx->d_wf_curr || !ctx->d_amp_prev || !ctx->d_amp_curr)))
         {
             cacaosim_bench_free(ctx);
             bench_dag_err(err_buf, err_cap, "CUDA allocation failed for entrance buffers");
@@ -195,12 +197,14 @@ int cacaosim_bench_init(
     }
     else if (cfg->atm_interp && ctx->eff_oversample > 1u)
     {
-        ctx->h_wf_prev = (float *) cacaosim_aligned_calloc(wf_tot_pix, sizeof(float));
-        ctx->h_wf_curr = (float *) cacaosim_aligned_calloc(wf_tot_pix, sizeof(float));
-        if (!ctx->h_wf_prev || !ctx->h_wf_curr)
+        ctx->h_wf_prev  = (float *) cacaosim_aligned_calloc(wf_tot_pix, sizeof(float));
+        ctx->h_wf_curr  = (float *) cacaosim_aligned_calloc(wf_tot_pix, sizeof(float));
+        ctx->h_amp_prev = (float *) cacaosim_aligned_calloc(wf_tot_pix, sizeof(float));
+        ctx->h_amp_curr = (float *) cacaosim_aligned_calloc(wf_tot_pix, sizeof(float));
+        if (!ctx->h_wf_prev || !ctx->h_wf_curr || !ctx->h_amp_prev || !ctx->h_amp_curr)
         {
             cacaosim_bench_free(ctx);
-            bench_dag_err(err_buf, err_cap, "Host allocation failed for WF lerp buffers");
+            bench_dag_err(err_buf, err_cap, "Host allocation failed for WF/Amp lerp buffers");
             return -1;
         }
     }
@@ -1078,10 +1082,14 @@ void cacaosim_bench_free(cacaosim_bench_ctx_t *ctx)
     cacaosim_cuda_free_f32(ctx->d_wf_curr);
     cacaosim_cuda_free_f32(ctx->d_wf_chrom_in);
     cacaosim_cuda_free_f32(ctx->d_atm_amp);
+    cacaosim_cuda_free_f32(ctx->d_amp_prev);
+    cacaosim_cuda_free_f32(ctx->d_amp_curr);
     cacaosim_cuda_stream_destroy(ctx->cuda_stream);
 
     free(ctx->h_wf_prev);
     free(ctx->h_wf_curr);
+    free(ctx->h_amp_prev);
+    free(ctx->h_amp_curr);
     free(ctx->fallback_pup);
     bench_dag_free_imgid_if_valid(&ctx->img_pup);
     bench_dag_free_imgid_if_valid(&ctx->img_ncpa);

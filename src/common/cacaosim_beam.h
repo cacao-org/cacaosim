@@ -536,6 +536,20 @@ void cacaosim_beam_init_cpu(
     float       *out_amp);
 
 /**
+ * cacaosim_beam_init_ex_cpu() - Synthesize `[OPD, Amp]` beam on CPU with scintillation gain
+ */
+void cacaosim_beam_init_ex_cpu(
+    const float *pup_amp,
+    const float *atm_amp,
+    float        amp_gain,
+    const float *wf_in,
+    const float *ncpa_opd,
+    float        wf_to_opd,
+    uint32_t     nwf,
+    float       *out_opd,
+    float       *out_amp);
+
+/**
  * cacaosim_beam_init_lerp_cpu() - Synthesize `[OPD, Amp]` beam with linear temporal WF lerp on CPU
  * @pup_amp:   Static telescope pupil amplitude `[nwf * nwf]` (`NULL` -> `1.0f`)
  * @atm_amp:   Optional atmospheric scintillation amplitude `[nwf * nwf]` (`NULL` -> `1.0f`)
@@ -559,6 +573,23 @@ void cacaosim_beam_init_cpu(
 void cacaosim_beam_init_lerp_cpu(
     const float *pup_amp,
     const float *atm_amp,
+    const float *wf_prev,
+    const float *wf_curr,
+    float        wf_alpha,
+    const float *ncpa_opd,
+    float        wf_to_opd,
+    uint32_t     nwf,
+    float       *out_opd,
+    float       *out_amp);
+
+/**
+ * cacaosim_beam_init_lerp_ex_cpu() - Synthesize `[OPD, Amp]` beam with coupled WF + Amp lerp on CPU
+ */
+void cacaosim_beam_init_lerp_ex_cpu(
+    const float *pup_amp,
+    const float *amp_prev,
+    const float *amp_curr,
+    float        amp_gain,
     const float *wf_prev,
     const float *wf_curr,
     float        wf_alpha,

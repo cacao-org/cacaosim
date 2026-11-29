@@ -108,6 +108,22 @@ void cacaosim_cuda_detector_readout(
     (void) d_out_u16; (void) d_out_f32; (void) cuda_stream;
 }
 
+void cacaosim_cuda_beam_init_ex(
+    const float *d_pup_amp,
+    const float *d_atm_amp,
+    float        amp_gain,
+    const float *d_wf_in,
+    const float *d_ncpa_opd,
+    float        wf_to_opd,
+    uint32_t     nwf,
+    float       *d_out_opd,
+    float       *d_out_amp,
+    void        *cuda_stream)
+{
+    (void) d_pup_amp; (void) d_atm_amp; (void) amp_gain; (void) d_wf_in; (void) d_ncpa_opd;
+    (void) wf_to_opd; (void) nwf; (void) d_out_opd; (void) d_out_amp; (void) cuda_stream;
+}
+
 void cacaosim_cuda_beam_init(
     const float *d_pup_amp,
     const float *d_atm_amp,
@@ -121,6 +137,26 @@ void cacaosim_cuda_beam_init(
 {
     (void) d_pup_amp; (void) d_atm_amp; (void) d_wf_in; (void) d_ncpa_opd; (void) wf_to_opd;
     (void) nwf; (void) d_out_opd; (void) d_out_amp; (void) cuda_stream;
+}
+
+void cacaosim_cuda_beam_init_lerp_ex(
+    const float *d_pup_amp,
+    const float *d_amp_prev,
+    const float *d_amp_curr,
+    float        amp_gain,
+    const float *d_wf_prev,
+    const float *d_wf_curr,
+    float        wf_alpha,
+    const float *d_ncpa_opd,
+    float        wf_to_opd,
+    uint32_t     nwf,
+    float       *d_out_opd,
+    float       *d_out_amp,
+    void        *cuda_stream)
+{
+    (void) d_pup_amp; (void) d_amp_prev; (void) d_amp_curr; (void) amp_gain; (void) d_wf_prev;
+    (void) d_wf_curr; (void) wf_alpha; (void) d_ncpa_opd; (void) wf_to_opd; (void) nwf;
+    (void) d_out_opd; (void) d_out_amp; (void) cuda_stream;
 }
 
 void cacaosim_cuda_beam_init_lerp(

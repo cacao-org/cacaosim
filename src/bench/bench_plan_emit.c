@@ -143,8 +143,8 @@ int cacaosim_bench_emit_plan(
         if (inc_atmturb)
         {
             bench_plan_emit_atmturb_plan(f_man, f_bat, f_wav, nwf, eff_rate, 0.9375f, 8.2f, 0.50f,
-                              opts.seeing_arcsec, atm_master, "outarraypha", 0.0f, 0.0f, 4205.0f,
-                              0, "", units, &n_units, streams, &n_streams);
+                              opts.seeing_arcsec, atm_master, "outarraypha", "", 0, 0.0f, 0.0f,
+                              4205.0f, 0, "", units, &n_units, streams, &n_streams);
         }
 
         if (!opts.modular_mode)
@@ -407,9 +407,10 @@ int cacaosim_bench_emit_plan(
         {
             bench_plan_emit_atmturb_plan(f_man, f_bat, f_wav, cfg.nwf, atm_rate, cfg.pup_diam,
                                          cfg.tel_diam_m, cfg.ref_lambda, opts.seeing_arcsec,
-                                         atm_master, cfg.in_wf, cfg.atm_disp.zenith_deg,
-                                         cfg.atm_disp.disp_pa_deg, cfg.site_alt_m, cfg.chrom_turb,
-                                         cfg.chrom_lambdas, units, &n_units, streams, &n_streams);
+                                         atm_master, cfg.in_wf, cfg.in_amp, cfg.atmturb_fresnel,
+                                         cfg.atm_disp.zenith_deg, cfg.atm_disp.disp_pa_deg,
+                                         cfg.site_alt_m, cfg.chrom_turb, cfg.chrom_lambdas, units,
+                                         &n_units, streams, &n_streams);
         }
 
         if (!opts.modular_mode)

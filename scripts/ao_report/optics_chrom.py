@@ -138,7 +138,7 @@ def analyze_bench_chromaticity(bench_path):
         "atm_rh_pct": 20.0,
         "atm_disp_ref_um": 1.65,
         "chrom_turb": 0,
-        "chrom_lambdas": "0.75,1.22,1.65",
+        "chrom_lambdas": "0.65,0.75,1.22,1.65,1.85",
     }
     raw_bench_keys = set()
     nodes = []
@@ -520,7 +520,7 @@ def analyze_bench_chromaticity(bench_path):
         "rh_pct": float(bench.get("atm_rh_pct", 20.0)),
         "ref_lam_um": float(bench.get("atm_disp_ref_um", 1.65)),
         "chrom_turb": chrom_turb_en,
-        "chrom_lambdas": str(bench.get("chrom_lambdas", "0.75,1.22,1.65")).strip(),
+        "chrom_lambdas": str(bench.get("chrom_lambdas", "0.65,0.75,1.22,1.65,1.85")).strip(),
     }
     return {
         "bench": {
@@ -745,7 +745,7 @@ def analyze_adc_and_dispersion(out_dir, chrom_info, tel_diam_m=TEL_DIAM_M):
         int((meta or {}).get("chrom_turb", 1 if atm_c.get("chrom_turb") else 0))
     )
     chrom_lams = str(
-        (meta or {}).get("chrom_lambdas", atm_c.get("chrom_lambdas", "0.75,1.22,1.65"))
+        (meta or {}).get("chrom_lambdas", atm_c.get("chrom_lambdas", "0.65,0.75,1.22,1.65,1.85"))
     )
 
     adc_id = adc0["id"] if adc0 else "ao188"

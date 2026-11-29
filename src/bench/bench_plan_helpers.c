@@ -423,6 +423,8 @@ void bench_plan_emit_atmturb_plan(
     float       seeing,
     uint32_t    master_sz,
     const char *out_pha,
+    const char *out_amp,
+    int         fresnel_mode,
     float       zenith_deg,
     float       disp_pa_deg,
     float       site_alt_m,
@@ -437,6 +439,8 @@ void bench_plan_emit_atmturb_plan(
     float denom     = (float) nwf * pup_diam;
     float pup_scale = (denom > 0.0f) ? (tel_diam / denom) : 0.04f;
     const char *pha = (out_pha != NULL && out_pha[0] != '\0') ? out_pha : "outarraypha";
+    int   has_amp   = (out_amp != NULL && out_amp[0] != '\0') ? 1 : 0;
+    int   is_chrom  = (chrom_turb && chrom_lambdas != NULL && chrom_lambdas[0] != '\0') ? 1 : 0;
     float z_rad     = zenith_deg * (3.14159265358979323846f / 180.0f);
     float pa_rad    = disp_pa_deg * (3.14159265358979323846f / 180.0f);
 
@@ -450,10 +454,19 @@ void bench_plan_emit_atmturb_plan(
     fprintf(f_bat, "csim_atmturb.zenith_angle = %.6f\n", z_rad);
     fprintf(f_bat, "csim_atmturb.parallactic_angle = %.6f\n", pa_rad);
     fprintf(f_bat, "csim_atmturb.site_alt = %.6g\n", site_alt_m);
-    if (chrom_turb && chrom_lambdas != NULL && chrom_lambdas[0] != '\0')
+    if (is_chrom)
     {
         fprintf(f_bat, "csim_atmturb.chrom_lambdas = %s\n", chrom_lambdas);
         fprintf(f_bat, "csim_atmturb.chrom_opd_um = 1\n");
+    }
+    if (fresnel_mode > 0)
+    {
+        fprintf(f_bat, "csim_atmturb.fresnel = %d\n", fresnel_mode);
+    }
+    if (has_amp)
+    {
+        fprintf(f_bat, "csim_atmturb.amplitude = 1\n");
+        fprintf(f_bat, "csim_atmturb.out_ampl = %s\n", out_amp);
     }
     fprintf(f_bat, "csim_atmturb.time_step = %.7f\n", dt_s);
     fprintf(f_bat, "csim_atmturb.master_size = %u\n", master_sz);
@@ -465,17 +478,29 @@ void bench_plan_emit_atmturb_plan(
     fprintf(f_bat, "csim_atmturb.procinfo.loopcntMax = -1\n");
 
     fprintf(f_wav, "RUNSTART\tcsim_atmturb\n");
-    if (chrom_turb && chrom_lambdas != NULL && chrom_lambdas[0] != '\0')
+    if (is_chrom)
     {
         fprintf(f_wav, "WAIT\t%s+1\n", pha);
+        if (has_amp)
+        {
+            fprintf(f_wav, "WAIT\t%s+1\n", out_amp);
+        }
     }
     else
     {
         fprintf(f_wav, "WAIT\t%s:%ux%u+1\n", pha, nwf, nwf);
+        if (has_amp)
+        {
+            fprintf(f_wav, "WAIT\t%s:%ux%u+1\n", out_amp, nwf, nwf);
+        }
     }
 
     bench_plan_add_item(units, n_units, PLAN_MAX_UNITS, "csim_atmturb");
     bench_plan_add_item(streams, n_streams, PLAN_MAX_STREAMS, pha);
+    if (has_amp)
+    {
+        bench_plan_add_item(streams, n_streams, PLAN_MAX_STREAMS, out_amp);
+    }
 }
 
 void cacaosim_plan_opts_defaults(cacaosim_plan_opts_t *opts)

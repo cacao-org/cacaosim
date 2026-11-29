@@ -842,6 +842,261 @@ void test_chromaticity_and_poly_wfs(void)
                    "Polychromatic 4-sensor DAG & CPU/CUDA parity", det);
     }
 
+    /* 6. 5-anchor multi-lambda 3D OPD + 3D Amp pipeline, interpolation, turb_gain/calib_fast & lerp */
+    {
+        const char *bench_5wl =
+            "[bench]\n"
+            "name = \"chrom_5wl_amp_test\"\n"
+            "nwf = 64\n"
+            "pup_diam = 0.90\n"
+            "cobs = 0.30\n"
+            "master_hz = 1000.0\n"
+            "wf_unit = \"um\"\n"
+            "chrom_turb = 1\n"
+            "chrom_lambdas = \"0.65,0.75,1.22,1.65,1.85\"\n"
+            "atmturb_fresnel = 2\n"
+            "in_amp = \"outarrayamp\"\n"
+            "\n"
+            "[splitter.d0]\n"
+            "in = \"b_pup\"\n"
+            "out_refl = \"b_vis\"\n"
+            "out_trans = \"b_nir\"\n"
+            "mode = \"dichroic_lp\"\n"
+            "lambda_cut = 0.95\n"
+            "\n"
+            "[splitter.d1]\n"
+            "in = \"b_nir\"\n"
+            "out_refl = \"b_j\"\n"
+            "out_trans = \"b_h\"\n"
+            "mode = \"dichroic_lp\"\n"
+            "lambda_cut = 1.40\n"
+            "\n"
+            "[pyrwfs.vis]\n"
+            "in = \"b_vis\"\n"
+            "ncam = 64\n"
+            "pad_factor = 2\n"
+            "lambda_um = 0.75\n"
+            "bw_frac = 0.20\n"
+            "nlambda = 3\n"
+            "mod_rad_ld = 0.0\n"
+            "mod_npts = 1\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n"
+            "\n"
+            "[pyrwfs.nir]\n"
+            "in = \"b_j\"\n"
+            "ncam = 64\n"
+            "pad_factor = 2\n"
+            "lambda_um = 1.22\n"
+            "bw_frac = 0.0\n"
+            "nlambda = 1\n"
+            "use_beam_flux = 0\n"
+            "flux_ph = 100000.0\n"
+            "mod_rad_ld = 0.0\n"
+            "mod_npts = 1\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n"
+            "\n"
+            "[fpcam.sci]\n"
+            "in = \"b_h\"\n"
+            "ncam = 64\n"
+            "prop_mode = \"mft\"\n"
+            "pixscale_ld = 3.0\n"
+            "lambda_um = 1.65\n"
+            "bw_frac = 0.18\n"
+            "nlambda = 3\n"
+            "photon_noise = 0\n"
+            "ron_e = 0.0\n"
+            "bias_adu = 0.0\n"
+            "out_dtype = \"float32\"\n";
+
+        const uint32_t nwl5 = 5u;
+        float         *wf5  = (float *) calloc((size_t) nwl5 * npix, sizeof(float));
+        float         *amp5 = (float *) calloc((size_t) nwl5 * npix, sizeof(float));
+        float         *amp5_b = (float *) calloc((size_t) nwl5 * npix, sizeof(float));
+        for (uint32_t m = 0u; m < nwl5; m++)
+        {
+            float amp_depth = 0.30f - 0.05f * (float) m; /* 0.30 at 0.65um -> 0.10 at 1.85um */
+            for (uint32_t y = 0u; y < nwf; y++)
+            {
+                float fy = ((float) y - 31.5f) / 28.8f;
+                for (uint32_t x = 0u; x < nwf; x++)
+                {
+                    float    fx = ((float) x - 31.5f) / 28.8f;
+                    uint64_t p  = (uint64_t) m * npix + (uint64_t) y * nwf + x;
+                    wf5[p]      = 0.08f * (1.0f - 0.05f * (float) m) * sinf(3.0f * fx + 2.0f * fy);
+                    amp5[p]     = 1.0f + amp_depth * cosf(4.0f * fx - 2.0f * fy);
+                    amp5_b[p]   = 1.0f + amp_depth * sinf(4.0f * fx + 2.0f * fy);
+                }
+            }
+        }
+
+        char                 err[256];
+        cacaosim_bench_cfg_t cfg5, cfg5_rt;
+        int ok5 = (cacaosim_bench_parse_str(bench_5wl, &cfg5, err, sizeof(err)) == 0);
+        cfg5.backend = CACAOSIM_BACKEND_CPU;
+        char fmt5[8192];
+        cacaosim_bench_format_str(&cfg5, fmt5, sizeof(fmt5));
+        int ok5_rt = (cacaosim_bench_parse_str(fmt5, &cfg5_rt, err, sizeof(err)) == 0 &&
+                      cfg5_rt.atmturb_fresnel == 2 &&
+                      strcmp(cfg5_rt.chrom_lambdas, "0.65,0.75,1.22,1.65,1.85") == 0);
+
+        cacaosim_bench_ctx_t ctx5_c;
+        int ok5_ic = ok5 && (cacaosim_bench_init(&ctx5_c, &cfg5, pup, 0, err, sizeof(err)) == 0);
+        int ok_distinct = 0;
+        int ok_gain0    = 0;
+        int ok_calib    = 0;
+        int ok_gain05   = 0;
+        double gpu5_err = 0.0;
+        double lerp_err = 0.0;
+
+        double diff_s0_s4   = 0.0;
+        double nir_3d_vs_2d = 0.0;
+        double vis_3d_vs_2d = 0.0;
+
+        if (ok5_ic)
+        {
+            /* Step with full 5-wl amp5 and verify per-slice amp landed cleanly on root beam */
+            cacaosim_bench_step(&ctx5_c, wf5, amp5, 1.0f, NULL);
+            diff_s0_s4 =
+                rel_l2_f32(ctx5_c.beams[0].amp, ctx5_c.beams[0].amp + 4u * npix, npix);
+
+            /* Save Vis and NIR frames with 3D amp5 */
+            float *vis_a = (float *) malloc(64u * 64u * sizeof(float));
+            float *nir_a = (float *) malloc(64u * 64u * sizeof(float));
+            float *sci_a = (float *) malloc(64u * 64u * sizeof(float));
+            memcpy(vis_a, cacaosim_bench_sensor_f32(&ctx5_c, 0), 64u * 64u * sizeof(float));
+            memcpy(nir_a, cacaosim_bench_sensor_f32(&ctx5_c, 1), 64u * 64u * sizeof(float));
+            memcpy(sci_a, cacaosim_bench_sensor_f32(&ctx5_c, 2), 64u * 64u * sizeof(float));
+
+            /* Compare against amp5 with only slice 0 replicated across all 5 slices: NIR MUST change */
+            float *amp_rep = (float *) malloc((size_t) nwl5 * npix * sizeof(float));
+            for (uint32_t m = 0u; m < nwl5; m++)
+            {
+                memcpy(amp_rep + (size_t) m * npix, amp5, npix * sizeof(float));
+            }
+            cacaosim_bench_step(&ctx5_c, wf5, amp_rep, 1.0f, NULL);
+            nir_3d_vs_2d =
+                rel_l2_f32(nir_a, cacaosim_bench_sensor_f32(&ctx5_c, 1), 64u * 64u);
+            vis_3d_vs_2d =
+                rel_l2_f32(vis_a, cacaosim_bench_sensor_f32(&ctx5_c, 0), 64u * 64u);
+            ok_distinct = (ctx5_c.wf_chrom_nwl == 5u && diff_s0_s4 > 0.05 &&
+                           nir_3d_vs_2d > 0.05 && vis_3d_vs_2d > 0.01);
+            free(amp_rep);
+
+            /* Verify turb_gain = 0.0 suppresses amp5 completely */
+            cacaosim_bench_step(&ctx5_c, wf5, NULL, 0.0f, NULL);
+            float *vis_flat = (float *) malloc(64u * 64u * sizeof(float));
+            memcpy(vis_flat, cacaosim_bench_sensor_f32(&ctx5_c, 0), 64u * 64u * sizeof(float));
+            cacaosim_bench_step(&ctx5_c, wf5, amp5, 0.0f, NULL);
+            double e_g0 = rel_l2_f32(vis_flat, cacaosim_bench_sensor_f32(&ctx5_c, 0), 64u * 64u);
+            ok_gain0    = (e_g0 < 1e-7);
+
+            /* Verify calib_fast = 1 suppresses amp5 even with turb_gain = 1.0 */
+            ctx5_c.calib_fast = 1;
+            cacaosim_bench_step(&ctx5_c, NULL, amp5, 1.0f, NULL);
+            double e_cf = rel_l2_f32(vis_flat, cacaosim_bench_sensor_f32(&ctx5_c, 0), 64u * 64u);
+            ctx5_c.calib_fast = 0;
+            ok_calib          = (e_cf < 1e-7);
+
+            /* Verify turb_gain = 0.5 scales amplitude halfway to unity on root beam */
+            cacaosim_bench_step(&ctx5_c, wf5, amp5, 0.5f, NULL);
+            double max_g05 = 0.0;
+            for (uint32_t p = 0u; p < npix; p++)
+            {
+                double expect = (double) pup[p] * (1.0 + 0.5 * ((double) amp5[p] - 1.0));
+                double errp   = fabs((double) ctx5_c.beams[0].amp[p] - expect);
+                if (errp > max_g05)
+                {
+                    max_g05 = errp;
+                }
+            }
+            ok_gain05 = (max_g05 < 1e-6);
+
+            /* CPU vs CUDA parity across all 3 sensors with 5-wl 3D OPD + 3D Amp */
+            if (cacaosim_cuda_available())
+            {
+                cacaosim_bench_cfg_t cfg5_g = cfg5_rt;
+                cfg5_g.backend              = CACAOSIM_BACKEND_CUDA;
+                cacaosim_bench_ctx_t ctx5_g;
+                if (cacaosim_bench_init(&ctx5_g, &cfg5_g, pup, 0, err, sizeof(err)) == 0)
+                {
+                    cacaosim_bench_step(&ctx5_g, wf5, amp5, 1.0f, NULL);
+                    gpu5_err = fmax(gpu5_err,
+                                    rel_l2_f32(vis_a, cacaosim_bench_sensor_f32(&ctx5_g, 0), 64u * 64u));
+                    gpu5_err = fmax(gpu5_err,
+                                    rel_l2_f32(nir_a, cacaosim_bench_sensor_f32(&ctx5_g, 1), 64u * 64u));
+                    gpu5_err = fmax(gpu5_err,
+                                    rel_l2_f32(sci_a, cacaosim_bench_sensor_f32(&ctx5_g, 2), 64u * 64u));
+                    cacaosim_bench_free(&ctx5_g);
+                }
+                else
+                {
+                    gpu5_err = 1.0;
+                }
+
+                /* Also verify coupled WF+Amp lerp_ex CPU vs CUDA parity */
+                float *h_oo  = (float *) malloc(npix * sizeof(float));
+                float *h_oa  = (float *) malloc(npix * sizeof(float));
+                float *h_go  = (float *) malloc(npix * sizeof(float));
+                float *h_ga  = (float *) malloc(npix * sizeof(float));
+                float *d_pup = cacaosim_cuda_alloc_f32(npix);
+                float *d_ap0 = cacaosim_cuda_alloc_f32(npix);
+                float *d_ap1 = cacaosim_cuda_alloc_f32(npix);
+                float *d_wp0 = cacaosim_cuda_alloc_f32(npix);
+                float *d_wp1 = cacaosim_cuda_alloc_f32(npix);
+                float *d_oo  = cacaosim_cuda_alloc_f32(npix);
+                float *d_oa  = cacaosim_cuda_alloc_f32(npix);
+                cacaosim_cuda_h2d_f32(d_pup, pup, npix, NULL);
+                cacaosim_cuda_h2d_f32(d_ap0, amp5, npix, NULL);
+                cacaosim_cuda_h2d_f32(d_ap1, amp5_b, npix, NULL);
+                cacaosim_cuda_h2d_f32(d_wp0, wf5, npix, NULL);
+                cacaosim_cuda_h2d_f32(d_wp1, wf5 + npix, npix, NULL);
+                cacaosim_beam_init_lerp_ex_cpu(pup, amp5, amp5_b, 0.75f, wf5, wf5 + npix, 0.25f,
+                                               NULL, 1.0f, nwf, h_oo, h_oa);
+                cacaosim_cuda_beam_init_lerp_ex(d_pup, d_ap0, d_ap1, 0.75f, d_wp0, d_wp1, 0.25f,
+                                                NULL, 1.0f, nwf, d_oo, d_oa, NULL);
+                cacaosim_cuda_d2h_f32(h_go, d_oo, npix, NULL);
+                cacaosim_cuda_d2h_f32(h_ga, d_oa, npix, NULL);
+                cacaosim_cuda_stream_sync(NULL);
+                lerp_err = fmax(rel_l2_f32(h_oo, h_go, npix), rel_l2_f32(h_oa, h_ga, npix));
+                cacaosim_cuda_free_f32(d_pup);
+                cacaosim_cuda_free_f32(d_ap0);
+                cacaosim_cuda_free_f32(d_ap1);
+                cacaosim_cuda_free_f32(d_wp0);
+                cacaosim_cuda_free_f32(d_wp1);
+                cacaosim_cuda_free_f32(d_oo);
+                cacaosim_cuda_free_f32(d_oa);
+                free(h_oo);
+                free(h_oa);
+                free(h_go);
+                free(h_ga);
+            }
+
+            free(vis_flat);
+            free(vis_a);
+            free(nir_a);
+            free(sci_a);
+            cacaosim_bench_free(&ctx5_c);
+        }
+
+        free(wf5);
+        free(amp5);
+        free(amp5_b);
+
+        snprintf(det, sizeof(det),
+                 "rt=%d dist=%d(s04=%.3f nir=%.3f vis=%.3f) g0=%d cf=%d g05=%d gpu=%.2e lerp=%.2e",
+                 ok5_rt, ok_distinct, diff_s0_s4, nir_3d_vs_2d, vis_3d_vs_2d, ok_gain0, ok_calib,
+                 ok_gain05, gpu5_err, lerp_err);
+        check_cond(ok5_ic && ok5_rt && ok_distinct && ok_gain0 && ok_calib && ok_gain05 &&
+                       gpu5_err < 3e-5 && lerp_err < 1e-6,
+                   "5-anchor 3D OPD+Amp interpolation, turb_gain/calib_fast & CUDA parity", det);
+    }
+
     free(ab);
     free(tilt);
     free(pup);

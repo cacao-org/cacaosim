@@ -690,6 +690,7 @@ extern "C" void cacaosim_cuda_detector_readout(
 __global__ void kernel_beam_init(
     const float *__restrict__ pup_amp,
     const float *__restrict__ atm_amp,
+    float                     amp_gain,
     const float *__restrict__ wf_in,
     const float *__restrict__ ncpa_opd,
     float                     wf_to_opd,
@@ -703,9 +704,12 @@ __global__ void kernel_beam_init(
         return;
     }
     float a = (pup_amp != NULL) ? pup_amp[idx] : 1.0f;
-    if (atm_amp != NULL)
+    if (atm_amp != NULL && amp_gain > 0.0f)
     {
-        a *= atm_amp[idx];
+        float a_eff = (fabsf(amp_gain - 1.0f) < 1e-6f)
+                          ? atm_amp[idx]
+                          : fmaxf(0.0f, 1.0f + amp_gain * (atm_amp[idx] - 1.0f));
+        a *= a_eff;
     }
     float o = (wf_in != NULL) ? (wf_to_opd * wf_in[idx]) : 0.0f;
     if (ncpa_opd != NULL)
@@ -908,9 +912,10 @@ __global__ void kernel_beam_relay_warp(
  * Rationale:
  *   Uses 256-thread 1D grid geometry covering `nwf * nwf` pixels.
  */
-extern "C" void cacaosim_cuda_beam_init(
+extern "C" void cacaosim_cuda_beam_init_ex(
     const float *d_pup_amp,
     const float *d_atm_amp,
+    float        amp_gain,
     const float *d_wf_in,
     const float *d_ncpa_opd,
     float        wf_to_opd,
@@ -925,26 +930,34 @@ extern "C" void cacaosim_cuda_beam_init(
     cudaStream_t st      = (cudaStream_t) cuda_stream;
 
     kernel_beam_init<<<blocks, threads, 0, st>>>(
-        d_pup_amp, d_atm_amp, d_wf_in, d_ncpa_opd, wf_to_opd, npix, d_out_opd, d_out_amp);
+        d_pup_amp, d_atm_amp, amp_gain, d_wf_in, d_ncpa_opd, wf_to_opd, npix, d_out_opd, d_out_amp);
+}
+
+extern "C" void cacaosim_cuda_beam_init(
+    const float *d_pup_amp,
+    const float *d_atm_amp,
+    const float *d_wf_in,
+    const float *d_ncpa_opd,
+    float        wf_to_opd,
+    uint32_t     nwf,
+    float       *d_out_opd,
+    float       *d_out_amp,
+    void        *cuda_stream)
+{
+    cacaosim_cuda_beam_init_ex(d_pup_amp, d_atm_amp, 1.0f, d_wf_in, d_ncpa_opd, wf_to_opd, nwf,
+                               d_out_opd, d_out_amp, cuda_stream);
 }
 
 /**
- * kernel_beam_init_lerp() - GPU pupil beam synthesis with linear two-screen WF interpolation
- * @pup_amp:  Device static pupil amplitude `[npix]` (`NULL` -> `1.0f`)
- * @atm_amp:  Optional device scintillation amplitude `[npix]` (`NULL` -> `1.0f`)
- * @wf_prev:  Optional device previous wavefront screen `[npix]`
- * @wf_curr:  Optional device current wavefront screen `[npix]`
- * @w0:       Pre-scaled `(1 - wf_alpha) * wf_to_opd` weight
- * @w1:       Pre-scaled `wf_alpha * wf_to_opd` weight
- * @wf_scale: Raw `wf_to_opd` scale when only one screen pointer is non-NULL
- * @ncpa_opd: Optional device static NCPA OPD `[npix]` in `[um]`
- * @npix:     Total pupil pixels (`nwf * nwf`)
- * @out_opd:  Device output OPD `[npix]` in `[um]`
- * @out_amp:  Device output amplitude `[npix]`
+ * kernel_beam_init_lerp() - GPU pupil beam synthesis with coupled WF & amplitude interpolation
  */
 __global__ void kernel_beam_init_lerp(
     const float *__restrict__ pup_amp,
-    const float *__restrict__ atm_amp,
+    const float *             amp_prev,
+    const float *             amp_curr,
+    float                     amp_gain,
+    float                     a0,
+    float                     a1,
     const float *             wf_prev,
     const float *             wf_curr,
     float                     w0,
@@ -961,9 +974,15 @@ __global__ void kernel_beam_init_lerp(
         return;
     }
     float a = (pup_amp != NULL) ? pup_amp[idx] : 1.0f;
-    if (atm_amp != NULL)
+    if (amp_gain > 0.0f && (amp_prev != NULL || amp_curr != NULL))
     {
-        a *= atm_amp[idx];
+        float a_atm = (amp_prev != NULL && amp_curr != NULL)
+                          ? (a0 * amp_prev[idx] + a1 * amp_curr[idx])
+                          : ((amp_curr != NULL) ? amp_curr[idx] : amp_prev[idx]);
+        float a_eff = (fabsf(amp_gain - 1.0f) < 1e-6f)
+                          ? a_atm
+                          : fmaxf(0.0f, 1.0f + amp_gain * (a_atm - 1.0f));
+        a *= a_eff;
     }
     float o = 0.0f;
     if (wf_prev != NULL && wf_curr != NULL)
@@ -986,23 +1005,11 @@ __global__ void kernel_beam_init_lerp(
     out_amp[idx] = a;
 }
 
-/**
- * cacaosim_cuda_beam_init_lerp() - Host launcher for `kernel_beam_init_lerp`
- * @d_pup_amp:   Device static pupil amplitude `[nwf * nwf]`
- * @d_atm_amp:   Optional device scintillation amplitude `[nwf * nwf]`
- * @d_wf_prev:   Optional device previous wavefront `[nwf * nwf]`
- * @d_wf_curr:   Optional device current wavefront `[nwf * nwf]`
- * @wf_alpha:    Sub-tick linear blend weight in `[0, 1]`
- * @d_ncpa_opd:  Optional device entrance NCPA OPD `[nwf * nwf]` in `[um]`
- * @wf_to_opd:   Scale converting wavefront units to `[um]` OPD
- * @nwf:         Square pupil grid dimension `[pixels]`
- * @d_out_opd:   Device output OPD `[nwf * nwf]` in `[um]`
- * @d_out_amp:   Device output amplitude `[nwf * nwf]`
- * @cuda_stream: Target `cudaStream_t` (`NULL` -> stream `0`)
- */
-extern "C" void cacaosim_cuda_beam_init_lerp(
+extern "C" void cacaosim_cuda_beam_init_lerp_ex(
     const float *d_pup_amp,
-    const float *d_atm_amp,
+    const float *d_amp_prev,
+    const float *d_amp_curr,
+    float        amp_gain,
     const float *d_wf_prev,
     const float *d_wf_curr,
     float        wf_alpha,
@@ -1017,12 +1024,32 @@ extern "C" void cacaosim_cuda_beam_init_lerp(
     uint32_t     threads = 256u;
     uint32_t     blocks  = (npix + threads - 1u) / threads;
     cudaStream_t st      = (cudaStream_t) cuda_stream;
-    float        w0      = (1.0f - wf_alpha) * wf_to_opd;
-    float        w1      = wf_alpha * wf_to_opd;
+    float        a0      = 1.0f - wf_alpha;
+    float        a1      = wf_alpha;
+    float        w0      = a0 * wf_to_opd;
+    float        w1      = a1 * wf_to_opd;
 
     kernel_beam_init_lerp<<<blocks, threads, 0, st>>>(
-        d_pup_amp, d_atm_amp, d_wf_prev, d_wf_curr, w0, w1, wf_to_opd, d_ncpa_opd, npix,
-        d_out_opd, d_out_amp);
+        d_pup_amp, d_amp_prev, d_amp_curr, amp_gain, a0, a1, d_wf_prev, d_wf_curr, w0, w1,
+        wf_to_opd, d_ncpa_opd, npix, d_out_opd, d_out_amp);
+}
+
+extern "C" void cacaosim_cuda_beam_init_lerp(
+    const float *d_pup_amp,
+    const float *d_atm_amp,
+    const float *d_wf_prev,
+    const float *d_wf_curr,
+    float        wf_alpha,
+    const float *d_ncpa_opd,
+    float        wf_to_opd,
+    uint32_t     nwf,
+    float       *d_out_opd,
+    float       *d_out_amp,
+    void        *cuda_stream)
+{
+    cacaosim_cuda_beam_init_lerp_ex(d_pup_amp, NULL, d_atm_amp, 1.0f, d_wf_prev, d_wf_curr,
+                                    wf_alpha, d_ncpa_opd, wf_to_opd, nwf, d_out_opd, d_out_amp,
+                                    cuda_stream);
 }
 
 typedef struct

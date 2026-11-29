@@ -511,8 +511,10 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             if _ac.get("deployed")
             else "AO188 **RETRACTED**"
         )
+        _ash_lams = str(_ash.get("lambdas_um", "0.65,0.75,1.22,1.65,1.85"))
+        _ash_nwl = len([x for x in _ash_lams.split(",") if x.strip()])
         _ct_s = (
-            f"3-wl chromatic shear ON (`{_ash.get('lambdas_um', '0.75,1.22,1.65')} um`, "
+            f"{_ash_nwl}-wl chromatic shear ON (`{_ash_lams} um`, "
             f"`dr_16km={_ash.get('max_layer_shear_cm', 0.0):.1f} cm`)"
             if _ash.get("enabled")
             else "chromatic shear OFF"
@@ -877,7 +879,7 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 f"LUT err: scale `{_ac.get('lut_scale_err', 0.0)*100:+.1f}%`, "
                 f"PA `{_ac.get('lut_pa_err_deg', 0.0):+.2f} deg` |",
                 f"| **Chromatic Turbulence Shear** | "
-                f"`{'ON' if _ash.get('enabled') else 'OFF'}` (`{_ash.get('lambdas_um', '0.75,1.22,1.65')} um`) | "
+                f"`{'ON' if _ash.get('enabled') else 'OFF'}` (`{_ash.get('lambdas_um', '0.65,0.75,1.22,1.65,1.85')} um`) | "
                 f"0.75 vs 1.65 um ray shear: `Cn2`-weighted `{_ash.get('cn2_weighted_shear_cm', 0.0):.2f} cm`, "
                 f"16 km layer `{_ash.get('max_layer_shear_cm', 0.0):.2f} cm` |",
             ]
