@@ -76,11 +76,18 @@ set(PHYSICS_SOURCES
 )
 
 set(BENCH_SOURCES
-    src/bench/cacaosim_bench_cfg.c
-    src/bench/cacaosim_bench_edit.c
-    src/bench/cacaosim_bench_dag.c
-    src/bench/cacaosim_bench_plan.c
-    src/bench/cacaosim_bench_schema.c
+    src/bench/bench_cfg_defaults.c
+    src/bench/bench_cfg_parse.c
+    src/bench/bench_cfg_format.c
+    src/bench/bench_presets.c
+    src/bench/bench_edit.c
+    src/bench/bench_dag_analyze.c
+    src/bench/bench_dag_init.c
+    src/bench/bench_dag_step.c
+    src/bench/bench_plan_helpers.c
+    src/bench/bench_plan_emit.c
+    src/bench/bench_schema_data.c
+    src/bench/bench_schema_export.c
 )
 
 set(VIEW_SOURCES
@@ -164,6 +171,8 @@ set(INCLUDEFILES
     src/fpcam/cacaosim_fpcam.h
     src/fpcam/cacaosim_fpcam_FPS.h
     src/bench/cacaosim_bench.h
+    src/bench/bench_types.h
+    src/bench/bench_api.h
     src/bench/cacaosim_bench_schema.h
     src/view/cacaosim_bench_view.h
     src/tui/cacaosim_tui.h
