@@ -170,6 +170,7 @@ void   tlm_fmt_rate_hz(double rate_hz, char *out, size_t cap);
 int  tlm_compute_wfs_refsub(
      const tlm_cube_t *raw,
      const char       *calib_dir,
+     double            dark_adu_hint,
      tlm_cube_t       *out_sig);
 void tlm_scale_wfs_refsub(
     const tlm_cube_t *sig,

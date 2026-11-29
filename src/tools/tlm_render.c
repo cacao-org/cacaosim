@@ -160,6 +160,7 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     double fs_stg2       = 2000.0;
     double psf_navg_d    = 20.0;
     double man_diam      = -1.0;
+    double wfs_dark_adu  = -1.0;
     char   telem_mode[64] = "custom";
 
     char man_p[TLM_PATH_MAX + 64];
@@ -173,8 +174,20 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
         (void) tlm_json_get_double(man_txt, "fs_stg2_hz", &fs_stg2);
         (void) tlm_json_get_double(man_txt, "psf_navg", &psf_navg_d);
         (void) tlm_json_get_double(man_txt, "tel_diam_m", &man_diam);
+        (void) tlm_json_get_double(man_txt, "wfs_dark_adu", &wfs_dark_adu);
         (void) tlm_json_get_str(man_txt, "mode", telem_mode, sizeof(telem_mode));
         free(man_txt);
+    }
+    if (wfs_dark_adu < 0.0)
+    {
+        char ro_p[TLM_PATH_MAX + 64];
+        snprintf(ro_p, sizeof(ro_p), "%s/run_options.json", job->report_dir);
+        char *ro_txt = tlm_read_text_file(ro_p);
+        if (ro_txt != NULL)
+        {
+            (void) tlm_json_get_double(ro_txt, "wfs_dark_adu", &wfs_dark_adu);
+            free(ro_txt);
+        }
     }
     int    psf_navg   = (psf_navg_d >= 1.0) ? (int) llround(psf_navg_d) : 1;
     double nom_psf_hz = fs_stg2 / (double) psf_navg;
@@ -406,13 +419,31 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     tlm_load_wf_and_dm_panels(job->telem_dir, job->report_dir, &bcfg, tel_diam_m, phys_time_s,
                               fs_stg1, fs_stg2, t_grid, wfs2_c0, n_clip, job->realtime, &wf_suite);
 
-    /* 6. WFS Ref-Sub & stats */
+    /* 6. WFS Ref-Sub & stats (prefer recorded aolN_imWFS2 if logged, else dark-sub ref-sub) */
     char calib1[TLM_PATH_MAX + 64], calib2[TLM_PATH_MAX + 64];
     snprintf(calib1, sizeof(calib1), "%s/calib_stg1", job->telem_dir);
     snprintf(calib2, sizeof(calib2), "%s/calib_stg2", job->telem_dir);
-    tlm_cube_t wfs1_sig, wfs2_sig, s1_disp, s2_disp;
-    tlm_compute_wfs_refsub(&cubes[0], calib1, &wfs1_sig);
-    tlm_compute_wfs_refsub(&cubes[1], calib2, &wfs2_sig);
+    tlm_cube_t wfs1_sig = { 0 }, wfs2_sig = { 0 }, s1_disp = { 0 }, s2_disp = { 0 };
+    int       *map_s1 = NULL;
+    int       *map_s2 = NULL;
+    if (tlm_discover_and_slice(job->telem_dir, "aol1_imWFS2", phys_time_s, fs_stg1, t_grid, n_clip,
+                               &wfs1_sig, &map_s1, NULL) != 0 ||
+        wfs1_sig.nx != cubes[0].nx || wfs1_sig.ny != cubes[0].ny)
+    {
+        tlm_cube_free(&wfs1_sig);
+        free(map_s1);
+        map_s1 = NULL;
+        tlm_compute_wfs_refsub(&cubes[0], calib1, wfs_dark_adu, &wfs1_sig);
+    }
+    if (tlm_discover_and_slice(job->telem_dir, "aol2_imWFS2", phys_time_s, fs_stg2, t_grid, n_clip,
+                               &wfs2_sig, &map_s2, NULL) != 0 ||
+        wfs2_sig.nx != cubes[1].nx || wfs2_sig.ny != cubes[1].ny)
+    {
+        tlm_cube_free(&wfs2_sig);
+        free(map_s2);
+        map_s2 = NULL;
+        tlm_compute_wfs_refsub(&cubes[1], calib2, wfs_dark_adu, &wfs2_sig);
+    }
     double s1_lim = 1.0, s2_lim = 1.0;
     char   s1_exp[32], s2_exp[32];
     tlm_scale_wfs_refsub(&wfs1_sig, 99.0, &s1_disp, &s1_lim, s1_exp, sizeof(s1_exp));
@@ -427,13 +458,12 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
 
     double *w1_sum = (double *) calloc((size_t) cubes[0].n, sizeof(double));
     double *w1_max = (double *) calloc((size_t) cubes[0].n, sizeof(double));
-    double *s1_rms = (double *) calloc((size_t) cubes[0].n, sizeof(double));
+    double *s1_rms = (double *) calloc((size_t) wfs1_sig.n, sizeof(double));
     size_t  w1_px  = (size_t) cubes[0].nx * (size_t) cubes[0].ny;
     for (int f = 0; f < cubes[0].n; f++)
     {
         const float *r0 = cubes[0].data + (size_t) f * w1_px;
-        const float *sg = wfs1_sig.data + (size_t) f * w1_px;
-        double       sm = 0.0, mx = 0.0, s2 = 0.0;
+        double       sm = 0.0, mx = 0.0;
         for (size_t p = 0; p < w1_px; p++)
         {
             sm += r0[p];
@@ -441,22 +471,29 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
             {
                 mx = r0[p];
             }
-            s2 += (double) sg[p] * (double) sg[p];
         }
         w1_sum[f] = sm * 1e-3;
         w1_max[f] = mx;
+    }
+    for (int f = 0; f < wfs1_sig.n; f++)
+    {
+        const float *sg = wfs1_sig.data + (size_t) f * w1_px;
+        double       s2 = 0.0;
+        for (size_t p = 0; p < w1_px; p++)
+        {
+            s2 += (double) sg[p] * (double) sg[p];
+        }
         s1_rms[f] = sqrt(s2 / (double) w1_px);
     }
 
     double *w2_sum = (double *) calloc((size_t) cubes[1].n, sizeof(double));
     double *w2_max = (double *) calloc((size_t) cubes[1].n, sizeof(double));
-    double *s2_rms = (double *) calloc((size_t) cubes[1].n, sizeof(double));
+    double *s2_rms = (double *) calloc((size_t) wfs2_sig.n, sizeof(double));
     size_t  w2_px  = (size_t) cubes[1].nx * (size_t) cubes[1].ny;
     for (int f = 0; f < cubes[1].n; f++)
     {
         const float *r0 = cubes[1].data + (size_t) f * w2_px;
-        const float *sg = wfs2_sig.data + (size_t) f * w2_px;
-        double       sm = 0.0, mx = 0.0, s2 = 0.0;
+        double       sm = 0.0, mx = 0.0;
         for (size_t p = 0; p < w2_px; p++)
         {
             sm += r0[p];
@@ -464,10 +501,18 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
             {
                 mx = r0[p];
             }
-            s2 += (double) sg[p] * (double) sg[p];
         }
         w2_sum[f] = sm * 1e-3;
         w2_max[f] = mx;
+    }
+    for (int f = 0; f < wfs2_sig.n; f++)
+    {
+        const float *sg = wfs2_sig.data + (size_t) f * w2_px;
+        double       s2 = 0.0;
+        for (size_t p = 0; p < w2_px; p++)
+        {
+            s2 += (double) sg[p] * (double) sg[p];
+        }
         s2_rms[f] = sqrt(s2 / (double) w2_px);
     }
     tlm_cube_free(&wfs1_sig);
@@ -533,13 +578,13 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
                 {
                     float v = src[(size_t) (c0 - hw + cy) * (size_t) sr_full.nx +
                                   (size_t) (c0 - hw + cx)];
-                    if (v < 1e-4f)
+                    if (v < 1e-6f)
                     {
-                        v = 1e-4f;
+                        v = 1e-6f;
                     }
-                    if (v > 1.0f)
+                    if (v > 1e-1f)
                     {
-                        v = 1.0f;
+                        v = 1e-1f;
                     }
                     dst[(size_t) cy * (size_t) cw + (size_t) cx] = log10f(v);
                 }
@@ -712,10 +757,11 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
         snprintf(psf_titles[c], sizeof(psf_titles[c]), "%s \xE2\x80\x94 %s\n(%s Short-Exp Speckle)",
                  bl, sl, pr);
     }
-    static const double      k_psf_ticks[5] = { -4.0, -3.0, -2.0, -1.0, 0.0 };
-    static const char *const k_psf_lbls[5]  = {
+    static const double      k_psf_ticks[6] = { -6.0, -5.0, -4.0, -3.0, -2.0, -1.0 };
+    static const char *const k_psf_lbls[6]  = {
+        "10\xE2\x81\xBB\xE2\x81\xB6", "10\xE2\x81\xBB\xE2\x81\xB5",
         "10\xE2\x81\xBB\xE2\x81\xB4", "10\xE2\x81\xBB\xC2\xB3",
-        "10\xE2\x81\xBB\xC2\xB2",     "10\xE2\x81\xBB\xC2\xB9", "1",
+        "10\xE2\x81\xBB\xC2\xB2",     "10\xE2\x81\xBB\xC2\xB9",
     };
 
     for (int c = 0; c < 4; c++)
@@ -730,8 +776,8 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
         ax_psf[c].label_px   = 11;
         cs_ax_draw_frame(&bg, &ax_psf[c], psf_titles[c], "\xCE\x94RA [\"]",
                          (c == 0) ? "\xCE\x94" "Dec [\"]" : NULL);
-        cs_ax_draw_colorbar(&bg, &ax_psf[c], 6, 12, -4.0f, 0.0f, CS_CMAP_INFERNO,
-                            "Strehl Intensity", k_psf_ticks, k_psf_lbls, 5);
+        cs_ax_draw_colorbar(&bg, &ax_psf[c], 6, 12, -6.0f, -1.0f, CS_CMAP_INFERNO,
+                            "Strehl Intensity", k_psf_ticks, k_psf_lbls, 6);
     }
     row_top += row_pitch;
 
@@ -941,14 +987,16 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
             }
 
             /* Row 1 WFS panels */
-            int i1 = map_idx[0][k];
-            int i2 = map_idx[1][k];
+            int i1  = map_idx[0][k];
+            int i2  = map_idx[1][k];
+            int is1 = (map_s1 != NULL) ? map_s1[k] : i1;
+            int is2 = (map_s2 != NULL) ? map_s2[k] : i2;
             const tlm_cube_t *wc[4] = { &cubes[0], &s1_disp, &cubes[1], &s2_disp };
-            const int         wi[4] = { i1, i1, i2, i2 };
+            const int         wi[4] = { i1, is1, i2, is2 };
             char              wb[4][96];
             char              sc1[32], sc2[32];
-            tlm_fmt_sci(s1_rms[i1], sc1, sizeof(sc1));
-            tlm_fmt_sci(s2_rms[i2], sc2, sizeof(sc2));
+            tlm_fmt_sci(s1_rms[is1], sc1, sizeof(sc1));
+            tlm_fmt_sci(s2_rms[is2], sc2, sizeof(sc2));
             snprintf(wb[0], sizeof(wb[0]), "Max = %5.0f ADU\nSum = %4.0f kADU (#%d)", w1_max[i1],
                      w1_sum[i1], abs_idx[0][k]);
             snprintf(wb[1], sizeof(wb[1]), "RMS = %s", sc1);
@@ -976,7 +1024,7 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
                 int          jp  = map_idx[2 + c][k];
                 size_t       fp  = (size_t) psf_log[c].nx * (size_t) psf_log[c].ny;
                 const float *img = psf_log[c].data + (size_t) jp * fp;
-                cs_ax_imshow(&fr, &ax_psf[c], img, psf_log[c].nx, psf_log[c].ny, -4.0f, 0.0f,
+                cs_ax_imshow(&fr, &ax_psf[c], img, psf_log[c].nx, psf_log[c].ny, -6.0f, -1.0f,
                              CS_CMAP_INFERNO, CS_SCALE_LINEAR, 1, bad_blk);
                 cs_ax_circle_dashed(&fr, &ax_psf[c], 0.0, 0.0, 30.0 * psf_ld_as[c], 1.1f, 5.0f,
                                     cs_rgba(0u, 255u, 255u, 195u));
@@ -1192,6 +1240,8 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     }
     tlm_cube_free(&s1_disp);
     tlm_cube_free(&s2_disp);
+    free(map_s1);
+    free(map_s2);
     for (int i = 0; i < 4; i++)
     {
         tlm_cube_free(&psf_log[i]);

@@ -695,26 +695,17 @@ void cs_ras_blit_f32(
 
     for (int py = y0; py < y1; py++)
     {
-        float    vnorm = ((float) (py - dy) + 0.5f) / (float) dh;
-        float    sy    = (flip_y ? (1.0f - vnorm) : vnorm) * (float) ih - 0.5f;
-        int      iy0   = cs_clamp_i((int) floorf(sy), 0, ih - 1);
-        int      iy1   = cs_clamp_i(iy0 + 1, 0, ih - 1);
-        float    wy    = cs_clamp_f(sy - (float) iy0, 0.0f, 1.0f);
-        uint8_t *dst   = r->rgb + ((size_t) py * (size_t) r->w + (size_t) x0) * 3u;
+        float        vnorm = ((float) (py - dy) + 0.5f) / (float) dh;
+        int          iy    = cs_clamp_i(
+            (int) floorf((flip_y ? (1.0f - vnorm) : vnorm) * (float) ih), 0, ih - 1);
+        const float *row   = img + (size_t) iy * (size_t) iw;
+        uint8_t     *dst   = r->rgb + ((size_t) py * (size_t) r->w + (size_t) x0) * 3u;
 
         for (int px = x0; px < x1; px++)
         {
-            float sx  = (((float) (px - dx) + 0.5f) / (float) dw) * (float) iw - 0.5f;
-            int   ix0 = cs_clamp_i((int) floorf(sx), 0, iw - 1);
-            int   ix1 = cs_clamp_i(ix0 + 1, 0, iw - 1);
-            float wx  = cs_clamp_f(sx - (float) ix0, 0.0f, 1.0f);
-
-            float f00 = img[(size_t) iy0 * (size_t) iw + (size_t) ix0];
-            float f10 = img[(size_t) iy0 * (size_t) iw + (size_t) ix1];
-            float f01 = img[(size_t) iy1 * (size_t) iw + (size_t) ix0];
-            float f11 = img[(size_t) iy1 * (size_t) iw + (size_t) ix1];
-            float val = (1.0f - wy) * ((1.0f - wx) * f00 + wx * f10) +
-                        wy * ((1.0f - wx) * f01 + wx * f11);
+            float unorm = ((float) (px - dx) + 0.5f) / (float) dw;
+            int   ix    = cs_clamp_i((int) floorf(unorm * (float) iw), 0, iw - 1);
+            float val   = row[ix];
 
             if (!isfinite(val))
             {

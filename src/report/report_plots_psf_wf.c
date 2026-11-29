@@ -14,10 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const double      k_log4_ticks[5] = { -4.0, -3.0, -2.0, -1.0, 0.0 };
-static const char *const k_log4_lbls[5]  = {
+static const double      k_log_psf_ticks[6] = { -6.0, -5.0, -4.0, -3.0, -2.0, -1.0 };
+static const char *const k_log_psf_lbls[6]  = {
+    "10\xE2\x81\xBB\xE2\x81\xB6", "10\xE2\x81\xBB\xE2\x81\xB5",
     "10\xE2\x81\xBB\xE2\x81\xB4", "10\xE2\x81\xBB\xC2\xB3",
-    "10\xE2\x81\xBB\xC2\xB2",     "10\xE2\x81\xBB\xC2\xB9", "1",
+    "10\xE2\x81\xBB\xC2\xB2",     "10\xE2\x81\xBB\xC2\xB9",
 };
 static const cs_leg_item_t k_airy_leg[2] = {
     { "AO3k 30 \xCE\xBB/D", { 0u, 255u, 255u, 255u }, 1, 0 },
@@ -51,13 +52,13 @@ static float *rp_crop_log10_psf(const float *img, int nx, int c0, int hw)
         for (int x = 0; x < cw; x++)
         {
             float v = img[(size_t) (c0 - hw + y) * (size_t) nx + (size_t) (c0 - hw + x)];
-            if (v < 1e-4f)
+            if (v < 1e-6f)
             {
-                v = 1e-4f;
+                v = 1e-6f;
             }
-            if (v > 1.0f)
+            if (v > 1e-1f)
             {
-                v = 1.0f;
+                v = 1e-1f;
             }
             out[(size_t) y * (size_t) cw + (size_t) x] = log10f(v);
         }
@@ -168,7 +169,7 @@ int rp_plot_slot0_psf_comparison(const rp_ctx_t *ctx)
             float *crop = rp_crop_log10_psf(arr.data, nx, c0, hw);
             if (crop != NULL)
             {
-                cs_ax_imshow(&ras, &ax, crop, 2 * hw, 2 * hw, -4.0f, 0.0f, CS_CMAP_INFERNO,
+                cs_ax_imshow(&ras, &ax, crop, 2 * hw, 2 * hw, -6.0f, -1.0f, CS_CMAP_INFERNO,
                              CS_SCALE_LINEAR, 1, cs_rgb(0u, 0u, 0u));
                 free(crop);
             }
@@ -208,8 +209,8 @@ int rp_plot_slot0_psf_comparison(const rp_ctx_t *ctx)
             last_ax = ax;
             rp_arr_free(&arr);
         }
-        cs_ax_draw_colorbar(&ras, &last_ax, 12, 16, -4.0f, 0.0f, CS_CMAP_INFERNO,
-                            "Strehl-Normalized Intensity", k_log4_ticks, k_log4_lbls, 5);
+        cs_ax_draw_colorbar(&ras, &last_ax, 12, 16, -6.0f, -1.0f, CS_CMAP_INFERNO,
+                            "Strehl-Normalized Intensity", k_log_psf_ticks, k_log_psf_lbls, 6);
         (void) blabs;
     }
 
@@ -704,7 +705,7 @@ int rp_plot_slot6_7_psf_inst(const rp_ctx_t *ctx, int band_idx)
             float *crop = rp_crop_log10_psf(cubes[c].data + (size_t) r * fpix, nx, c0, hw);
             if (crop != NULL)
             {
-                cs_ax_imshow(&ras, &ax, crop, 2 * hw, 2 * hw, -4.0f, 0.0f, CS_CMAP_INFERNO,
+                cs_ax_imshow(&ras, &ax, crop, 2 * hw, 2 * hw, -6.0f, -1.0f, CS_CMAP_INFERNO,
                              CS_SCALE_LINEAR, 1, cs_rgb(0u, 0u, 0u));
                 free(crop);
             }
@@ -725,8 +726,8 @@ int rp_plot_slot6_7_psf_inst(const rp_ctx_t *ctx, int band_idx)
                              cs_rgba(0u, 0u, 0u, 180u));
         }
         cs_ax_draw_colorbar_h(&ras, x0 + c * (sq + gx) + 12, y0 + ns * sq + (ns - 1) * gy + 44,
-                              sq - 24, 14, -4.0f, 0.0f, CS_CMAP_INFERNO,
-                              "Strehl-Normalized Intensity", k_log4_ticks, k_log4_lbls, 5);
+                              sq - 24, 14, -6.0f, -1.0f, CS_CMAP_INFERNO,
+                              "Strehl-Normalized Intensity", k_log_psf_ticks, k_log_psf_lbls, 6);
     }
 
     for (int c = 0; c < 3; c++)

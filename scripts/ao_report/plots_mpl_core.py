@@ -6,6 +6,7 @@ import os
 
 import matplotlib
 matplotlib.use("Agg")
+matplotlib.rcParams["image.interpolation"] = "nearest"
 import matplotlib.pyplot as plt
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LogNorm, SymLogNorm
@@ -64,7 +65,7 @@ def render_core_slots(out_dir, data, _want_plot):
                 c0 = nx // 2
                 pix_arcsec = m["pixscale_mas"] / 1000.0
                 hw = min(c0, int(round(half_fov_arcsec / pix_arcsec)))
-                sub = np.clip(arr[c0 - hw : c0 + hw, c0 - hw : c0 + hw], 1e-5, 1.0)
+                sub = np.clip(arr[c0 - hw : c0 + hw, c0 - hw : c0 + hw], 1e-7, 1.0)
                 ext = [-hw * pix_arcsec, hw * pix_arcsec, -hw * pix_arcsec, hw * pix_arcsec]
 
                 im_handle = ax.imshow(
@@ -72,7 +73,7 @@ def render_core_slots(out_dir, data, _want_plot):
                     origin="lower",
                     extent=ext,
                     cmap="inferno",
-                    norm=LogNorm(vmin=1e-4, vmax=1.0),
+                    norm=LogNorm(vmin=1e-6, vmax=1e-1),
                     interpolation="nearest",
                 )
                 ld_arcsec = m["ld_mas"] / 1000.0
@@ -732,7 +733,7 @@ def render_core_slots(out_dir, data, _want_plot):
                     ax = axesp[r, c]
                     sub = np.clip(
                         pcubes[sk][r, c0 - hw : c0 + hw, c0 - hw : c0 + hw],
-                        1e-5,
+                        1e-7,
                         1.0,
                     )
                     imh_p = ax.imshow(
@@ -740,7 +741,7 @@ def render_core_slots(out_dir, data, _want_plot):
                         origin="lower",
                         extent=ext_p,
                         cmap="inferno",
-                        norm=LogNorm(vmin=1e-4, vmax=1.0),
+                        norm=LogNorm(vmin=1e-6, vmax=1e-1),
                         interpolation="nearest",
                     )
                     c1 = Circle(

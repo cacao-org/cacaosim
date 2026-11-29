@@ -26,7 +26,18 @@
 
 /* ── WFS Reference Subtraction (`acquireWFSim` Formula) ───────────────────── */
 
-int tlm_compute_wfs_refsub(const tlm_cube_t *raw, const char *calib_dir, tlm_cube_t *out_sig)
+static int tlm_flt_cmp(const void *a, const void *b)
+{
+    float fa = *(const float *) a;
+    float fb = *(const float *) b;
+    return (fa > fb) - (fa < fb);
+}
+
+int tlm_compute_wfs_refsub(
+    const tlm_cube_t *raw,
+    const char       *calib_dir,
+    double            dark_adu_hint,
+    tlm_cube_t       *out_sig)
 {
     memset(out_sig, 0, sizeof(*out_sig));
     if (raw == NULL || raw->data == NULL || raw->n <= 0)
@@ -63,11 +74,61 @@ int tlm_compute_wfs_refsub(const tlm_cube_t *raw, const char *calib_dir, tlm_cub
         }
     }
 
+    float *wdark = NULL;
+    int    dx = 0, dy = 0;
+    snprintf(path, sizeof(path), "%s/wfsdark.fits", calib_dir);
+    if (access(path, R_OK) == 0 && tlm_fits_read_2d(path, &wdark, &dx, &dy) == 0)
+    {
+        if (dx != nx || dy != ny)
+        {
+            free(wdark);
+            wdark = NULL;
+        }
+    }
+
+    /* Scalar dark pedestal fallback when wfsdark.fits is absent:
+     * prefer explicit dark_adu_hint (>= 0), otherwise estimate median of unmasked pixels. */
+    double scalar_dark = 0.0;
+    if (wdark == NULL)
+    {
+        if (isfinite(dark_adu_hint) && dark_adu_hint >= 0.0)
+        {
+            scalar_dark = dark_adu_hint;
+        }
+        else if (wmsk != NULL)
+        {
+            float *bg  = (float *) malloc(npix * sizeof(float));
+            size_t nbg = 0;
+            if (bg != NULL)
+            {
+                const float *fr0 = raw->data;
+                for (size_t p = 0; p < npix; p++)
+                {
+                    if (wmsk[p] < 0.5f && isfinite(fr0[p]))
+                    {
+                        bg[nbg++] = fr0[p];
+                    }
+                }
+                if (nbg >= 16u)
+                {
+                    qsort(bg, nbg, sizeof(float), tlm_flt_cmp);
+                    double med = (double) bg[nbg / 2u];
+                    if (med > 0.0)
+                    {
+                        scalar_dark = med;
+                    }
+                }
+                free(bg);
+            }
+        }
+    }
+
     float *sig = (float *) malloc((size_t) nfr * npix * sizeof(float));
     if (sig == NULL)
     {
         free(wmsk);
         free(wref);
+        free(wdark);
         return -1;
     }
 
@@ -80,8 +141,9 @@ int tlm_compute_wfs_refsub(const tlm_cube_t *raw, const char *calib_dir, tlm_cub
         double       flux = 0.0;
         for (size_t p = 0; p < npix; p++)
         {
-            double m = (wmsk != NULL) ? (double) wmsk[p] : 1.0;
-            flux += (double) src[p] * m;
+            double m  = (wmsk != NULL) ? (double) wmsk[p] : 1.0;
+            double dk = (wdark != NULL) ? (double) wdark[p] : scalar_dark;
+            flux += ((double) src[p] - dk) * m;
         }
         double denom = flux + floor_term;
         if (denom < 1e-12)
@@ -92,7 +154,8 @@ int tlm_compute_wfs_refsub(const tlm_cube_t *raw, const char *calib_dir, tlm_cub
         for (size_t p = 0; p < npix; p++)
         {
             double m   = (wmsk != NULL) ? (double) wmsk[p] : 1.0;
-            double im1 = (double) src[p] * inv * m;
+            double dk  = (wdark != NULL) ? (double) wdark[p] : scalar_dark;
+            double im1 = ((double) src[p] - dk) * inv * m;
             dst[p]     = (wref != NULL) ? (float) (im1 - (double) wref[p]) : (float) im1;
         }
     }
@@ -129,6 +192,7 @@ int tlm_compute_wfs_refsub(const tlm_cube_t *raw, const char *calib_dir, tlm_cub
 
     free(wmsk);
     free(wref);
+    free(wdark);
     out_sig->data = sig;
     out_sig->n    = nfr;
     out_sig->ny   = ny;
@@ -1563,23 +1627,138 @@ void tlm_load_wf_and_dm_panels(
             int    nx_c     = cm1.nx;
             int    ny_c     = cm1.ny;
             size_t nact_c   = (size_t) nx_c * (size_t) ny_c;
-            tlm_cube_t pcmd = { (float *) calloc((size_t) ol_c.n * nact_c, sizeof(float)), ol_c.n,
-                                ny_c, nx_c };
-#pragma omp parallel for schedule(static)
-            for (int f = 0; f < ol_c.n; f++)
+
+            /* Optional Stage-1 petal-unwrap (dm01disp06: aol1_petal_cmd) and continuous
+             * LWE offload (dm01disp07: aol1_petal_off) DM1 channels outside aol1_dmC. */
+            tlm_cube_t pdm = { 0 }, pc_c = { 0 }, po_c = { 0 };
+            int       *m_pc    = NULL;
+            int       *m_po    = NULL;
+            int        has_pc  = 0;
+            int        has_po  = 0;
+            char pdm_p[TLM_PATH_MAX];
+            snprintf(pdm_p, sizeof(pdm_p), "%s/petal_ctrl/petal_dm_modes.fits", report_dir);
+            if (access(pdm_p, R_OK) != 0)
             {
-                const float *ov = ol_c.data + (size_t) f * (size_t) nmode_ol;
-                float       *dm = pcmd.data + (size_t) f * nact_c;
-                for (int m = 0; m < nmode; m++)
+                snprintf(pdm_p, sizeof(pdm_p), "%s/../petal_ctrl/petal_dm_modes.fits", telem_dir);
+            }
+            if (access(pdm_p, R_OK) != 0)
+            {
+                snprintf(pdm_p, sizeof(pdm_p), "%s/calib_stg1/petal_dm_modes.fits", telem_dir);
+            }
+            if (access(pdm_p, R_OK) == 0 && tlm_fits_read_3d(pdm_p, &pdm) == 0 && pdm.n >= 4 &&
+                pdm.nx == nx_c && pdm.ny == ny_c)
+            {
+                double *t_pet = (double *) malloc((size_t) n_clip * sizeof(double));
+                double  d1p   = (dm1_cfg.delay_sec > 0.0f) ? (double) dm1_cfg.delay_sec : 1e-3;
+                for (int k = 0; k < n_clip; k++)
                 {
-                    float        cval = -ov[m];
-                    const float *mode = cm1.data + (size_t) m * nact_c;
-                    for (size_t p = 0; p < nact_c; p++)
+                    t_pet[k] = (t_grid[k] > d1p) ? (t_grid[k] - d1p) : 0.0;
+                }
+                if (tlm_discover_and_slice(telem_dir, "aol1_petal_cmd", phys_time_s, fs_stg1,
+                                           t_pet, n_clip, &pc_c, &m_pc, NULL) == 0 &&
+                    pc_c.nx * pc_c.ny >= 4)
+                {
+                    has_pc = 1;
+                }
+                if (tlm_discover_and_slice(telem_dir, "aol1_petal_off", phys_time_s, fs_stg1,
+                                           t_pet, n_clip, &po_c, &m_po, NULL) == 0 &&
+                    po_c.nx * po_c.ny >= 4)
+                {
+                    has_po = 1;
+                }
+                free(t_pet);
+            }
+            int has_petal = (has_pc || has_po);
+
+            tlm_cube_t pcmd;
+            int       *psol_map = NULL;
+            if (has_petal)
+            {
+                pcmd.data = (float *) calloc((size_t) n_clip * nact_c, sizeof(float));
+                pcmd.n    = n_clip;
+                pcmd.ny   = ny_c;
+                pcmd.nx   = nx_c;
+                psol_map  = (int *) malloc((size_t) n_clip * sizeof(int));
+                int pc_stride = has_pc ? (pc_c.nx * pc_c.ny) : 0;
+                int po_stride = has_po ? (po_c.nx * po_c.ny) : 0;
+#pragma omp parallel for schedule(static)
+                for (int k = 0; k < n_clip; k++)
+                {
+                    psol_map[k]     = k;
+                    const float *ov = ol_c.data + (size_t) m_ol[k] * (size_t) nmode_ol;
+                    float       *dm = pcmd.data + (size_t) k * nact_c;
+                    for (int m = 0; m < nmode; m++)
                     {
-                        dm[p] += cval * mode[p];
+                        float        cval = -ov[m];
+                        const float *mode = cm1.data + (size_t) m * nact_c;
+                        for (size_t p = 0; p < nact_c; p++)
+                        {
+                            dm[p] += cval * mode[p];
+                        }
+                    }
+                    if (has_pc)
+                    {
+                        const float *wv = pc_c.data + (size_t) m_pc[k] * (size_t) pc_stride;
+                        for (int j = 0; j < 4; j++)
+                        {
+                            float wj = wv[j];
+                            if (fabsf(wj) > 1e-7f)
+                            {
+                                const float *pm = pdm.data + (size_t) j * nact_c;
+                                for (size_t p = 0; p < nact_c; p++)
+                                {
+                                    dm[p] += wj * pm[p];
+                                }
+                            }
+                        }
+                    }
+                    if (has_po)
+                    {
+                        const float *ofv = po_c.data + (size_t) m_po[k] * (size_t) po_stride;
+                        for (int j = 0; j < 4; j++)
+                        {
+                            float oj = ofv[j];
+                            if (fabsf(oj) > 1e-7f)
+                            {
+                                const float *pm = pdm.data + (size_t) j * nact_c;
+                                for (size_t p = 0; p < nact_c; p++)
+                                {
+                                    dm[p] += oj * pm[p];
+                                }
+                            }
+                        }
+                    }
+                }
+                free(m_ol);
+            }
+            else
+            {
+                pcmd.data = (float *) calloc((size_t) ol_c.n * nact_c, sizeof(float));
+                pcmd.n    = ol_c.n;
+                pcmd.ny   = ny_c;
+                pcmd.nx   = nx_c;
+                psol_map  = m_ol;
+#pragma omp parallel for schedule(static)
+                for (int f = 0; f < ol_c.n; f++)
+                {
+                    const float *ov = ol_c.data + (size_t) f * (size_t) nmode_ol;
+                    float       *dm = pcmd.data + (size_t) f * nact_c;
+                    for (int m = 0; m < nmode; m++)
+                    {
+                        float        cval = -ov[m];
+                        const float *mode = cm1.data + (size_t) m * nact_c;
+                        for (size_t p = 0; p < nact_c; p++)
+                        {
+                            dm[p] += cval * mode[p];
+                        }
                     }
                 }
             }
+            tlm_cube_free(&pdm);
+            tlm_cube_free(&pc_c);
+            tlm_cube_free(&po_c);
+            free(m_pc);
+            free(m_po);
             tlm_cube_free(&ol_c);
             tlm_cube_free(&cm1);
 
@@ -1604,10 +1783,11 @@ void tlm_load_wf_and_dm_panels(
 
             tlm_finalize_opd_cube(&popd, pmask, weights, &p_psol.cube, &p_psol.rms, &p_psol.ptv);
             tlm_cube_free(&popd);
-            p_psol.map_idx = m_ol;
-            snprintf(p_psol.source, sizeof(p_psol.source), "aol1_modevalOL");
+            p_psol.map_idx = psol_map;
+            snprintf(p_psol.source, sizeof(p_psol.source), "%s",
+                     has_petal ? "aol1_modevalOL+petal" : "aol1_modevalOL");
             tlm_fmt_rate_hz(r_ol, rbuf, sizeof(rbuf));
-            snprintf(p_psol.title, sizeof(p_psol.title), "PSOL Recon. WF\n(aol1_modevalOL, %s)",
+            snprintf(p_psol.title, sizeof(p_psol.title), "PSOL Recon. WF\n(%s, %s)", p_psol.source,
                      rbuf);
             snprintf(suite->psol_src, sizeof(suite->psol_src), "%s", p_psol.source);
             has_psol = 1;

@@ -143,18 +143,29 @@ def ensure_telemetry_video(out_dir, realtime=False):
             None,
         )
         if vid_bin is not None:
-            cmd = [
-                sys.executable,
-                vid_bin,
-                "--telemetry-dir",
-                tlm_dir,
-                "--report-dir",
-                out_dir,
-                "--out",
-                mp4_path,
-                "--meta-out",
-                meta_cache,
-            ]
+            is_native = False
+            try:
+                with open(vid_bin, "rb") as _bf:
+                    magic = _bf.read(4)
+                is_native = magic == b"\x7fELF" or magic.startswith(b"#!")
+            except OSError:
+                is_native = False
+            if is_native and os.access(vid_bin, os.X_OK):
+                cmd = [vid_bin]
+            else:
+                cmd = [sys.executable, vid_bin]
+            cmd.extend(
+                [
+                    "--telemetry-dir",
+                    tlm_dir,
+                    "--report-dir",
+                    out_dir,
+                    "--out",
+                    mp4_path,
+                    "--meta-out",
+                    meta_cache,
+                ]
+            )
             if realtime:
                 cmd.append("--realtime")
             try:
