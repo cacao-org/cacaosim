@@ -54,10 +54,10 @@
 #include "milk_runnable.h"
 #include "COREMOD_memory/COREMOD_memory.h"
 #include "common/cacaosim_beam.h"
+#include "common/cacaosim_fps_io.h"
 #include "common/cacaosim_time.h"
 #include "fpcam/cacaosim_fpcam.h"
 #include "fpcam/cacaosim_fpcam_FPS.h"
-#include "pupil/cacaosim_pupil.h"
 
 /*
  * Static FPS parameter backing store bound by `CACAOSIM_FPCAM_PARAMS(X)`:
@@ -290,91 +290,33 @@ static MILK_HOT errno_t fpcam_compute(const MILK_RUNNABLE *self)
         return RETURN_FAILURE;
     }
 
-    IMGID img_pup = { 0 };
-    img_pup.ID    = -1;
-    if (param_in_pup[0] != '\0')
+    cacaosim_fps_in_names_t in_names = {
+        .in_pup  = param_in_pup,
+        .in_beam = param_in_beam,
+        .in_dm   = param_in_dm,
+        .in_wf   = param_in_wf,
+        .in_amp  = param_in_amp,
+        .in_ncpa = param_in_ncpa,
+    };
+    cacaosim_reg_t reg = {
+        .shift_x = param_shift_x,
+        .shift_y = param_shift_y,
+        .rot_deg = param_rot_deg,
+        .scale   = param_mag_scale,
+    };
+    cacaosim_fps_sensor_io_t io;
+    if (cacaosim_fps_sensor_open(&io, &in_names, param_nwf, param_pup_diam, &reg) != 0)
     {
-        img_pup = stream_connect(param_in_pup);
+        return RETURN_FAILURE;
     }
 
-    /* Reference clear entrance pupil anchors Strehl = 1.0 and Parseval `inf_flux_norm` */
-    uint32_t     nwf          = (img_pup.ID != -1) ? img_pup.md->size[0] : param_nwf;
-    uint64_t     npix         = (uint64_t) nwf * nwf;
-    float       *fallback_pup = NULL;
-    const float *pup_ptr      = NULL;
-
-    if (img_pup.ID != -1 && img_pup.md->datatype == _DATATYPE_FLOAT)
-    {
-        pup_ptr = img_pup.im->array.F;
-    }
-    else
-    {
-        /* Synthesize a default 30%-obscured 4-spider telescope pupil when `.in_pup` is absent */
-        fallback_pup = (float *) cacaosim_aligned_calloc((size_t) npix, sizeof(float));
-        if (fallback_pup == NULL)
-        {
-            return RETURN_FAILURE;
-        }
-        cacaosim_pupil_cfg_t pcfg = {
-            .nwf        = nwf,
-            .pup_diam   = param_pup_diam,
-            .cobs       = 0.30f,
-            .nspider    = 4,
-            .spider_w   = 0.01f,
-            .spider_deg = 45.0f,
-        };
-        cacaosim_make_pupil(&pcfg, fallback_pup);
-        pup_ptr = fallback_pup;
-    }
-
-    IMGID img_beam = { 0 };
-    IMGID img_dm   = { 0 };
-    IMGID img_wf   = { 0 };
-    IMGID img_amp  = { 0 };
-    IMGID img_ncpa = { 0 };
-    IMGID img_long = { 0 };
-    img_beam.ID    = -1;
-    img_dm.ID      = -1;
-    img_wf.ID      = -1;
-    img_amp.ID     = -1;
-    img_ncpa.ID    = -1;
-    img_long.ID    = -1;
-
-    if (param_in_beam[0] != '\0')
-    {
-        img_beam = stream_connect(param_in_beam);
-        if (img_beam.ID == -1)
-        {
-            imgid_free(&img_beam);
-            img_beam = cacaosim_beam_shm_create(param_in_beam, nwf, 2);
-            if (img_beam.ID != -1)
-            {
-                cacaosim_beam_shm_init_kw(img_beam.im);
-            }
-        }
-    }
-    if (param_in_dm[0] != '\0')
-    {
-        img_dm = stream_connect(param_in_dm);
-    }
-    if (param_in_wf[0] != '\0')
-    {
-        img_wf = stream_connect(param_in_wf);
-    }
-    if (param_in_amp[0] != '\0')
-    {
-        img_amp = stream_connect(param_in_amp);
-    }
-    if (param_in_ncpa[0] != '\0')
-    {
-        img_ncpa = stream_connect(param_in_ncpa);
-    }
-
-    uint8_t out_dt  = (param_out_dtype == 0) ? _DATATYPE_UINT16 : _DATATYPE_FLOAT;
-    IMGID   img_cam = stream_connect_create_2D(param_out_cam, param_ncam, param_ncam, out_dt);
+    uint8_t out_dt   = (param_out_dtype == 0) ? _DATATYPE_UINT16 : _DATATYPE_FLOAT;
+    IMGID   img_cam  = stream_connect_create_2D(param_out_cam, param_ncam, param_ncam, out_dt);
+    IMGID   img_long = { 0 };
+    img_long.ID      = -1;
     if (img_cam.ID == -1)
     {
-        free(fallback_pup);
+        cacaosim_fps_sensor_close(&io);
         imgid_free(&img_cam);
         return RETURN_FAILURE;
     }
@@ -388,13 +330,8 @@ static MILK_HOT errno_t fpcam_compute(const MILK_RUNNABLE *self)
         }
     }
 
-    const float *ncpa_ptr = (img_ncpa.ID != -1 && img_ncpa.md->datatype == _DATATYPE_FLOAT &&
-                             img_ncpa.md->size[0] == nwf)
-                                ? img_ncpa.im->array.F
-                                : NULL;
-
     cacaosim_fpcam_cfg_t cfg = {
-        .nwf         = nwf,
+        .nwf         = io.nwf,
         .ncam        = param_ncam,
         .prop_mode   = param_prop_mode,
         .pad_factor  = param_pad_factor,
@@ -420,66 +357,15 @@ static MILK_HOT errno_t fpcam_compute(const MILK_RUNNABLE *self)
         },
     };
 
-    /*
-     * Auto-discover polychromatic channel count and endpoints (`CSIM_NWL`, `CSIM_WL0`, `CSIM_WL1`)
-     * plus upstream 32-bin stellar spectrum (`CSIM_BM`) when `in_beam` is connected.
-     */
-    if (img_beam.ID != -1)
-    {
-        uint32_t b_nwl = 1u;
-        float    b_wl0 = 0.0f;
-        float    b_wl1 = 0.0f;
-        if (cacaosim_beam_shm_read_poly_kw(img_beam.im, &b_nwl, &b_wl0, &b_wl1) && b_nwl > 1u)
-        {
-            if (b_nwl > CACAOSIM_FPCAM_MAX_LAMBDA)
-            {
-                b_nwl = CACAOSIM_FPCAM_MAX_LAMBDA;
-            }
-            cfg.has_in_lam = 1;
-            if (!cacaosim_beam_shm_read_poly_wls(img_beam.im, b_nwl, cfg.in_lam_um))
-            {
-                for (uint32_t c = 0; c < b_nwl; c++)
-                {
-                    float t          = (b_nwl > 1u) ? ((float) c / (float) (b_nwl - 1u)) : 0.0f;
-                    cfg.in_lam_um[c] = (b_wl0 > 0.05f && b_wl1 > 0.05f)
-                                           ? (b_wl0 + (b_wl1 - b_wl0) * t)
-                                           : param_lambda_um;
-                }
-            }
-            if (cfg.nlambda <= 0)
-            {
-                cfg.nlambda     = (int32_t) b_nwl;
-                cfg.has_ext_lam = 1;
-                for (uint32_t c = 0; c < b_nwl; c++)
-                {
-                    cfg.ext_lam_um[c] = cfg.in_lam_um[c];
-                }
-            }
-            if (cfg.lambda_um <= 0.05f && b_wl0 > 0.05f && b_wl1 > 0.05f)
-            {
-                cfg.lambda_um = 0.5f * (b_wl0 + b_wl1);
-            }
-        }
-        cacaosim_spec_t init_spec;
-        if (param_use_beam_flux && cacaosim_beam_shm_read_spec(img_beam.im, &init_spec))
-        {
-            int32_t nl         = cacaosim_resolve_nlambda(cfg.nlambda, b_nwl, cfg.bw_frac);
-            cfg.nlambda        = nl;
-            cfg.has_ext_weight = 1;
-            float *lam_dst     = cfg.has_ext_lam ? NULL : cfg.ext_lam_um;
-            cacaosim_spec_sample_band(&init_spec, cfg.lambda_um, cfg.bw_frac, nl, 0.001f, param_qe,
-                                      lam_dst, cfg.ext_weight, NULL);
-            if (!cfg.has_ext_lam)
-            {
-                cfg.has_ext_lam = 1;
-            }
-        }
-    }
+    cacaosim_fps_sensor_probe_beam(&io, &cfg.lambda_um, cfg.bw_frac, param_qe,
+                                   (int) param_use_beam_flux, &cfg.nlambda, &cfg.has_in_lam,
+                                   cfg.in_lam_um, &cfg.has_ext_lam, cfg.ext_lam_um,
+                                   &cfg.has_ext_weight, cfg.ext_weight);
 
     cacaosim_fpcam_ctx_t fp_ctx;
-    if (cacaosim_fpcam_init(&fp_ctx, &cfg, pup_ptr, ncpa_ptr, NULL) != 0)
+    if (cacaosim_fpcam_init(&fp_ctx, &cfg, io.pup_ptr, io.ncpa_ptr, NULL) != 0)
     {
-        free(fallback_pup);
+        cacaosim_fps_sensor_close(&io);
         if (img_long.ID != -1)
         {
             imgid_free(&img_long);
@@ -487,24 +373,6 @@ static MILK_HOT errno_t fpcam_compute(const MILK_RUNNABLE *self)
         imgid_free(&img_cam);
         return RETURN_FAILURE;
     }
-
-    /* Pre-allocate 2D affine pupil relay scratch buffer only when non-identity registration set */
-    cacaosim_reg_t reg = {
-        .shift_x = param_shift_x,
-        .shift_y = param_shift_y,
-        .rot_deg = param_rot_deg,
-        .scale   = param_mag_scale,
-    };
-    float *reg_buf = NULL;
-    if (!cacaosim_reg_is_identity(&reg))
-    {
-        reg_buf = (float *) cacaosim_aligned_calloc(
-            (size_t) CACAOSIM_FPCAM_MAX_LAMBDA * npix * 2u, sizeof(float));
-    }
-
-    cacaosim_disp_t b_disp     = { 0 };
-    cacaosim_disp_t b_disp_reg = { 0 };
-    uint64_t        reg_dgen   = 0ULL;
 
     struct timespec deadline;
     clock_gettime(CLOCK_MONOTONIC, &deadline);
@@ -529,124 +397,36 @@ static MILK_HOT errno_t fpcam_compute(const MILK_RUNNABLE *self)
             param_reset_long = 0;
         }
 
-        /* Lazy stream reconnects tolerate asynchronous producer startup ordering */
-        if (img_dm.ID == -1 && param_in_dm[0] != '\0')
-        {
-            img_dm = stream_connect(param_in_dm);
-        }
-        if (img_wf.ID == -1 && param_in_wf[0] != '\0')
-        {
-            img_wf = stream_connect(param_in_wf);
-        }
-        if (img_amp.ID == -1 && param_in_amp[0] != '\0')
-        {
-            img_amp = stream_connect(param_in_amp);
-        }
+        cacaosim_fps_frame_t fr;
+        cacaosim_fps_sensor_poll(&io, &fr, param_lambda_um, param_bw_frac, param_qe,
+                                 fp_ctx.eff_nlam, (int) param_use_beam_flux, param_flux_ph,
+                                 param_navg, param_frame_rate, param_dt_exp);
 
-        float eff_flux = param_flux_ph;
-        if (img_beam.ID != -1 && cacaosim_beam_shm_is_valid(img_beam.im, nwf))
+        if (fr.is_beam)
         {
-            /*
-             * Beam-relayed / post-coronagraphic path: SHM packs `b_nwl` interleaved `[OPD, Amp]`
-             * pairs with channel stride `b_stride = 2 * npix`.
-             */
-            uint32_t b_nwl = (img_beam.md->size[2] >= 4u) ? (img_beam.md->size[2] / 2u) : 1u;
-            if (b_nwl > CACAOSIM_FPCAM_MAX_LAMBDA)
+            if (fr.beam_lam_updated && fr.beam_lam != NULL)
             {
-                b_nwl = CACAOSIM_FPCAM_MAX_LAMBDA;
+                cacaosim_fpcam_set_in_lambdas(&fp_ctx, fr.beam_lam, fr.b_nwl);
             }
-            if (b_nwl > 1u)
+            cacaosim_fpcam_set_disp(&fp_ctx, fr.eff_disp, fr.b_diam, fr.b_pmode);
+            if (fr.has_dyn_weights)
             {
-                float live_wls[CACAOSIM_FPCAM_MAX_LAMBDA];
-                if (cacaosim_beam_shm_read_poly_wls(img_beam.im, b_nwl, live_wls))
-                {
-                    cacaosim_fpcam_set_in_lambdas(&fp_ctx, live_wls, b_nwl);
-                }
+                cacaosim_fpcam_set_weights(&fp_ctx, fr.dyn_weights);
             }
-            cacaosim_beam_shm_read_disp(img_beam.im, &b_disp);
-            const cacaosim_disp_t *eff_disp = &b_disp;
-            if (reg_buf != NULL)
-            {
-                if (cacaosim_disp_any_active(&b_disp))
-                {
-                    if (b_disp.gen != reg_dgen || !cacaosim_disp_any_active(&b_disp_reg))
-                    {
-                        cacaosim_disp_apply_reg(&b_disp, &reg, &b_disp_reg);
-                        b_disp_reg.gen = b_disp.gen;
-                        reg_dgen       = b_disp.gen;
-                    }
-                    eff_disp = &b_disp_reg;
-                }
-                else
-                {
-                    b_disp_reg.active     = 0;
-                    b_disp_reg.wfe_active = 0;
-                    b_disp_reg.pup_active = 0;
-                }
-            }
-            float   b_diam  = cacaosim_beam_shm_read_diam(img_beam.im, 8.0f);
-            int32_t b_pmode = cacaosim_beam_shm_read_poly_mode(img_beam.im, b_nwl);
-            cacaosim_fpcam_set_disp(&fp_ctx, eff_disp, b_diam, b_pmode);
-
-            const float *b_opd    = img_beam.im->array.F;
-            const float *b_amp    = img_beam.im->array.F + npix;
-            uint64_t     b_stride = npix * 2u;
-            if (reg_buf != NULL)
-            {
-                for (uint32_t c = 0; c < b_nwl; c++)
-                {
-                    cacaosim_beam_relay_cpu(b_opd + (uint64_t) c * b_stride,
-                                            b_amp + (uint64_t) c * b_stride, NULL, NULL, &reg, nwf,
-                                            reg_buf + (uint64_t) c * b_stride,
-                                            reg_buf + (uint64_t) c * b_stride + npix);
-                }
-                b_opd = reg_buf;
-                b_amp = reg_buf + npix;
-            }
-            /* Integrate upstream 32-bin photon spectrum over camera filter, `navg * dts`, and QE */
-            cacaosim_spec_t b_spec;
-            if (param_use_beam_flux && param_flux_ph >= 0.0f &&
-                cacaosim_beam_shm_read_spec(img_beam.im, &b_spec))
-            {
-                uint32_t nav = (param_navg >= 1u) ? param_navg : 1u;
-                float    dts = (param_frame_rate > 0.1f)
-                                   ? (1.0f / param_frame_rate)
-                                   : ((param_dt_exp > 1e-7f) ? param_dt_exp : 0.001f);
-                float    dyn_w[CACAOSIM_FPCAM_MAX_LAMBDA];
-                eff_flux = cacaosim_spec_sample_band(&b_spec, param_lambda_um, param_bw_frac,
-                                                     fp_ctx.eff_nlam, dts * (float) nav, param_qe,
-                                                     NULL, dyn_w, NULL);
-                cacaosim_fpcam_set_weights(&fp_ctx, dyn_w);
-            }
-            cacaosim_fpcam_accum_beam_poly(&fp_ctx, b_opd, b_amp, b_nwl, b_stride, ncpa_ptr, NULL,
-                                           NULL);
+            cacaosim_fpcam_accum_beam_poly(&fp_ctx, fr.b_opd, fr.b_amp, fr.b_nwl, fr.b_stride,
+                                           io.ncpa_ptr, NULL, NULL);
         }
         else
         {
-            /* Classical-AO stream path (`in_pup` + `in_wf` + `in_amp` - `in_dm` + `in_ncpa`) */
-            const float *dm_ptr  = (img_dm.ID != -1 && img_dm.md->datatype == _DATATYPE_FLOAT &&
-                                    img_dm.md->size[0] == nwf)
-                                       ? img_dm.im->array.F
-                                       : NULL;
-            const float *wf_ptr  = (img_wf.ID != -1 && img_wf.md->datatype == _DATATYPE_FLOAT &&
-                                    img_wf.md->size[0] == nwf)
-                                       ? img_wf.im->array.F
-                                       : NULL;
-            const float *amp_ptr = (img_amp.ID != -1 && img_amp.md->datatype == _DATATYPE_FLOAT &&
-                                    img_amp.md->size[0] == nwf)
-                                       ? img_amp.im->array.F
-                                       : NULL;
-
-            cacaosim_fpcam_accum_subframe(&fp_ctx, pup_ptr, amp_ptr, wf_ptr, dm_ptr, ncpa_ptr,
-                                          NULL, param_turb_gain);
+            cacaosim_fpcam_accum_subframe(&fp_ctx, io.pup_ptr, fr.amp_ptr, fr.wf_ptr, fr.dm_ptr,
+                                          io.ncpa_ptr, NULL, param_turb_gain);
         }
 
-        /* Read out detector and publish SHM streams once `navg` subframes have been integrated */
         uint32_t target_navg = (param_navg >= 1u) ? param_navg : 1u;
         if (fp_ctx.subframe_cnt >= target_navg)
         {
             cacaosim_det_cfg_t det_live = {
-                .flux_ph      = eff_flux,
+                .flux_ph      = fr.eff_flux,
                 .dark_e       = param_dark_e,
                 .ron_e        = param_ron_e,
                 .gain_eadu    = param_gain_eadu,
@@ -670,11 +450,7 @@ static MILK_HOT errno_t fpcam_compute(const MILK_RUNNABLE *self)
             param_strehl_inst = fp_ctx.last_strehl_peak;
             param_strehl_ave  = fp_ctx.long_strehl_peak;
 
-            IMAGE *trig_src = (img_beam.ID != -1)
-                                  ? img_beam.im
-                                  : ((img_dm.ID != -1)
-                                         ? img_dm.im
-                                         : ((img_wf.ID != -1) ? img_wf.im : NULL));
+            IMAGE *trig_src = cacaosim_fps_sensor_trig_src(&io);
             processinfo_update_output_stream(processinfo, img_cam.im, trig_src);
             if (img_long.ID != -1)
             {
@@ -687,36 +463,11 @@ static MILK_HOT errno_t fpcam_compute(const MILK_RUNNABLE *self)
     }
     MILK_PROCINFO_END(self)
 
-    free(reg_buf);
     cacaosim_fpcam_free(&fp_ctx);
-    free(fallback_pup);
+    cacaosim_fps_sensor_close(&io);
     if (img_long.ID != -1)
     {
         imgid_free(&img_long);
-    }
-    if (img_ncpa.ID != -1)
-    {
-        imgid_free(&img_ncpa);
-    }
-    if (img_amp.ID != -1)
-    {
-        imgid_free(&img_amp);
-    }
-    if (img_wf.ID != -1)
-    {
-        imgid_free(&img_wf);
-    }
-    if (img_dm.ID != -1)
-    {
-        imgid_free(&img_dm);
-    }
-    if (img_beam.ID != -1)
-    {
-        imgid_free(&img_beam);
-    }
-    if (img_pup.ID != -1)
-    {
-        imgid_free(&img_pup);
     }
     imgid_free(&img_cam);
     return RETURN_SUCCESS;

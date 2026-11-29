@@ -43,8 +43,11 @@ set(COMMON_SOURCES
     src/common/cacaosim_disp.c
     src/common/cacaosim_mask.c
     src/common/cacaosim_wfstat_core.c
+    src/common/cacaosim_wfstat_ctrl.c
+    src/common/cacaosim_wfstat_io.c
     src/common/cacaosim_perturb.c
     src/common/cacaosim_cuda_stub.c
+    src/common/cacaosim_fps_io.c
     src/common/cacaosim_term_theme.c
     src/common/cacaosim_cli_util.c
 )
@@ -146,6 +149,7 @@ set(INCLUDEFILES
     src/common/cacaosim_wfstat_core.h
     src/common/cacaosim_perturb.h
     src/common/cacaosim_cuda.h
+    src/common/cacaosim_fps_io.h
     src/common/cacaosim_term_theme.h
     src/common/cacaosim_cli_util.h
     src/adc/cacaosim_adc.h
