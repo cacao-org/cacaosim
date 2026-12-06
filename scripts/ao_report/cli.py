@@ -16,6 +16,7 @@ from ao_report.calib_loaders import (
     load_predictive_control_metrics,
 )
 from ao_report.constants import BANDS, RAD2MAS, STAGES, TEL_DIAM_M
+from ao_report.eof_regime import analyze_eof_regimes
 from ao_report.markdown import (
     collect_reproducibility_info,
     ensure_gui_screenshots,
@@ -431,6 +432,9 @@ def main():
     if ctrl_breakdown is not None and isinstance(wf_metrics, dict):
         wf_metrics["control_mode_breakdown"] = ctrl_breakdown
     pred_info = load_predictive_control_metrics(out_dir, tmp_npys)
+    eof_regime_info = analyze_eof_regimes(
+        out_dir, pred_info, ts_metrics=ts_metrics, phys_time=float(phys_time)
+    )
     calib_2wfs_info = load_calib_2wfs1dm_metrics(out_dir, work_dir, tmp_npys)
     pyrwfs_info = load_pyrwfs_telemetry_metrics(
         out_dir, tmp_npys=tmp_npys, chrom_info=chrom_info
@@ -551,8 +555,8 @@ def main():
             "pupil_scale_m_pix": tel_diam_m / max(pup_dpix, 1.0),
         },
         "star_and_atmosphere": {
-            "star_mV": float(bcfg_parsed.get("star_mag", 6.0)),
-            "star_mH": float(bcfg_parsed.get("star_mag", 6.0)),
+            "star_mV": float(bcfg_parsed.get("star_mag", 8.0)),
+            "star_mH": float(bcfg_parsed.get("star_mag", 8.0)),
             "star_teff_K": float(bcfg_parsed.get("star_teff", 9600.0)),
             "seeing_arcsec_500nm": float(seeing),
             "seeing_ref_lambda_um": 0.50,
@@ -584,6 +588,8 @@ def main():
         summary["timeseries_metrics"] = ts_metrics
     if pred_info is not None:
         summary["predictive_control"] = pred_info
+    if eof_regime_info is not None:
+        summary["eof_regime"] = eof_regime_info
     if calib_2wfs_info is not None:
         summary["calib_2wfs1dm"] = calib_2wfs_info
     if pyrwfs_info is not None:
@@ -818,21 +824,32 @@ def main():
                 )
 
     if windlayers_info is not None and windlayers_info.get("enabled"):
+        _wsw = windlayers_info.get("snapshot_window") if isinstance(windlayers_info.get("snapshot_window"), dict) else {}
+        _wtv_hdr = ""
+        if windlayers_info.get("is_time_varying") and _wsw:
+            _wtv_hdr = (
+                f", end-of-run {_wsw.get('regime_id', '')} window "
+                f"t={float(_wsw.get('t_start_s', 0.0)):.1f}-{float(_wsw.get('t_end_s', 0.0)):.1f} s, "
+                f"tavg={float(windlayers_info.get('tavg_s', 0.0)):.1f} s"
+            )
         print(
-            f"\n[Atmospheric Wind Layers Reconstruction (mlt-windlayers, {windlayers_info.get('atmturb_fresnel_label', '')})]"
+            f"\n[Atmospheric Wind Layers Reconstruction (mlt-windlayers, "
+            f"{windlayers_info.get('atmturb_fresnel_label', '')}{_wtv_hdr})]"
         )
         print(
-            f"  N={windlayers_info.get('nframes', 0)} fr (t={windlayers_info.get('tint_s', 0.0):.2f} s) | "
+            f"  N_cum={windlayers_info.get('nframes', 0)} fr | window tint={windlayers_info.get('tint_s', 0.0):.2f} s "
+            f"(updates={windlayers_info.get('nupdates', 0)}) | "
             f"D_pix={windlayers_info.get('diampix', 0.0):.1f}, bg={windlayers_info.get('bg_adu', 0.0):.1f} ADU, "
             f"dx={windlayers_info.get('dx_m', 0.0):.4f} m | "
-            f"moving={windlayers_info.get('n_moving_layers', 0)}/{windlayers_info.get('nlayers', 0)}"
+            f"moving={windlayers_info.get('n_moving_layers', 0)}/{windlayers_info.get('nlayers', 0)} "
+            f"(matched={windlayers_info.get('n_matched_gt', 0)})"
         )
         for _wl in windlayers_info.get("layers") or []:
             _z_s = f"{float(_wl['z_m']):7.0f}+/-{float(_wl.get('zerr_m') or 0.0):.0f} m" if _wl.get("z_m") is not None else "    n/a"
             _gt_s = (
                 f" -> GT{_wl['matched_gt_index']} ({_wl['matched_gt_regime']}, "
                 f"{_wl['matched_gt_speed_mps']:.1f} m/s @ {_wl['matched_gt_dir_deg']:.0f} deg, "
-                f"z_los={_wl['matched_gt_z_los_m']:.0f} m)"
+                f"z_los={_wl['matched_gt_z_los_m']:.0f} m, dv={float(_wl.get('dv_mps') or 0.0):.2f} m/s)"
                 if _wl.get("matched_gt_index") is not None
                 else (" [static/LWE]" if _wl.get("is_static") else "")
             )
@@ -841,6 +858,20 @@ def main():
                 f"(vx={_wl['vx_mps']:+6.2f}, vy={_wl['vy_mps']:+6.2f}) | "
                 f"SNR={float(_wl.get('snr') or 0.0):5.1f} | z={_z_s} | coh={float(_wl.get('coh') or 0.0):.2f}{_gt_s}"
             )
+        _wevo = windlayers_info.get("evolution") if isinstance(windlayers_info.get("evolution"), dict) else None
+        if _wevo and isinstance(_wevo.get("tracking_metrics"), dict):
+            _tm = _wevo["tracking_metrics"]
+            print(
+                f"  Live time-varying tracking ({_wevo.get('source', '')}): "
+                f"{int(_tm.get('science_updates') or 0)} science updates, "
+                f"mean |dv_bulk|={_tm.get('bulk_dv_mean_mps')} m/s"
+            )
+            for _pr in _tm.get("per_regime") or []:
+                print(
+                    f"    {_pr.get('id')}: rec_vbar={_pr.get('rec_vbar_speed_mps')} m/s @ {_pr.get('rec_vbar_dir_deg')} deg "
+                    f"vs gt_vbar={_pr.get('gt_vbar_speed_mps')} m/s @ {_pr.get('gt_vbar_dir_deg')} deg "
+                    f"(|dv|={_pr.get('mean_bulk_dv_mps')} m/s, ddir={_pr.get('dir_err_deg')} deg)"
+                )
 
     if petal_ctrl_info is not None:
         _pw = petal_ctrl_info.get("waves_enws") or [0, 0, 0, 0]

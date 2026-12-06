@@ -18,6 +18,8 @@
 
 #define TLM_MAX_SEGS      128
 #define TLM_MAX_WF_PANELS 5
+#define TLM_MAX_LAYERS    16
+#define TLM_MAX_REGIMES   8
 #define TLM_PATH_MAX      1024
 
 /** Single FITS segment file inside a `streamFITSlog` stream series. */
@@ -93,10 +95,106 @@ typedef struct
     char   poster_png[TLM_PATH_MAX];
     char   meta_json[TLM_PATH_MAX];
     double t_start_req;
+    int    t_start_explicit;
     double duration_ms;
     int    fps;
     int    realtime;
 } tlm_job_t;
+
+/** Ground-truth atmospheric wind layer descriptor. */
+typedef struct
+{
+    double alt_agl_m;
+    double cn2_frac;
+    double speed_mps;
+    double vx_mps;
+    double vy_mps;
+    int    is_bl;
+    char   label[16];
+} tlm_wind_layer_t;
+
+/** One scheduled non-stationary turbulence regime segment (`R0`, `R1`, `R2`, ...). */
+typedef struct
+{
+    char   id[16];
+    char   prev_id[16];
+    char   label[64];
+    double t_start_s;
+    double t_end_s;
+    double wind_spd_scale;
+    double wind_rot_deg;
+    double seeing_scale;
+} tlm_regime_seg_t;
+
+/** Loaded live wind, gust, regime, and non-atmospheric (petaling + vibration) context. */
+typedef struct
+{
+    int              has_perturb;
+    int              n_pert;
+    double          *t_s;
+    float           *wind_scale;
+    float           *wind_deg;
+    float           *burst_env;
+    float           *cn2_scale;
+    float           *vib_rms_nm;
+    float           *vib_tip_nm;
+    float           *vib_tilt_nm;
+    float           *vib_foc_nm;
+    float           *petal_rms_nm;
+    float           *petal_ptv_nm;
+    float           *petal_p_nm[4];
+
+    tlm_wind_layer_t layers[TLM_MAX_LAYERS];
+    int              n_layers;
+    double           radar_vmax; /**< Rounded polar radar outer speed ring [m/s] */
+
+    tlm_regime_seg_t regimes[TLM_MAX_REGIMES];
+    int              n_regimes;
+    double           regime_ramp_s;
+    double           base_seeing_arcsec;
+
+    /* Precomputed Non-Atm (Petaling + Vibration TTF) 2D pupil basis (binned to <= 128x128) */
+    int              has_nonatm_pupil;
+    int              pn_n;            /**< Pupil map side length (e.g. 128) */
+    uint8_t         *pn_mask;         /**< Active pupil mask (0/1) */
+    int8_t          *pn_island;       /**< Island index 0..3 (E/N/W/S) or -1 */
+    float           *pn_z2;           /**< Orthonormalized Tip basis */
+    float           *pn_z3;           /**< Orthonormalized Tilt basis */
+    float           *pn_z4;           /**< Orthonormalized Focus basis */
+    int              pn_n_islands;
+    float            pn_cx[4];        /**< Island centroid x in [0, pn_n-1] */
+    float            pn_cy[4];        /**< Island centroid y in [0, pn_n-1] */
+    float            nonatm_vlim_nm;  /**< Display ±vlim [nm] for Non-Atm WF insert */
+    int              nonatm_has_petal;
+    float            vib_arrow_scale_nm; /**< Full-scale vibration TT for CO reticle [nm] */
+} tlm_wind_ctx_t;
+
+/** Instantaneous reconstructed wind-layer, atmosphere, and non-atm disturbance state at time t. */
+typedef struct
+{
+    double vx[TLM_MAX_LAYERS];
+    double vy[TLM_MAX_LAYERS];
+    double spd[TLM_MAX_LAYERS];
+    double cn2_live[TLM_MAX_LAYERS];
+    double v_eff;
+    double vx_mean;
+    double vy_mean;
+    double seeing_arcsec;
+    double tau0_ms;
+    double wind_scale;
+    double wind_deg;
+    double burst_env;
+    double cn2_scale;
+    double vib_rms_nm;
+    double vib_tip_nm;
+    double vib_tilt_nm;
+    double vib_foc_nm;
+    double petal_rms_nm;
+    double petal_ptv_nm;
+    double petal_p_nm[4];
+    char   reg_id[16];
+    char   reg_short[32];
+} tlm_wind_state_t;
 
 /** Output video statistics returned by `tlm_render_video()`. */
 typedef struct
@@ -202,6 +300,36 @@ void tlm_load_wf_and_dm_panels(
     int                         realtime,
     tlm_wf_suite_t             *suite);
 void tlm_wf_suite_free(tlm_wf_suite_t *suite);
+
+/* -- Live Wind, Gust, Regime & Non-Atm WF (`tlm_wind.c`) -------------------- */
+
+void tlm_wind_load(
+    const char     *telem_dir,
+    const char     *report_dir,
+    double          base_seeing_arcsec,
+    double          t0_clip,
+    double          t1_clip,
+    tlm_wind_ctx_t *wctx);
+void tlm_wind_free(tlm_wind_ctx_t *wctx);
+void tlm_wind_eval(const tlm_wind_ctx_t *wctx, double t_s, tlm_wind_state_t *out);
+void tlm_wind_draw_strip_decor(
+    cs_raster_t          *r,
+    const cs_axes_t      *ax,
+    const tlm_wind_ctx_t *wctx,
+    double                t0_actual,
+    double                t1_actual,
+    int                   x_is_sec);
+void tlm_wind_draw_col5_panels(
+    cs_raster_t          *r,
+    const tlm_wind_ctx_t *wctx,
+    double                t_s,
+    double                trail_s,
+    int                   col_x,
+    int                   col_w,
+    int                   row1_y,
+    int                   row2_y,
+    int                   sq,
+    const tlm_wind_state_t *st);
 
 /* -- Main Video Renderer (`tlm_render.c`) ----------------------------------- */
 

@@ -2471,13 +2471,31 @@ def render_subsystem_slots(out_dir, data, _want_plot):
 
         fig_wl, ax_wl = plt.subplots(2, 2, figsize=(13.8, 10.2), constrained_layout=True)
         _fres_lbl = wl_d.get("atmturb_fresnel_label", "fresnel=0")
+        _sw = wl_d.get("snapshot_window") if isinstance(wl_d.get("snapshot_window"), dict) else {}
+        _is_tv = bool(wl_d.get("is_time_varying"))
+        _gt_nom = wl_d.get("ground_truth_nominal_layers") or []
+        if _is_tv and _sw:
+            _rid_s = str(_sw.get("regime_id") or "")
+            _rlbl_s = str(_sw.get("regime_label") or _rid_s)
+            _t0_s = float(_sw.get("t_start_s") or 0.0)
+            _t1_s = float(_sw.get("t_end_s") or 0.0)
+            _tavg_s = float(wl_d.get("tavg_s") or _sw.get("tavg_s") or 0.0)
+            _snap_hdr = (
+                f"End-of-Run Rolling Snapshot ({_rid_s}: {_rlbl_s}, t ≈ {_t0_s:.1f}–{_t1_s:.1f} s, "
+                f"tavg={_tavg_s:.1f} s, tint={float(wl_d.get('tint_s', 0.0)):.2f} s)"
+            )
+            _gt_leg_lbl = f"Realized {_rid_s} Truth (diam ∝ √Cn²)"
+        else:
+            _snap_hdr = f"N={int(wl_d.get('nframes', 0))} fr (tint={float(wl_d.get('tint_s', 0.0)):.1f} s)"
+            _gt_leg_lbl = "Maunakea Truth (diam ∝ √Cn²)"
         fig_wl.suptitle(
             f"Stage-1 Pyramid WFS Atmospheric Wind Layers Reconstruction (mlt-windlayers)\n"
+            f"{_snap_hdr}\n"
             f"{wl_d.get('wfs_stream', 'csim_wfs_nir')} + {wl_d.get('pha_stream', 'aol1_dmC')} | "
-            f"{_fres_lbl} | N={int(wl_d.get('nframes', 0))} fr (t={float(wl_d.get('tint_s', 0.0)):.1f} s) | "
-            f"D_pix={float(wl_d.get('diampix', 0.0)):.1f}, bg={float(wl_d.get('bg_adu', 0.0)):.1f} ADU, "
-            f"dx={float(wl_d.get('dx_m', 0.0)):.4f} m | {int(wl_d.get('n_moving_layers', 0))} moving layers detected",
-            fontsize=10.5,
+            f"{_fres_lbl} | D_pix={float(wl_d.get('diampix', 0.0)):.1f}, "
+            f"bg={float(wl_d.get('bg_adu', 0.0)):.1f} ADU, dx={float(wl_d.get('dx_m', 0.0)):.4f} m | "
+            f"{int(wl_d.get('n_moving_layers', 0))} moving ({int(wl_d.get('n_matched_gt', 0))} matched truth)",
+            fontsize=10.1,
             fontweight="bold",
         )
 
@@ -2503,9 +2521,26 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                     ax.add_patch(Circle((0.0, 0.0), rad, fill=False, edgecolor="#94a3b8", ls=":", lw=0.75, alpha=0.65))
             ax.axhline(0.0, color="#94a3b8", lw=0.6, alpha=0.5)
             ax.axvline(0.0, color="#94a3b8", lw=0.6, alpha=0.5)
-            # Ground-truth Maunakea layers (white diamonds)
+            # Faint nominal R0 reference markers when time-varying so regime shift is visible
+            if _is_tv and _gt_nom:
+                for g0 in _gt_nom:
+                    _g0f = max(0.0, float(g0.get("cn2_frac") or 0.0))
+                    ax.scatter(
+                        float(g0["vx_mps"]),
+                        float(g0["vy_mps"]),
+                        s=max(10.0, 420.0 * _g0f),
+                        marker="d",
+                        facecolors="none",
+                        edgecolors="#94a3b8",
+                        linewidths=0.85,
+                        linestyle="--",
+                        alpha=0.55,
+                        zorder=4,
+                    )
+            # Window-aligned realized ground-truth layers (diam ∝ WFE amp = sqrt(cn2_frac))
             for gi, g in enumerate(_gt_lays):
-                sz = 28.0 + 180.0 * float(g.get("cn2_frac", 0.1))
+                _gfrac = max(0.0, float(g.get("cn2_frac") or 0.0))
+                sz = max(12.0, 560.0 * _gfrac)
                 ax.scatter(
                     float(g["vx_mps"]),
                     float(g["vy_mps"]),
@@ -2515,20 +2550,20 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                     edgecolors="#facc15" if symmetric else "#ffffff",
                     linewidths=1.35,
                     zorder=5,
-                    label="Maunakea Truth" if gi == 0 else None,
                 )
-            # Reconstructed moving layers (cyan open circles + label)
+            # Reconstructed moving layers (diam ∝ WFE amp = sqrt(frac_k) -> area s ∝ frac_k)
             for li, l in enumerate(_mov_lays):
+                _lfrac = max(0.0, float(l.get("frac_k") or 0.0))
+                lsz = max(12.0, 560.0 * _lfrac)
                 ax.scatter(
                     float(l["vx_mps"]),
                     float(l["vy_mps"]),
-                    s=115,
+                    s=lsz,
                     marker="o",
                     facecolors="none",
                     edgecolors="#22d3ee" if not symmetric else "#0f172a",
                     linewidths=1.8,
                     zorder=6,
-                    label="Reconstructed Layer" if li == 0 else None,
                 )
                 ax.annotate(
                     f"L{l['index']}",
@@ -2545,18 +2580,63 @@ def render_subsystem_slots(out_dir, data, _want_plot):
             ax.set_xlabel("vx [m/s]", fontsize=8.8)
             ax.set_ylabel("vy [m/s]", fontsize=8.8)
             ax.set_title(title, fontsize=9.6, fontweight="bold")
-            ax.legend(loc="upper right", fontsize=7.5, framealpha=0.88)
+            _vm_handles = []
+            if _gt_lays:
+                _vm_handles.append(
+                    Line2D(
+                        [0],
+                        [0],
+                        marker="D",
+                        linestyle="none",
+                        markersize=7.0,
+                        markerfacecolor="none",
+                        markeredgecolor="#facc15" if symmetric else "#64748b",
+                        markeredgewidth=1.4,
+                        label=_gt_leg_lbl,
+                    )
+                )
+            if _is_tv and _gt_nom:
+                _vm_handles.append(
+                    Line2D(
+                        [0],
+                        [0],
+                        marker="d",
+                        linestyle="none",
+                        markersize=6.0,
+                        markerfacecolor="none",
+                        markeredgecolor="#94a3b8",
+                        markeredgewidth=0.9,
+                        label="Nominal R0 Reference",
+                    )
+                )
+            if _mov_lays:
+                _vm_handles.append(
+                    Line2D(
+                        [0],
+                        [0],
+                        marker="o",
+                        linestyle="none",
+                        markersize=7.0,
+                        markerfacecolor="none",
+                        markeredgecolor="#0891b2" if not symmetric else "#0f172a",
+                        markeredgewidth=1.6,
+                        label="Reconstructed (diam ∝ √frac_k)",
+                    )
+                )
+            if _vm_handles:
+                ax.legend(handles=_vm_handles, loc="upper right", fontsize=7.0, framealpha=0.88)
 
         _draw_vmap(ax_wl[0, 0], _vk_p, "Curvature / Phase-Space Velocity Map (vmapk)", cmap_name="inferno", symmetric=False)
         _draw_vmap(ax_wl[0, 1], _vi_p, "4-Pupil Sum Intensity / Scintillation Velocity Map (vmapi)", cmap_name="viridis", symmetric=False)
         _draw_vmap(ax_wl[1, 0], _vx_p, "Phase–Scintillation Cross-Correlation Map (vmapx)", cmap_name="RdBu_r", symmetric=True, sign=-float(_ksign))
 
-        # (1,1): Reconstructed vs Ground-Truth Altitude z_LOS [km] vs Wind Speed [m/s]
+        # (1,1): Reconstructed vs Window-Aligned Ground-Truth Altitude z_LOS [km] vs Wind Speed [m/s]
         ax_p = ax_wl[1, 1]
+        _p_handles = []
         if _gt_lays:
             _gx = [float(g["speed_mps"]) for g in _gt_lays]
             _gy = [float(g["z_los_m"]) / 1000.0 for g in _gt_lays]
-            _gs = [55.0 + 360.0 * float(g["cn2_frac"]) for g in _gt_lays]
+            _gs = [max(10.0, 800.0 * max(0.0, float(g.get("cn2_frac") or 0.0))) for g in _gt_lays]
             ax_p.scatter(
                 _gx,
                 _gy,
@@ -2567,9 +2647,20 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                 linewidths=1.1,
                 alpha=0.85,
                 zorder=4,
-                label="Maunakea Truth (size ∝ Cn²)",
             )
-            # Annotate key ground-truth layers (BL, Jet, Free Atm) on the left/above to avoid L-label clashes
+            _p_handles.append(
+                Line2D(
+                    [0],
+                    [0],
+                    marker="D",
+                    linestyle="none",
+                    markersize=7.5,
+                    markerfacecolor="#f59e0b",
+                    markeredgecolor="#78350f",
+                    markeredgewidth=1.1,
+                    label=_gt_leg_lbl,
+                )
+            )
             for g in _gt_lays:
                 if g["index"] in (0, 3, 4, 5, 6):
                     _rshort = (
@@ -2578,16 +2669,19 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                     )
                     _glbl = f"GT{g['index']} ({_rshort})"
                     if g["index"] == 0:
-                        _gxy = (-4, -13)
+                        _gxy = (-8, -14)
                         _gha = "right"
                     elif g["index"] == 3:
-                        _gxy = (-6, 5)
+                        _gxy = (-8, 6)
                         _gha = "right"
                     elif g["index"] == 4:
-                        _gxy = (-6, 7)
+                        _gxy = (-7, 7)
                         _gha = "right"
+                    elif float(g["speed_mps"]) < 6.0:
+                        _gxy = (8, -2)
+                        _gha = "left"
                     else:
-                        _gxy = (-6, 6)
+                        _gxy = (-7, 6)
                         _gha = "right"
                     ax_p.annotate(
                         _glbl,
@@ -2603,7 +2697,7 @@ def render_subsystem_slots(out_dir, data, _want_plot):
             _rx = [float(l["speed_mps"]) for l in _rec_pts]
             _ry = [float(l["z_m"]) / 1000.0 for l in _rec_pts]
             _re = [float(l["zerr_m"]) / 1000.0 if l.get("zerr_m") is not None else 0.0 for l in _rec_pts]
-            _rs = [70.0 + 280.0 * max(float(l.get("frac_k") or 0.05), 0.02) for l in _rec_pts]
+            _rs = [max(10.0, 800.0 * max(0.0, float(l.get("frac_k") or 0.0))) for l in _rec_pts]
             ax_p.errorbar(
                 _rx,
                 _ry,
@@ -2623,16 +2717,39 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                 edgecolors="#ffffff",
                 linewidths=1.2,
                 zorder=6,
-                label="Reconstructed Layers (±zerr)",
             )
+            _p_handles.append(
+                Line2D(
+                    [0],
+                    [0],
+                    marker="o",
+                    linestyle="none",
+                    markersize=7.5,
+                    markerfacecolor="#2563eb",
+                    markeredgecolor="#ffffff",
+                    markeredgewidth=1.2,
+                    label="Reconstructed (diam ∝ √frac_k, ±zerr)",
+                )
+            )
+            _placed_p4 = []
             for _li_p, l in enumerate(_rec_pts):
                 _coh = l.get("coh")
                 _cstr = f", coh={float(_coh):.2f}" if _coh is not None else ""
                 _spd_l = float(l["speed_mps"])
                 _z_km = float(l["z_m"]) / 1000.0
                 _ha = "right" if _spd_l > 18.0 else "left"
-                _dx_off = -8 if _ha == "right" else 8
+                _dx_off = -9 if _ha == "right" else 9
                 _dy_off = -3 if (_z_km < 0.5 or _spd_l > 18.0) else 4
+                # Avoid horizontal label clash when two reconstructed layers share similar altitude
+                for _pspd, _pz in _placed_p4:
+                    if abs(_z_km - _pz) < 1.3 and abs(_spd_l - _pspd) < 5.0:
+                        if _spd_l < _pspd and _spd_l >= 7.0:
+                            _ha = "right"
+                            _dx_off = -9
+                        else:
+                            _dy_off = 12 if (_li_p % 2 == 1) else -13
+                            _dx_off = 5
+                _placed_p4.append((_spd_l, _z_km))
                 ax_p.annotate(
                     f"L{l['index']} ({float(l['dir_deg']):.0f}°{_cstr})",
                     (_spd_l, _z_km),
@@ -2644,18 +2761,23 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                     color="#1e3a8a",
                 )
         ax_p.axhline(0.0, color="#64748b", ls=":", lw=0.8)
+        _ymin_z = min(
+            [-2.5]
+            + [float(l["z_m"]) / 1000.0 - 0.9 for l in _rec_pts if -8000.0 < float(l["z_m"]) < 0.0]
+        )
         _ymax_z = max(
             [24.5]
             + [float(g["z_los_m"]) / 1000.0 + 2.0 for g in _gt_lays]
             + [float(l["z_m"]) / 1000.0 + 2.0 for l in _rec_pts if float(l["z_m"]) < 40000.0]
         )
         ax_p.set_xlim(0.0, max(28.0, _max_spd * 1.22))
-        ax_p.set_ylim(-2.2, min(_ymax_z, 35.0))
+        ax_p.set_ylim(max(_ymin_z, -4.5), min(_ymax_z, 35.0))
         ax_p.set_xlabel("Wind Speed [m/s]", fontsize=8.8)
         ax_p.set_ylabel(f"Line-of-Sight Distance z_LOS [km] (zenith={float(wl_d.get('zenith_deg', 30.0)):.0f}°)", fontsize=8.8)
         ax_p.set_title("Atmospheric Wind Speed & Line-of-Sight Altitude Profile", fontsize=9.6, fontweight="bold")
         ax_p.grid(True, alpha=0.25)
-        ax_p.legend(loc="upper right", fontsize=7.6, framealpha=0.92)
+        if _p_handles:
+            ax_p.legend(handles=_p_handles, loc="upper right", fontsize=7.3, framealpha=0.92)
         if int(wl_d.get("atmturb_fresnel", 0)) == 0:
             ax_p.text(
                 0.03,
@@ -2671,4 +2793,312 @@ def render_subsystem_slots(out_dir, data, _want_plot):
 
         fig_wl.savefig(os.path.join(out_dir, "pyrwfs_windlayers_2x2.png"), dpi=180)
         plt.close(fig_wl)
+
+        # 26b. Time-Varying Atmospheric Wind Evolution & Live mlt-windlayers Tracking (2x2)
+        _evo = wl_d.get("evolution") if isinstance(wl_d.get("evolution"), dict) else None
+        if _evo and isinstance(_evo.get("ground_truth_trace"), dict) and (_evo["ground_truth_trace"].get("t_s") or []):
+            _gtt = _evo["ground_truth_trace"]
+            _rct = _evo.get("reconstructed_trace") if isinstance(_evo.get("reconstructed_trace"), dict) else {}
+            _lpts = _evo.get("layer_points") if isinstance(_evo.get("layer_points"), list) else []
+            _rsegs = _evo.get("regime_segments") if isinstance(_evo.get("regime_segments"), list) else []
+            _tm = _evo.get("tracking_metrics") if isinstance(_evo.get("tracking_metrics"), dict) else {}
+            _esrc = str(_evo.get("source") or "")
+
+            _t_gt = np.asarray(_gtt["t_s"], dtype=np.float64)
+            _sci_m = [i for i, p in enumerate(_rct.get("phase") or []) if p == "science"]
+            _t_rc = np.asarray([_rct["t_s"][i] for i in _sci_m], dtype=np.float64) if _sci_m else np.array([])
+            _rc_vx = np.asarray([_rct["vbar_x"][i] for i in _sci_m], dtype=np.float64) if _sci_m else np.array([])
+            _rc_vy = np.asarray([_rct["vbar_y"][i] for i in _sci_m], dtype=np.float64) if _sci_m else np.array([])
+            _rc_spd = np.asarray([_rct["vbar_speed_mps"][i] for i in _sci_m], dtype=np.float64) if _sci_m else np.array([])
+            _rc_dir = np.asarray([_rct["vbar_dir_deg"][i] for i in _sci_m], dtype=np.float64) if _sci_m else np.array([])
+            _rc_reg = [str(_rct["regime"][i]) for i in _sci_m] if _sci_m else []
+
+            def _break_wrap(t_arr, ang_arr, thresh=170.0):
+                a = np.asarray(ang_arr, dtype=np.float64).copy()
+                if a.size < 2:
+                    return t_arr, a
+                diffs = np.abs(np.diff(a))
+                idx_b = np.where(diffs > thresh)[0]
+                if idx_b.size == 0:
+                    return t_arr, a
+                t_out = np.insert(t_arr, idx_b + 1, np.nan)
+                a_out = np.insert(a, idx_b + 1, np.nan)
+                return t_out, a_out
+
+            _reg_fills = {"R0": "#dbeafe", "R1": "#fef3c7", "R2": "#d1fae5", "Pre": "#dbeafe", "Post": "#fef3c7"}
+            _reg_cols = {"R0": "#2563eb", "R1": "#d97706", "R2": "#059669", "Pre": "#2563eb", "Post": "#d97706"}
+
+            def _decorate_time_ax(ax, show_labels=False, label_snap=False):
+                for _seg in _rsegs:
+                    _rid = str(_seg.get("id") or "")
+                    _t0 = float(_seg.get("t_start_s") or 0.0)
+                    _t1 = float(_seg.get("t_end_s") or 0.0)
+                    ax.axvspan(_t0, _t1, color=_reg_fills.get(_rid, "#f1f5f9"), alpha=0.35, zorder=0)
+                    if _t0 > 0.05:
+                        ax.axvline(_t0, color="#64748b", ls="--", lw=0.9, alpha=0.75, zorder=1)
+                    if show_labels:
+                        _rtxt = f"{_rid} ({float(_seg.get('wind_spd_scale', 1.0)):.2f}x, {float(_seg.get('wind_rot_deg', 0.0)):+.0f}°)"
+                        ax.text(
+                            0.5 * (_t0 + _t1),
+                            0.97,
+                            _rtxt,
+                            transform=ax.get_xaxis_transform(),
+                            ha="center",
+                            va="top",
+                            fontsize=7.3,
+                            fontweight="bold",
+                            color=_reg_cols.get(_rid, "#334155"),
+                            bbox=dict(boxstyle="round,pad=0.18", facecolor="#ffffff", edgecolor="none", alpha=0.78),
+                            zorder=6,
+                        )
+                # Mark final snapshot rolling window
+                if _sw and _sw.get("t_start_s") is not None and _sw.get("t_end_s") is not None:
+                    ax.axvspan(
+                        float(_sw["t_start_s"]),
+                        float(_sw["t_end_s"]),
+                        color="#6366f1",
+                        alpha=0.18,
+                        label="Final snapshot window" if label_snap else None,
+                        zorder=1,
+                    )
+                ax.set_xlim(float(_t_gt[0]), float(_t_gt[-1]))
+                ax.grid(True, alpha=0.25)
+
+            fig_ev, ax_ev = plt.subplots(2, 2, figsize=(14.0, 9.6), constrained_layout=True)
+            _src_desc = (
+                "Full per-layer live history (wl1_history.csv)"
+                if _esrc == "wl1_history"
+                else (
+                    "Live mlt-windlayers bulk descriptor (eof_regime_trace_stg1.csv)"
+                    if _esrc == "eof_regime_trace"
+                    else "Realized ground-truth wind trajectory"
+                )
+            )
+            _bdv_txt = (
+                f" | Mean bulk |Δv| = {float(_tm['bulk_dv_mean_mps']):.2f} m/s"
+                if _tm.get("bulk_dv_mean_mps") is not None
+                else ""
+            )
+            fig_ev.suptitle(
+                f"Time-Varying Atmospheric Wind Layers & Live mlt-windlayers Tracking\n"
+                f"Profile: {wl_d.get('regime_profile', 'dynamic')} | "
+                f"tavg={float(wl_d.get('tavg_s', 0.0)):.1f} s, tupdate={float(wl_d.get('tupdate_s', 0.5)):.2f} s | "
+                f"{_src_desc}{_bdv_txt}",
+                fontsize=10.3,
+                fontweight="bold",
+            )
+
+            # (0,0): Bulk Wind Vector Components (vx, vy) vs Time
+            ax00 = ax_ev[0, 0]
+            _decorate_time_ax(ax00, show_labels=True, label_snap=True)
+            ax00.plot(_t_gt, _gtt["vbar_x"], color="#2563eb", ls="--", lw=1.6, alpha=0.85, label="True Cn²-mean v_x")
+            ax00.plot(_t_gt, _gtt["vbar_y"], color="#dc2626", ls="--", lw=1.6, alpha=0.85, label="True Cn²-mean v_y")
+            if _t_rc.size > 0:
+                ax00.plot(_t_rc, _rc_vx, color="#1d4ed8", lw=2.0, label="mlt-windlayers v̄_x")
+                ax00.plot(_t_rc, _rc_vy, color="#b91c1c", lw=2.0, label="mlt-windlayers v̄_y")
+            ax00.axhline(0.0, color="#64748b", ls=":", lw=0.7)
+            _y00_lo, _y00_hi = ax00.get_ylim()
+            ax00.set_ylim(_y00_lo, _y00_hi + 0.16 * max(1.0, _y00_hi - _y00_lo))
+            ax00.set_xlabel("Science Time t [s]", fontsize=8.8)
+            ax00.set_ylabel("Bulk Wind Velocity [m/s]", fontsize=8.8)
+            ax00.set_title("Bulk Wind Vector Tracking (v̄_x, v̄_y) vs Time", fontsize=9.6, fontweight="bold")
+            ax00.legend(loc="lower left", fontsize=7.2, ncol=2, framealpha=0.90)
+
+            # (0,1): Layer & Bulk Wind Speed vs Time
+            ax01 = ax_ev[0, 1]
+            _decorate_time_ax(ax01, show_labels=True)
+            ax01.plot(_t_gt, _gtt["jet_speed_mps"], color="#d97706", ls="--", lw=1.7, label="True Jet (GT4)")
+            ax01.plot(_t_gt, _gtt["fa_mid_speed_mps"], color="#ea580c", ls=":", lw=1.3, alpha=0.85, label="True Free Atm (GT5)")
+            ax01.plot(_t_gt, _gtt["bl_speed_mps"], color="#0891b2", ls="--", lw=1.5, label="True Boundary Layer (GT0)")
+            ax01.plot(_t_gt, _gtt["vbar_speed_mps"], color="#475569", ls="-.", lw=1.3, alpha=0.8, label="True Bulk |v̄|")
+            if _lpts:
+                _lp_t = np.asarray([float(p["t_s"]) for p in _lpts], dtype=np.float64)
+                _lp_s = np.asarray([float(p["speed_mps"]) for p in _lpts], dtype=np.float64)
+                _lp_z = np.asarray([float(p["z_m"]) / 1000.0 if p.get("z_m") is not None else 0.0 for p in _lpts], dtype=np.float64)
+                _lp_sz = np.asarray([max(12.0, 220.0 * max(0.0, float(p.get("frac_k") or 0.05))) for p in _lpts], dtype=np.float64)
+                sc_ev = ax01.scatter(_lp_t, _lp_s, s=_lp_sz, c=np.clip(_lp_z, 0.0, 15.0), cmap="plasma", alpha=0.78, edgecolors="#ffffff", linewidths=0.45, zorder=4, label="Reconstructed layers (size ∝ frac_k)")
+                cb_ev = fig_ev.colorbar(sc_ev, ax=ax01, fraction=0.042, pad=0.02)
+                cb_ev.set_label("z_LOS [km]", fontsize=7.6)
+            elif _t_rc.size > 0:
+                ax01.plot(_t_rc, _rc_spd, color="#1d4ed8", lw=2.0, label="mlt-windlayers |v̄|")
+            _y01_lo, _y01_hi = ax01.get_ylim()
+            ax01.set_ylim(0.0, _y01_hi * 1.18)
+            ax01.set_xlabel("Science Time t [s]", fontsize=8.8)
+            ax01.set_ylabel("Wind Speed [m/s]", fontsize=8.8)
+            ax01.set_title("Atmospheric Layer & Bulk Speed Evolution", fontsize=9.6, fontweight="bold")
+            ax01.legend(loc="upper right", bbox_to_anchor=(0.99, 0.89), fontsize=7.0, framealpha=0.92)
+
+            # (1,0): Wind Direction vs Time
+            ax10 = ax_ev[1, 0]
+            _decorate_time_ax(ax10, show_labels=False)
+            _tj, _dj = _break_wrap(_t_gt, _gtt["jet_dir_deg"])
+            _tb, _db = _break_wrap(_t_gt, _gtt["bl_dir_deg"])
+            _tv, _dv = _break_wrap(_t_gt, _gtt["vbar_dir_deg"])
+            ax10.plot(_tj, _dj, color="#d97706", ls="--", lw=1.6, label="True Jet Dir (GT4)")
+            ax10.plot(_tb, _db, color="#0891b2", ls="--", lw=1.5, label="True BL Dir (GT0)")
+            ax10.plot(_tv, _dv, color="#475569", ls="-.", lw=1.3, alpha=0.8, label="True Bulk Dir")
+            if _lpts:
+                _lp_t = np.asarray([float(p["t_s"]) for p in _lpts], dtype=np.float64)
+                _lp_d = np.asarray([float(p["dir_deg"]) for p in _lpts], dtype=np.float64)
+                _lp_z = np.asarray([float(p["z_m"]) / 1000.0 if p.get("z_m") is not None else 0.0 for p in _lpts], dtype=np.float64)
+                _lp_sz = np.asarray([max(12.0, 220.0 * max(0.0, float(p.get("frac_k") or 0.05))) for p in _lpts], dtype=np.float64)
+                ax10.scatter(_lp_t, _lp_d, s=_lp_sz, c=np.clip(_lp_z, 0.0, 15.0), cmap="plasma", alpha=0.78, edgecolors="#ffffff", linewidths=0.45, zorder=4, label="Reconstructed layers")
+            elif _t_rc.size > 0:
+                _tr, _dr = _break_wrap(_t_rc, _rc_dir)
+                ax10.plot(_tr, _dr, color="#1d4ed8", lw=2.0, label="mlt-windlayers Bulk Dir")
+            ax10.set_ylim(0.0, 360.0)
+            ax10.set_yticks([0, 90, 180, 270, 360])
+            ax10.set_xlabel("Science Time t [s]", fontsize=8.8)
+            ax10.set_ylabel("Pattern Motion Direction [deg]", fontsize=8.8)
+            ax10.set_title("Wind Heading Evolution (0° → +55° → -50° + Meandering)", fontsize=9.6, fontweight="bold")
+            ax10.legend(loc="lower left", fontsize=7.1, ncol=2, framealpha=0.90)
+
+            # (1,1): 2D Bulk Wind Hodograph Trajectory across Regimes
+            ax11 = ax_ev[1, 1]
+            ax11.axhline(0.0, color="#94a3b8", lw=0.7, alpha=0.6)
+            ax11.axvline(0.0, color="#94a3b8", lw=0.7, alpha=0.6)
+            for rad in (5.0, 10.0, 15.0):
+                ax11.add_patch(Circle((0.0, 0.0), rad, fill=False, edgecolor="#cbd5e1", ls=":", lw=0.8))
+            ax11.plot(_gtt["vbar_x"], _gtt["vbar_y"], color="#64748b", ls="--", lw=1.4, alpha=0.75, label="True bulk trajectory")
+            if _t_rc.size > 0:
+                ax11.plot(_rc_vx, _rc_vy, color="#94a3b8", lw=1.0, alpha=0.6)
+                for _seg in _rsegs:
+                    _rid = str(_seg.get("id") or "")
+                    _col = _reg_cols.get(_rid, "#2563eb")
+                    _m = [i for i, r in enumerate(_rc_reg) if r == _rid]
+                    if _m:
+                        ax11.scatter(_rc_vx[_m], _rc_vy[_m], s=26, color=_col, alpha=0.78, edgecolors="#ffffff", linewidths=0.4, zorder=4, label=f"Rec {_rid} (n={len(_m)})")
+                if not _rsegs:
+                    ax11.scatter(_rc_vx, _rc_vy, s=26, color="#2563eb", alpha=0.78, edgecolors="#ffffff", linewidths=0.4, zorder=4, label="Rec bulk trajectory")
+            # Regime centroid markers (True diamond vs Rec star)
+            _info_lines = []
+            for _pr in _tm.get("per_regime") or []:
+                _rid = str(_pr.get("id") or "")
+                _col = _reg_cols.get(_rid, "#2563eb")
+                if _pr.get("gt_vbar_speed_mps") is not None and _pr.get("gt_vbar_dir_deg") is not None:
+                    _ga = float(np.deg2rad(float(_pr["gt_vbar_dir_deg"])))
+                    _gs_m = float(_pr["gt_vbar_speed_mps"])
+                    ax11.scatter([_gs_m * float(np.cos(_ga))], [_gs_m * float(np.sin(_ga))], s=110, marker="D", facecolors="none", edgecolors=_col, linewidths=2.0, zorder=6)
+                if _pr.get("rec_vbar_speed_mps") is not None and _pr.get("rec_vbar_dir_deg") is not None:
+                    _ra = float(np.deg2rad(float(_pr["rec_vbar_dir_deg"])))
+                    _rs_m = float(_pr["rec_vbar_speed_mps"])
+                    ax11.scatter([_rs_m * float(np.cos(_ra))], [_rs_m * float(np.sin(_ra))], s=125, marker="*", color=_col, edgecolors="#0f172a", linewidths=0.7, zorder=7)
+                    _info_lines.append(
+                        f"{_rid}: |Δv|={float(_pr.get('mean_bulk_dv_mps') or 0.0):.2f} m/s, "
+                        f"Δdir={float(_pr.get('dir_err_deg') or 0.0):+.1f}°"
+                    )
+            if _info_lines:
+                ax11.text(
+                    0.03,
+                    0.97,
+                    "Settled Per-Regime Tracking:\n" + "\n".join(_info_lines),
+                    transform=ax11.transAxes,
+                    ha="left",
+                    va="top",
+                    fontsize=7.4,
+                    color="#0f172a",
+                    bbox=dict(boxstyle="round,pad=0.30", facecolor="#f8fafc", edgecolor="#cbd5e1", alpha=0.92),
+                    zorder=8,
+                )
+            _all_vx = [float(x) for x in _gtt["vbar_x"] if x is not None] + (list(_rc_vx) if _t_rc.size > 0 else [])
+            _all_vy = [float(y) for y in _gtt["vbar_y"] if y is not None] + (list(_rc_vy) if _t_rc.size > 0 else [])
+            if _all_vx and _all_vy:
+                _pad_v = max(2.5, 0.25 * max(max(_all_vx) - min(_all_vx), max(_all_vy) - min(_all_vy)))
+                _cx_v = 0.5 * (min(_all_vx) + max(_all_vx))
+                _cy_v = 0.5 * (min(_all_vy) + max(_all_vy))
+                _half_y = max(6.5, 0.5 * (max(_all_vy) - min(_all_vy)) + _pad_v)
+                _half_x = max(_half_y * 1.25, 0.5 * (max(_all_vx) - min(_all_vx)) + _pad_v)
+                ax11.set_xlim(_cx_v - _half_x, _cx_v + _half_x)
+                ax11.set_ylim(_cy_v - _half_y, _cy_v + _half_y)
+            ax11.set_aspect("equal", adjustable="box")
+            ax11.set_xlabel("Bulk v̄_x [m/s]", fontsize=8.8)
+            ax11.set_ylabel("Bulk v̄_y [m/s]", fontsize=8.8)
+            ax11.set_title("2D Bulk Wind Trajectory Across Regimes (◇ Truth, ★ Rec Mean)", fontsize=9.6, fontweight="bold")
+            ax11.grid(True, alpha=0.25)
+            ax11.legend(loc="lower right", fontsize=7.0, framealpha=0.90)
+
+            fig_ev.savefig(os.path.join(out_dir, "pyrwfs_windlayers_evolution.png"), dpi=180)
+            plt.close(fig_ev)
+
+        # 26c. Per-Regime Velocity Map Comparison (1xN) when multi-regime vmapk snapshots exist
+        _rsnaps = [
+            s for s in (wl_d.get("regime_snapshots") or [])
+            if isinstance(s, dict) and os.path.isfile(os.path.join(out_dir, f"wl1_vmapk_{s.get('id')}.npy"))
+        ]
+        if len(_rsnaps) >= 2:
+            n_rs = len(_rsnaps)
+            _rs_max_spd = max(
+                [26.0]
+                + [
+                    float(g.get("speed_mps", 0.0))
+                    for sp in _rsnaps
+                    for g in (sp.get("ground_truth_layers") or [])
+                ]
+                + [
+                    float(l.get("speed_mps", 0.0))
+                    for sp in _rsnaps
+                    for l in (sp.get("layers") or [])
+                    if not l.get("is_static")
+                ]
+            )
+            _vlim_rs = min(_vmax, max(_vlim, 1.18 * _rs_max_spd))
+            fig_rs, axes_rs = plt.subplots(1, n_rs, figsize=(4.9 * n_rs, 5.45), constrained_layout=True)
+            if n_rs == 1:
+                axes_rs = [axes_rs]
+            fig_rs.suptitle(
+                "Per-Regime Curvature Velocity Map Snapshots (mlt-windlayers vmapk vs Realized Truth)",
+                fontsize=10.6,
+                fontweight="bold",
+            )
+            for _ri, (ax_r, sp) in enumerate(zip(axes_rs, _rsnaps)):
+                sid = str(sp["id"])
+                vm = np.load(os.path.join(out_dir, f"wl1_vmapk_{sid}.npy")).astype(np.float64)
+                vhi = max(float(np.percentile(vm, 99.7)), 1e-6)
+                vlo = max(float(np.percentile(vm, 10.0)), 0.0)
+                if vlo >= vhi * 0.8:
+                    vlo = 0.0
+                ax_r.imshow(vm, origin="lower", extent=[-_vmax, _vmax, -_vmax, _vmax], cmap="inferno", vmin=vlo, vmax=vhi, aspect="equal")
+                for rad in (10.0, 20.0, 30.0):
+                    if rad <= _vlim_rs * 1.08:
+                        ax_r.add_patch(Circle((0.0, 0.0), rad, fill=False, edgecolor="#94a3b8", ls=":", lw=0.7, alpha=0.65))
+                ax_r.axhline(0.0, color="#94a3b8", lw=0.6, alpha=0.5)
+                ax_r.axvline(0.0, color="#94a3b8", lw=0.6, alpha=0.5)
+                for g in sp.get("ground_truth_layers") or []:
+                    gf = max(0.0, float(g.get("cn2_frac") or 0.0))
+                    ax_r.scatter(float(g["vx_mps"]), float(g["vy_mps"]), s=max(12.0, 480.0 * gf), marker="D", facecolors="none", edgecolors="#ffffff", linewidths=1.3, zorder=5)
+                for l in sp.get("layers") or []:
+                    if l.get("is_static"):
+                        continue
+                    lf = max(0.0, float(l.get("frac_k") or 0.0))
+                    ax_r.scatter(float(l["vx_mps"]), float(l["vy_mps"]), s=max(12.0, 480.0 * lf), marker="o", facecolors="none", edgecolors="#22d3ee", linewidths=1.7, zorder=6)
+                    ax_r.annotate(f"L{l['index']}", (float(l["vx_mps"]), float(l["vy_mps"])), xytext=(4, 3), textcoords="offset points", fontsize=7.5, fontweight="bold", color="#22d3ee", zorder=7)
+                ax_r.set_xlim(-_vlim_rs, _vlim_rs)
+                ax_r.set_ylim(-_vlim_rs, _vlim_rs)
+                ax_r.set_xlabel("vx [m/s]", fontsize=8.8)
+                ax_r.set_ylabel("vy [m/s]", fontsize=8.8)
+                if _ri == 0:
+                    ax_r.legend(
+                        handles=[
+                            Line2D([0], [0], marker="D", linestyle="none", markersize=6.5, markerfacecolor="none", markeredgecolor="#64748b", markeredgewidth=1.3, label="Realized Truth (diam ∝ √Cn²)"),
+                            Line2D([0], [0], marker="o", linestyle="none", markersize=6.5, markerfacecolor="none", markeredgecolor="#0891b2", markeredgewidth=1.6, label="Reconstructed (diam ∝ √frac_k)"),
+                        ],
+                        loc="upper left",
+                        fontsize=7.0,
+                        framealpha=0.88,
+                    )
+                ax_r.set_title(
+                    f"{sid}: {sp.get('label', '')}\n"
+                    f"t={float(sp.get('t_phys_s', 0.0)):.1f} s | {int(sp.get('n_matched_gt', 0))}/{int(sp.get('n_moving_layers', 0))} matched"
+                    + (f" (mean Δv={float(sp['mean_dv_mps']):.2f} m/s)" if sp.get("mean_dv_mps") is not None else ""),
+                    fontsize=8.8,
+                    fontweight="bold",
+                )
+            fig_rs.savefig(os.path.join(out_dir, "pyrwfs_windlayers_regimes_1x3.png"), dpi=180, bbox_inches="tight", pad_inches=0.10)
+            plt.close(fig_rs)
+
+    # 27. EOF/MEM + EOF/REG multi-regime cluster library & memory diagnostics (3x2)
+    if _want_plot(27):
+        from ao_report.eof_regime import plot_eof_mem_reg_summary
+
+        plot_eof_mem_reg_summary(out_dir, data)
 

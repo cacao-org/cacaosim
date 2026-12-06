@@ -88,12 +88,22 @@ int rp_plot_slot4_wfs_samples(const rp_ctx_t *ctx)
         int             ny   = cb->shape[1];
         size_t          fpix = (size_t) nx * (size_t) ny;
 
-        double vmin = 95.0, vmax = 150.0, scale_w = 1.0;
+        double vmin = 0.0, vmax = 1.0, scale_w = 1.0;
         char   cblab[80];
         cs_cmap_t cmap = is_rw[c] ? CS_CMAP_MAGMA : CS_CMAP_RDBU_R;
         if (is_rw[c])
         {
-            vmax = fmax(150.0, rp_percentile_f32(cb->data, cb->nelem, 99.7, 0, 0));
+            vmin = rp_percentile_f32(cb->data, cb->nelem, 1.0, 0, 0);
+            vmax = rp_percentile_f32(cb->data, cb->nelem, 99.5, 0, 0);
+            if (!isfinite(vmin))
+            {
+                vmin = 0.0;
+            }
+            if (!isfinite(vmax) || vmax <= vmin + 1e-6)
+            {
+                double hi = rp_percentile_f32(cb->data, cb->nelem, 100.0, 0, 0);
+                vmax      = (isfinite(hi) && hi > vmin + 1e-6) ? hi : (vmin + 1.0);
+            }
             snprintf(cblab, sizeof(cblab), "Detector [ADU]");
         }
         else

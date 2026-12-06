@@ -147,7 +147,8 @@ int main(int argc, char **argv)
         }
         else if (strcmp(a, "--t-start") == 0 && i + 1 < argc)
         {
-            job.t_start_req = strtod(argv[++i], NULL);
+            job.t_start_req      = strtod(argv[++i], NULL);
+            job.t_start_explicit = 1;
         }
         else if (strcmp(a, "--duration-ms") == 0 && i + 1 < argc)
         {

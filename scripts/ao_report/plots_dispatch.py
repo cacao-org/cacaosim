@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 C_PLOT_SLOTS = frozenset({0, 1, 2, 3, 4, 5, 6, 7, 18, 19})
-ALL_PLOT_SLOTS = tuple(range(27))
+ALL_PLOT_SLOTS = tuple(range(28))
 
 
 def _find_c_report_plots_bin():
@@ -109,7 +109,7 @@ def render_report_plots(out_dir, summary_path, data=None):
         try:
             if any(s in my_set for s in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 20)):
                 render_core_slots(out_dir, data, _want)
-            if any(s in my_set for s in (13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26)):
+            if any(s in my_set for s in (13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27)):
                 render_subsystem_slots(out_dir, data, _want)
         finally:
             if my_shard != 0:

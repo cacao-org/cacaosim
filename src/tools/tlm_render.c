@@ -141,6 +141,27 @@ static void tlm_compute_stats_d(const double *a, int n, double *mean, double *mn
     *mx   = hi;
 }
 
+static void tlm_autoscale_raw_wfs(
+    const float *data,
+    size_t       n,
+    double      *out_vmin,
+    double      *out_vmax)
+{
+    double vmin = tlm_percentile_f32(data, n, 1.0, 0, 0);
+    double vmax = tlm_percentile_f32(data, n, 99.5, 0, 0);
+    if (!isfinite(vmin))
+    {
+        vmin = 0.0;
+    }
+    if (!isfinite(vmax) || vmax <= vmin + 1e-6)
+    {
+        double hi = tlm_percentile_f32(data, n, 100.0, 0, 0);
+        vmax      = (isfinite(hi) && hi > vmin + 1e-6) ? hi : (vmin + 1.0);
+    }
+    *out_vmin = vmin;
+    *out_vmax = vmax;
+}
+
 int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
 {
     memset(res, 0, sizeof(*res));
@@ -200,7 +221,7 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     bcfg.nwf        = 256u;
     bcfg.pup_diam   = 0.9375f;
     bcfg.cobs       = 0.307f;
-    bcfg.star_mag   = 6.0f;
+    bcfg.star_mag   = 8.0f;
     bcfg.wf_unit    = 1;
     bcfg.ref_lambda = 0.50f;
 
@@ -362,6 +383,43 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
         double avail_span = fmax(t_max_avail - t_min_avail, 0.010);
         double dur_s      = fmin(fmax(job->duration_ms * 1e-3, 0.010), avail_span);
         double t_start    = job->t_start_req;
+        /* Auto-anchor to recorded 2 kHz wf_clip window when --t-start was not explicitly passed,
+         * so slow-mo videos always overlap wf_clip_raw.fits and keep the unified 5-panel Row 0. */
+        if (!job->t_start_explicit)
+        {
+            char  cmp[TLM_PATH_MAX + 64];
+            char *ctxt = NULL;
+            snprintf(cmp, sizeof(cmp), "%s/wf_clip_meta.json", job->telem_dir);
+            ctxt = tlm_read_text_file(cmp);
+            if (ctxt == NULL)
+            {
+                snprintf(cmp, sizeof(cmp), "%s/wf_clip_meta.json", job->report_dir);
+                ctxt = tlm_read_text_file(cmp);
+            }
+            if (ctxt != NULL)
+            {
+                double   dt_c  = 0.0005;
+                int64_t *fr_c  = NULL;
+                int      nf_c  = 0;
+                (void) tlm_json_get_double(ctxt, "dt_phys_s", &dt_c);
+                if (tlm_json_get_i64_array(ctxt, "frames", &fr_c, &nf_c) == 0 && nf_c >= 2 &&
+                    dt_c > 1e-6)
+                {
+                    double tc0 = (double) fr_c[0] * dt_c;
+                    double tc1 = (double) fr_c[nf_c - 1] * dt_c;
+                    if (tc1 > tc0 + 1e-4 && tc0 <= t_max_avail - 1e-4 && tc1 >= t_min_avail + 1e-4)
+                    {
+                        t_start = fmax(tc0, t_min_avail);
+                        if (t_start + dur_s > tc1 + 1e-4 && (tc1 - tc0) >= dur_s)
+                        {
+                            t_start = tc1 - dur_s;
+                        }
+                    }
+                }
+                free(fr_c);
+                free(ctxt);
+            }
+        }
         if (t_start + dur_s > t_max_avail - 1e-6)
         {
             t_start = fmax(t_min_avail, 0.5 * (t_min_avail + t_max_avail - dur_s));
@@ -449,12 +507,14 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     tlm_scale_wfs_refsub(&wfs1_sig, 99.0, &s1_disp, &s1_lim, s1_exp, sizeof(s1_exp));
     tlm_scale_wfs_refsub(&wfs2_sig, 99.0, &s2_disp, &s2_lim, s2_exp, sizeof(s2_exp));
 
-    double w1_vmax = fmax(
-        150.0, tlm_percentile_f32(cubes[0].data, (size_t) cubes[0].n * cubes[0].nx * cubes[0].ny,
-                                  99.7, 0, 0));
-    double w2_vmax = fmax(
-        150.0, tlm_percentile_f32(cubes[1].data, (size_t) cubes[1].n * cubes[1].nx * cubes[1].ny,
-                                  99.7, 0, 0));
+    double w1_vmin = 0.0, w1_vmax = 1.0;
+    double w2_vmin = 0.0, w2_vmax = 1.0;
+    tlm_autoscale_raw_wfs(cubes[0].data,
+                          (size_t) cubes[0].n * (size_t) cubes[0].nx * (size_t) cubes[0].ny,
+                          &w1_vmin, &w1_vmax);
+    tlm_autoscale_raw_wfs(cubes[1].data,
+                          (size_t) cubes[1].n * (size_t) cubes[1].nx * (size_t) cubes[1].ny,
+                          &w2_vmin, &w2_vmax);
 
     double *w1_sum = (double *) calloc((size_t) cubes[0].n, sizeof(double));
     double *w1_max = (double *) calloc((size_t) cubes[0].n, sizeof(double));
@@ -645,143 +705,221 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
         }
     }
 
-    /* 9. Pre-render static background canvas ONCE */
+    /* 8b. Load live atmospheric wind-layer, gust, regime & Non-Atm (petaling + vib) telemetry */
+    tlm_wind_ctx_t wctx;
+    tlm_wind_load(job->telem_dir, job->report_dir, seeing_arcsec, t0_actual, t1_actual, &wctx);
+
+    /* 9. Pre-render static background canvas ONCE — unified 5-column Template 1A grid */
     int has_r0 = (wf_suite.n_panels > 0);
-    int W      = (has_r0 && wf_suite.n_panels == 5) ? 1760 : 1480;
-    int H      = has_r0 ? ((wf_suite.n_panels == 5) ? 1240 : 1280) : 1000;
+    int W      = 1760;
+    int H      = has_r0 ? 1240 : 940;
 
     cs_raster_t bg;
     if (cs_ras_init(&bg, W, H, cs_rgb(255u, 255u, 255u)) != 0)
     {
+        tlm_wind_free(&wctx);
         return -1;
     }
 
+    /* Sleek compact top header bar (y = 0 .. 46) */
+    cs_ras_fill_rect(&bg, 0, 0, W, 46, cs_rgb(248u, 250u, 252u));
+    cs_ras_fill_rect(&bg, 0, 45, W, 1, cs_rgb(203u, 213u, 225u));
     char fig_title[256];
-    const char *ttag = job->realtime ? "Full-Duration Real-Time" : "Short-Timescale";
-    snprintf(fig_title, sizeof(fig_title),
-             "Subaru %.2f m AO3k + SCExAO \xE2\x80\x94 %s %sWFS & PSF Evolution "
-             "(Seeing = %.2f\", mV = mH = %.1f)",
-             tel_diam_m, ttag, has_r0 ? "WF, DM, " : "", seeing_arcsec, star_mag);
-    cs_ras_draw_text(&bg, W / 2, 12, CS_FONT_SANS_BOLD, 16, cs_rgb(15u, 23u, 42u), CS_ALIGN_CENTER,
+    if (job->realtime)
+    {
+        snprintf(fig_title, sizeof(fig_title),
+                 "Subaru %.2f m AO3k + SCExAO \xE2\x80\x94 Full-Duration Real-Time Telemetry "
+                 "(Seeing %.2f\", m = %.1f)",
+                 tel_diam_m, seeing_arcsec, star_mag);
+    }
+    else
+    {
+        snprintf(fig_title, sizeof(fig_title),
+                 "Subaru %.2f m AO3k + SCExAO \xE2\x80\x94 Short-Timescale %.1fx Slow-Mo "
+                 "(Seeing %.2f\", m = %.1f)",
+                 tel_diam_m, slowdown, seeing_arcsec, star_mag);
+    }
+    cs_ras_draw_text(&bg, 18, 15, CS_FONT_SANS_BOLD, 15, cs_rgb(15u, 23u, 42u), CS_ALIGN_LEFT,
                      fig_title);
 
-    /* Layout geometry for 3 or 4 rows */
-    int hud_y     = 40;
-    int hud_h     = 32;
-    int row_top   = hud_y + hud_h + 46;
-    int sq_size   = has_r0 ? 204 : 216;
-    int row_pitch = sq_size + 78;
+    /* Unified 5-column geometry (sq = 256 px, col_pitch = 340 px, Col 4 = Wind & Non-Atm) */
+    const int x0        = 58;
+    const int col_pitch = 340;
+    const int sq_size   = 256;
+    const int row_pitch = 302;
+    const int col4_x    = 1412;
+    const int col4_w    = 332;
+    int       row_top   = 70;
 
     cs_axes_t ax_r0[TLM_MAX_WF_PANELS];
     if (has_r0)
     {
-        int np     = wf_suite.n_panels;
-        int cell_w = sq_size + 92;
-        int gap    = (np == 5) ? 34 : 52;
-        int tot_w  = np * cell_w + (np - 1) * gap;
-        int x0     = (W - tot_w) / 2 + 28;
+        int np    = wf_suite.n_panels;
+        int r0_x0 = (np == 5) ? x0 : (x0 + ((5 - np) * col_pitch) / 2);
         for (int i = 0; i < np; i++)
         {
-            int ax_x = x0 + i * (cell_w + gap);
+            const tlm_wf_panel_t *pn   = &wf_suite.panels[i];
+            int                   ax_x = r0_x0 + i * col_pitch;
             cs_ax_init(&ax_r0[i], ax_x, row_top, sq_size, sq_size, -wf_suite.half_m,
                        wf_suite.half_m, -wf_suite.half_m, wf_suite.half_m);
-            ax_r0[i].show_grid  = 0;
-            ax_r0[i].max_xticks = 4;
-            ax_r0[i].max_yticks = 4;
-            ax_r0[i].title_px   = (np == 5) ? 11 : 12;
-            ax_r0[i].tick_px    = 10;
-            ax_r0[i].label_px   = 11;
-            cs_ax_draw_frame(&bg, &ax_r0[i], wf_suite.panels[i].title, "x [m]",
-                             (i == 0) ? "y [m]" : NULL);
-            cs_ax_draw_colorbar(&bg, &ax_r0[i], 6, 12, (float) -wf_suite.panels[i].vlim,
-                                (float) wf_suite.panels[i].vlim, CS_CMAP_RDBU_R, "OPD [nm]", NULL,
-                                NULL, 0);
+            ax_r0[i].show_grid   = 0;
+            ax_r0[i].show_yticks = (i == 0) ? 1 : 0;
+            ax_r0[i].n_xticks    = 3;
+            ax_r0[i].xticks[0]   = -wf_suite.half_m;
+            ax_r0[i].xticks[1]   = 0.0;
+            ax_r0[i].xticks[2]   = wf_suite.half_m;
+            ax_r0[i].n_yticks    = 3;
+            ax_r0[i].yticks[0]   = -wf_suite.half_m;
+            ax_r0[i].yticks[1]   = 0.0;
+            ax_r0[i].yticks[2]   = wf_suite.half_m;
+            ax_r0[i].title_px    = 12;
+            ax_r0[i].tick_px     = 10;
+            ax_r0[i].label_px    = 11;
+
+            int  use_um = (pn->vlim >= 1000.0);
+            char short_t[128];
+            const char *base_t = pn->title;
+            if (strcmp(pn->key, "wf_in") == 0)        { base_t = "Incoming Pupil WF"; }
+            else if (strcmp(pn->key, "wf_psol") == 0) { base_t = "PSOL Recon. WF"; }
+            else if (strcmp(pn->key, "wf_diff") == 0) { base_t = "Diff: In \xE2\x88\x92 PSOL"; }
+            else if (strcmp(pn->key, "dm1") == 0)     { base_t = "Stg 1 DM1 Shape"; }
+            else if (strcmp(pn->key, "dm2") == 0)     { base_t = "Stg 2 DM2 Shape"; }
+            else if (strcmp(pn->key, "wf_res") == 0)  { base_t = "Final Residual WF"; }
+            snprintf(short_t, sizeof(short_t), "%s [%s]", base_t, use_um ? "\xC2\xB5m" : "nm");
+
+            cs_ax_draw_frame(&bg, &ax_r0[i], short_t, NULL, (i == 0) ? "y [m]" : NULL);
+
+            double      cbt[3] = { -pn->vlim, 0.0, pn->vlim };
+            char        cl0[16], cl2[16];
+            if (use_um)
+            {
+                snprintf(cl0, sizeof(cl0), "-%.1f", pn->vlim * 1e-3);
+                snprintf(cl2, sizeof(cl2), "+%.1f", pn->vlim * 1e-3);
+            }
+            else
+            {
+                snprintf(cl0, sizeof(cl0), "-%.0f", pn->vlim);
+                snprintf(cl2, sizeof(cl2), "+%.0f", pn->vlim);
+            }
+            const char *cbl[3] = { cl0, "0", cl2 };
+            cs_ax_draw_colorbar(&bg, &ax_r0[i], 4, 9, (float) -pn->vlim, (float) pn->vlim,
+                                CS_CMAP_RDBU_R, NULL, cbt, cbl, 3);
         }
         row_top += row_pitch;
     }
 
-    /* Row WFS (4 panels) */
+    /* Row WFS (Cols 0..3) + Col 4 Wind Velocity Radar */
+    const int row1_y = row_top;
     cs_axes_t ax_wfs[4];
     char      wfs_titles[4][128];
-    char      r1_s[32], r2_s[32];
-    tlm_fmt_rate_hz(rates[0], r1_s, sizeof(r1_s));
-    tlm_fmt_rate_hz(rates[1], r2_s, sizeof(r2_s));
-    snprintf(wfs_titles[0], sizeof(wfs_titles[0]),
-             "Stg 1 AO3k Raw PyWFS\n(1.22 \xC2\xB5m, %s, %dx%d)", r1_s, cubes[0].nx, cubes[0].ny);
-    snprintf(wfs_titles[1], sizeof(wfs_titles[1]),
-             "Stg 1 AO3k Ref-Sub Signal\n(aol1_imWFS2, %dx%d)", cubes[0].nx, cubes[0].ny);
-    snprintf(wfs_titles[2], sizeof(wfs_titles[2]),
-             "Stg 2 SCExAO Raw PyWFS\n(0.75 \xC2\xB5m, %s, %dx%d)", r2_s, cubes[1].nx, cubes[1].ny);
-    snprintf(wfs_titles[3], sizeof(wfs_titles[3]),
-             "Stg 2 SCExAO Ref-Sub Signal\n(aol2_imWFS2, %dx%d)", cubes[1].nx, cubes[1].ny);
+    snprintf(wfs_titles[0], sizeof(wfs_titles[0]), "Stg 1 Raw PyWFS [ADU]");
+    snprintf(wfs_titles[1], sizeof(wfs_titles[1]), "Stg 1 Ref-Sub [%s]", s1_exp);
+    snprintf(wfs_titles[2], sizeof(wfs_titles[2]), "Stg 2 Raw PyWFS [ADU]");
+    snprintf(wfs_titles[3], sizeof(wfs_titles[3]), "Stg 2 Ref-Sub [%s]", s2_exp);
 
-    char cb_s1[64], cb_s2[64];
-    snprintf(cb_s1, sizeof(cb_s1), "Signal [%s norm]", s1_exp);
-    snprintf(cb_s2, sizeof(cb_s2), "Signal [%s norm]", s2_exp);
-    const char     *wfs_cbl[4]   = { "Detector [ADU]", cb_s1, "Detector [ADU]", cb_s2 };
     const cs_cmap_t wfs_cmaps[4] = { CS_CMAP_MAGMA, CS_CMAP_RDBU_R, CS_CMAP_MAGMA, CS_CMAP_RDBU_R };
-    const float     wfs_vmin[4]  = { 95.0f, (float) -s1_lim, 95.0f, (float) -s2_lim };
+    const float     wfs_vmin[4]  = { (float) w1_vmin, (float) -s1_lim, (float) w2_vmin,
+                                     (float) -s2_lim };
     const float     wfs_vmax[4]  = { (float) w1_vmax, (float) s1_lim, (float) w2_vmax,
                                      (float) s2_lim };
     const int       wfs_nx[4]    = { cubes[0].nx, cubes[0].nx, cubes[1].nx, cubes[1].nx };
 
-    int cell4_w = sq_size + 96;
-    int gap4    = (W > 1600) ? 56 : 36;
-    int x0_4    = (W - (4 * cell4_w + 3 * gap4)) / 2 + 26;
-
     for (int c = 0; c < 4; c++)
     {
-        cs_ax_init(&ax_wfs[c], x0_4 + c * (cell4_w + gap4), row_top, sq_size, sq_size, 0.0,
+        cs_ax_init(&ax_wfs[c], x0 + c * col_pitch, row_top, sq_size, sq_size, 0.0,
                    (double) wfs_nx[c], 0.0, (double) wfs_nx[c]);
-        ax_wfs[c].show_grid  = 0;
-        ax_wfs[c].max_xticks = 4;
-        ax_wfs[c].max_yticks = 4;
-        ax_wfs[c].title_px   = 12;
-        ax_wfs[c].tick_px    = 10;
-        ax_wfs[c].label_px   = 11;
-        cs_ax_draw_frame(&bg, &ax_wfs[c], wfs_titles[c], "x [pix]", (c == 0) ? "y [pix]" : NULL);
-        cs_ax_draw_colorbar(&bg, &ax_wfs[c], 6, 12, wfs_vmin[c], wfs_vmax[c], wfs_cmaps[c],
-                            wfs_cbl[c], NULL, NULL, 0);
+        ax_wfs[c].show_grid   = 0;
+        ax_wfs[c].show_yticks = (c == 0) ? 1 : 0;
+        ax_wfs[c].n_xticks    = 3;
+        ax_wfs[c].xticks[0]   = 0.0;
+        ax_wfs[c].xticks[1]   = 0.5 * (double) wfs_nx[c];
+        ax_wfs[c].xticks[2]   = (double) wfs_nx[c];
+        ax_wfs[c].n_yticks    = 3;
+        ax_wfs[c].yticks[0]   = 0.0;
+        ax_wfs[c].yticks[1]   = 0.5 * (double) wfs_nx[c];
+        ax_wfs[c].yticks[2]   = (double) wfs_nx[c];
+        ax_wfs[c].title_px    = 12;
+        ax_wfs[c].tick_px     = 10;
+        ax_wfs[c].label_px    = 11;
+        cs_ax_draw_frame(&bg, &ax_wfs[c], wfs_titles[c], NULL, (c == 0) ? "y [pix]" : NULL);
+
+        double      cbt[3] = { (double) wfs_vmin[c], 0.5 * ((double) wfs_vmin[c] + (double) wfs_vmax[c]),
+                               (double) wfs_vmax[c] };
+        char        cl0[16], cl1[16], cl2[16];
+        if (c == 0 || c == 2)
+        {
+            snprintf(cl0, sizeof(cl0), "%.0f", cbt[0]);
+            snprintf(cl1, sizeof(cl1), "%.0f", cbt[1]);
+            snprintf(cl2, sizeof(cl2), "%.0f", cbt[2]);
+        }
+        else
+        {
+            double lim = fabs((double) wfs_vmax[c]);
+            if (lim >= 10.0)
+            {
+                snprintf(cl0, sizeof(cl0), "-%.0f", lim);
+                snprintf(cl2, sizeof(cl2), "+%.0f", lim);
+            }
+            else
+            {
+                snprintf(cl0, sizeof(cl0), "-%.1f", lim);
+                snprintf(cl2, sizeof(cl2), "+%.1f", lim);
+            }
+            snprintf(cl1, sizeof(cl1), "0");
+        }
+        const char *cbl[3] = { cl0, cl1, cl2 };
+        cs_ax_draw_colorbar(&bg, &ax_wfs[c], 4, 9, wfs_vmin[c], wfs_vmax[c], wfs_cmaps[c], NULL,
+                            cbt, cbl, 3);
     }
+    /* Title for Row 1, Col 4: Live Wind Velocity Radar */
+    cs_ras_draw_text(&bg, col4_x + col4_w / 2, row1_y - 18, CS_FONT_SANS_BOLD, 12,
+                     cs_rgb(15u, 23u, 42u), CS_ALIGN_CENTER, "Live Wind Velocity (vx, vy) [m/s]");
     row_top += row_pitch;
 
-    /* Row PSF (4 panels) */
+    /* Row PSF (Cols 0..3) + Col 4 Layer Profile & Non-Atm WF (Template 1A) */
+    const int row2_y = row_top;
     cs_axes_t ax_psf[4];
     char      psf_titles[4][128];
-    for (int c = 0; c < 4; c++)
-    {
-        char pr[32];
-        tlm_fmt_rate_hz(rates[2 + c], pr, sizeof(pr));
-        const char *bl = (c < 2) ? "Vis 0.75 \xC2\xB5m" : "H-Band 1.65 \xC2\xB5m";
-        const char *sl = (c % 2 == 0) ? "Post-AO3k (Stg 1)" : "Final AO3k + SCExAO";
-        snprintf(psf_titles[c], sizeof(psf_titles[c]), "%s \xE2\x80\x94 %s\n(%s Short-Exp Speckle)",
-                 bl, sl, pr);
-    }
-    static const double      k_psf_ticks[6] = { -6.0, -5.0, -4.0, -3.0, -2.0, -1.0 };
-    static const char *const k_psf_lbls[6]  = {
-        "10\xE2\x81\xBB\xE2\x81\xB6", "10\xE2\x81\xBB\xE2\x81\xB5",
-        "10\xE2\x81\xBB\xE2\x81\xB4", "10\xE2\x81\xBB\xC2\xB3",
-        "10\xE2\x81\xBB\xC2\xB2",     "10\xE2\x81\xBB\xC2\xB9",
+    snprintf(psf_titles[0], sizeof(psf_titles[0]), "Vis 0.75\xC2\xB5m Post-AO3k [log10]");
+    snprintf(psf_titles[1], sizeof(psf_titles[1]), "Vis 0.75\xC2\xB5m Final [log10]");
+    snprintf(psf_titles[2], sizeof(psf_titles[2]), "H 1.65\xC2\xB5m Post-AO3k [log10]");
+    snprintf(psf_titles[3], sizeof(psf_titles[3]), "H 1.65\xC2\xB5m Final [log10]");
+
+    static const double      k_psf_ticks[3] = { -6.0, -3.0, -1.0 };
+    static const char *const k_psf_lbls[3]  = {
+        "10\xE2\x81\xBB\xE2\x81\xB6",
+        "10\xE2\x81\xBB\xC2\xB3",
+        "10\xE2\x81\xBB\xC2\xB9",
     };
 
     for (int c = 0; c < 4; c++)
     {
-        cs_ax_init(&ax_psf[c], x0_4 + c * (cell4_w + gap4), row_top, sq_size, sq_size,
-                   -psf_half_as[c], psf_half_as[c], -psf_half_as[c], psf_half_as[c]);
-        ax_psf[c].show_grid  = 0;
-        ax_psf[c].max_xticks = 4;
-        ax_psf[c].max_yticks = 4;
-        ax_psf[c].title_px   = 12;
-        ax_psf[c].tick_px    = 10;
-        ax_psf[c].label_px   = 11;
-        cs_ax_draw_frame(&bg, &ax_psf[c], psf_titles[c], "\xCE\x94RA [\"]",
-                         (c == 0) ? "\xCE\x94" "Dec [\"]" : NULL);
-        cs_ax_draw_colorbar(&bg, &ax_psf[c], 6, 12, -6.0f, -1.0f, CS_CMAP_INFERNO,
-                            "Strehl Intensity", k_psf_ticks, k_psf_lbls, 6);
+        cs_ax_init(&ax_psf[c], x0 + c * col_pitch, row_top, sq_size, sq_size, -psf_half_as[c],
+                   psf_half_as[c], -psf_half_as[c], psf_half_as[c]);
+        ax_psf[c].show_grid   = 0;
+        ax_psf[c].show_yticks = (c == 0) ? 1 : 0;
+        ax_psf[c].n_xticks    = 3;
+        ax_psf[c].xticks[0]   = -psf_half_as[c];
+        ax_psf[c].xticks[1]   = 0.0;
+        ax_psf[c].xticks[2]   = psf_half_as[c];
+        ax_psf[c].n_yticks    = 3;
+        ax_psf[c].yticks[0]   = -psf_half_as[c];
+        ax_psf[c].yticks[1]   = 0.0;
+        ax_psf[c].yticks[2]   = psf_half_as[c];
+        ax_psf[c].title_px    = 12;
+        ax_psf[c].tick_px     = 10;
+        ax_psf[c].label_px    = 11;
+        cs_ax_draw_frame(&bg, &ax_psf[c], psf_titles[c], NULL, (c == 0) ? "\xCE\x94" "Dec [\"]" : NULL);
+        cs_ax_draw_colorbar(&bg, &ax_psf[c], 4, 9, -6.0f, -1.0f, CS_CMAP_INFERNO, NULL, k_psf_ticks,
+                            k_psf_lbls, 3);
     }
+    /* Title for Row 2, Col 4: Layer Profile + Non-Atm WF (Petal + Vib) */
+    cs_ras_draw_text(&bg, col4_x + col4_w / 2, row2_y - 18, CS_FONT_SANS_BOLD, 12,
+                     cs_rgb(15u, 23u, 42u), CS_ALIGN_CENTER,
+                     "Layer Profile + Non-Atm WF");
     row_top += row_pitch;
 
-    /* Row Strip Charts (WFE left, Strehl right) */
+    /* Row Strip Charts (WFE left, Strehl right — full 5-column width w/ amber gust bands!) */
     int     x_is_sec = (job->realtime || actual_ms > 1000.0);
     double *x_ts     = (double *) malloc((size_t) n_clip * sizeof(double));
     for (int k = 0; k < n_clip; k++)
@@ -793,22 +931,24 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     char   x_lbl[128];
     if (x_is_sec)
     {
-        snprintf(x_lbl, sizeof(x_lbl), "Physical Simulation Time t [s]");
+        snprintf(x_lbl, sizeof(x_lbl),
+                 wctx.has_perturb
+                     ? "Physical Simulation Time t [s]   (amber bands = wind gusts)"
+                     : "Physical Simulation Time t [s]");
     }
     else
     {
-        snprintf(x_lbl, sizeof(x_lbl), "Window Time Offset \xCE\x94t [ms] (t0 = %.3f s)",
-                 t0_actual);
+        snprintf(x_lbl, sizeof(x_lbl), "Window Time Offset \xCE\x94t [ms] (t0 = %.3f s)", t0_actual);
     }
 
-    int ts_h     = H - row_top - 48;
+    int ts_h     = H - row_top - 46;
     if (ts_h < 120)
     {
         ts_h = 120;
     }
-    int ts_gap   = 80;
-    int ts_left  = x0_4;
-    int ts_right = x0_4 + 3 * (cell4_w + gap4) + sq_size + 40;
+    int ts_gap   = 66;
+    int ts_left  = x0;
+    int ts_right = col4_x + col4_w;
     int ts_w     = (ts_right - ts_left - ts_gap) / 2;
 
     double wfe_max = 145.0;
@@ -823,6 +963,10 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
             wfe_max = wfe_final[k] * 1.25;
         }
     }
+    if (wfe_max > 250.0)
+    {
+        wfe_max = 250.0;
+    }
     cs_axes_t ax_wfe;
     cs_ax_init(&ax_wfe, ts_left, row_top, ts_w, ts_h, x_lim0, x_lim1, 0.0, wfe_max);
     ax_wfe.title_px = 12;
@@ -832,15 +976,17 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
              t0_actual, t1_actual);
     cs_ax_draw_frame(&bg, &ax_wfe, wfe_t, x_lbl,
                      wfe_is_pupil ? "Residual WFE [nm]" : "Modal Residual [nm]");
-    cs_ax_plot_line(&bg, &ax_wfe, x_ts, wfe_stg1, n_clip, 1.8f, cs_rgb(255u, 127u, 14u), 0);
-    cs_ax_plot_line(&bg, &ax_wfe, x_ts, wfe_final, n_clip, 2.0f, cs_rgb(31u, 119u, 180u), 0);
+    tlm_wind_draw_strip_decor(&bg, &ax_wfe, &wctx, t0_actual, t1_actual, x_is_sec);
+    cs_ax_plot_line(&bg, &ax_wfe, x_ts, wfe_stg1, n_clip, 1.7f, cs_rgb(249u, 115u, 22u), 0);
+    cs_ax_plot_line(&bg, &ax_wfe, x_ts, wfe_final, n_clip, 1.9f, cs_rgb(29u, 78u, 216u), 0);
     if (wfe_is_pupil)
     {
         cs_ax_hline(&bg, &ax_wfe, 119.37, 1.1f, cs_rgba(100u, 116u, 139u, 190u), 1);
     }
+    cs_ax_draw_spines(&bg, &ax_wfe);
     cs_leg_item_t leg_wfe[3] = {
-        { "Post-AO3k (Stg 1)", cs_rgb(255u, 127u, 14u), 0, 0 },
-        { "Post-SCExAO (Final)", cs_rgb(31u, 119u, 180u), 0, 0 },
+        { "Post-AO3k (Stg 1)", cs_rgb(249u, 115u, 22u), 0, 0 },
+        { "Post-SCExAO (Final)", cs_rgb(29u, 78u, 216u), 0, 0 },
         { "1 rad @ 0.75 \xC2\xB5m", cs_rgb(100u, 116u, 139u), 1, 0 },
     };
 
@@ -877,18 +1023,21 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     cs_ax_draw_frame(&bg, &ax_sr,
                      "Instantaneous Peak Strehl Ratio (Vis 0.75 \xC2\xB5m & H-Band 1.65 \xC2\xB5m)",
                      x_lbl, "Short-Exp Strehl [%]");
-    cs_ax_plot_line(&bg, &ax_sr, x_ts, psf_sr_t[0], n_clip, 1.4f, cs_rgba(2u, 132u, 199u, 220u), 1);
-    cs_ax_plot_line(&bg, &ax_sr, x_ts, psf_sr_t[1], n_clip, 2.0f, cs_rgb(29u, 78u, 216u), 0);
-    cs_ax_plot_line(&bg, &ax_sr, x_ts, psf_sr_t[2], n_clip, 1.4f,
-                    cs_rgba(245u, 158u, 11u, 220u), 1);
-    cs_ax_plot_line(&bg, &ax_sr, x_ts, psf_sr_t[3], n_clip, 2.0f, cs_rgb(220u, 38u, 38u), 0);
+    tlm_wind_draw_strip_decor(&bg, &ax_sr, &wctx, t0_actual, t1_actual, x_is_sec);
+    cs_ax_plot_line(&bg, &ax_sr, x_ts, psf_sr_t[0], n_clip, 1.3f, cs_rgba(2u, 132u, 199u, 210u), 1);
+    cs_ax_plot_line(&bg, &ax_sr, x_ts, psf_sr_t[1], n_clip, 1.9f, cs_rgb(29u, 78u, 216u), 0);
+    cs_ax_plot_line(&bg, &ax_sr, x_ts, psf_sr_t[2], n_clip, 1.3f,
+                    cs_rgba(245u, 158u, 11u, 210u), 1);
+    cs_ax_plot_line(&bg, &ax_sr, x_ts, psf_sr_t[3], n_clip, 1.9f, cs_rgb(220u, 38u, 38u), 0);
+    cs_ax_draw_spines(&bg, &ax_sr);
     cs_leg_item_t leg_sr[4] = {
         { "Vis Stg 1", cs_rgb(2u, 132u, 199u), 1, 0 },
         { "Vis Final", cs_rgb(29u, 78u, 216u), 0, 0 },
         { "H Stg 1", cs_rgb(245u, 158u, 11u), 1, 0 },
         { "H Final", cs_rgb(220u, 38u, 38u), 0, 0 },
     };
-    cs_leg_loc_t sr_leg_loc = (sr_min > 35.0) ? CS_LEG_LOWER_RIGHT : CS_LEG_UPPER_RIGHT;
+    cs_leg_loc_t sr_leg_loc = CS_LEG_LOWER_RIGHT;
+    (void) sr_min;
 
     static const cs_leg_item_t k_psf_leg[2] = {
         { "30 \xCE\xBB/D", { 0u, 255u, 255u, 255u }, 1, 0 },
@@ -903,6 +1052,7 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     {
         fprintf(stderr, "[telemetry-video] Failed to launch ffmpeg\n");
         cs_ras_free(&bg);
+        tlm_wind_free(&wctx);
         return -1;
     }
 
@@ -911,12 +1061,10 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     const size_t yuv_sz   = (size_t) W * (size_t) H * 3u / 2u;
     uint8_t     *yuv_blk  = (uint8_t *) malloc((size_t) batch * yuv_sz);
     int          werr     = 0;
+    const double trail_s  = job->realtime ? 1.50 : fmax(0.05, actual_ms * 1e-3 * 0.75);
 
     const cs_rgba_t bad_opd = cs_rgb(20u, 24u, 32u);
     const cs_rgba_t bad_blk = cs_rgb(0u, 0u, 0u);
-    const cs_rgba_t hud_bg  = cs_rgb(241u, 245u, 249u);
-    const cs_rgba_t hud_ec  = cs_rgb(203u, 213u, 225u);
-    const cs_rgba_t hud_fg  = cs_rgb(30u, 41u, 59u);
 
     for (int base = 0; base < n_clip && !werr; base += batch)
     {
@@ -931,36 +1079,67 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
                 continue;
             }
 
-            /* Top HUD bar */
-            double t_cur  = t_grid[k];
-            double x_cur  = x_ts[k];
-            double dt_ms  = (t_cur - t0_actual) * 1000.0;
-            long   otick  = (long) llround(t_cur * outer_hz);
-            long   stick  = otick * (long) oversample;
-            char   hud[256];
-            if (job->realtime)
+            /* Evaluate live wind, gust, regime & Non-Atm (petaling + vibration) state */
+            double           t_cur = t_grid[k];
+            double           x_cur = x_ts[k];
+            double           dt_ms = (t_cur - t0_actual) * 1000.0;
+            tlm_wind_state_t wst;
+            tlm_wind_eval(&wctx, t_cur, &wst);
+
+            /* Top-right dynamic header status pills (right-aligned from x = 1744) */
+            int rx = W - 16;
+            /* 1. Wind / Gust pill */
+            char wpill[32];
+            int  is_g = (wst.burst_env > 0.15);
+            if (is_g)
             {
-                snprintf(hud, sizeof(hud),
-                         "t = %6.3f / %6.3f s  |  Outer %.1f kHz Tick: %6ld  |  "
-                         "Internal %.1f kHz Sub-Tick (%.0f \xC2\xB5s): %7ld  |  "
-                         "1.0x Real-Time (%d fps)",
-                         t_cur, t1_actual, outer_hz * 1e-3, otick, internal_hz * 1e-3,
-                         internal_dt_us, stick, fps);
+                snprintf(wpill, sizeof(wpill), "GUST x%.2f", wst.wind_scale);
             }
             else
             {
-                snprintf(hud, sizeof(hud),
-                         "t = %7.4f s (+%5.1f / %5.1f ms)  |  Outer %.1f kHz Tick: %6ld  |  "
-                         "Internal %.1f kHz Sub-Tick (%.0f \xC2\xB5s): %7ld  |  "
-                         "%.1fx Slow-Motion (%d fps)",
-                         t_cur, dt_ms, actual_ms, outer_hz * 1e-3, otick, internal_hz * 1e-3,
-                         internal_dt_us, stick, slowdown, fps);
+                snprintf(wpill, sizeof(wpill), "Wind x%.2f", wst.wind_scale);
             }
-            int htw = cs_font_measure_text(CS_FONT_MONO_BOLD, 12, hud, NULL, NULL, NULL);
-            int hbw = htw + 28;
-            cs_ras_fill_round_rect(&fr, (W - hbw) / 2, hud_y, hbw, hud_h, 6, hud_bg, hud_ec, 1);
-            cs_ras_draw_text(&fr, W / 2, hud_y + 9, CS_FONT_MONO_BOLD, 12, hud_fg, CS_ALIGN_CENTER,
-                             hud);
+            int wpw = cs_font_measure_text(CS_FONT_SANS_BOLD, 12, wpill, NULL, NULL, NULL) + 18;
+            rx -= wpw;
+            cs_ras_fill_round_rect(&fr, rx, 9, wpw, 28, 5,
+                                   is_g ? cs_rgb(234u, 88u, 12u) : cs_rgb(226u, 232u, 240u),
+                                   is_g ? cs_rgb(253u, 186u, 116u) : cs_rgb(203u, 213u, 225u), 1);
+            cs_ras_draw_text(&fr, rx + wpw / 2, 17, CS_FONT_SANS_BOLD, 12,
+                             is_g ? cs_rgb(255u, 255u, 255u) : cs_rgb(51u, 65u, 85u),
+                             CS_ALIGN_CENTER, wpill);
+            rx -= 10;
+
+            /* 2. Regime pill (when regime_schedule.json loaded) */
+            if (wctx.n_regimes > 0)
+            {
+                int rpw = cs_font_measure_text(CS_FONT_SANS_BOLD, 12, wst.reg_short, NULL, NULL,
+                                               NULL) + 16;
+                rx -= rpw;
+                cs_ras_fill_round_rect(&fr, rx, 9, rpw, 28, 5, cs_rgb(219u, 234u, 254u),
+                                       cs_rgb(147u, 197u, 253u), 1);
+                cs_ras_draw_text(&fr, rx + rpw / 2, 17, CS_FONT_SANS_BOLD, 12,
+                                 cs_rgb(30u, 58u, 138u), CS_ALIGN_CENTER, wst.reg_short);
+                rx -= 10;
+            }
+
+            /* 3. Time / Frame / Tick pill */
+            char tpill[128];
+            if (job->realtime)
+            {
+                snprintf(tpill, sizeof(tpill), "t = %6.3f / %.2f s  |  Fr %d/%d", t_cur, t1_actual,
+                         k + 1, n_clip);
+            }
+            else
+            {
+                snprintf(tpill, sizeof(tpill), "t = %7.4f s (+%5.1f ms)  |  Fr %d/%d", t_cur, dt_ms,
+                         k + 1, n_clip);
+            }
+            int tpw = cs_font_measure_text(CS_FONT_MONO_BOLD, 12, tpill, NULL, NULL, NULL) + 20;
+            rx -= tpw;
+            cs_ras_fill_round_rect(&fr, rx, 9, tpw, 28, 5, cs_rgb(255u, 255u, 255u),
+                                   cs_rgb(203u, 213u, 225u), 1);
+            cs_ras_draw_text(&fr, rx + tpw / 2, 17, CS_FONT_MONO_BOLD, 12, cs_rgb(15u, 23u, 42u),
+                             CS_ALIGN_CENTER, tpill);
 
             /* Row 0 WF / DM panels */
             for (int di = 0; di < wf_suite.n_panels; di++)
@@ -1042,19 +1221,24 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
                                  cs_rgba(0u, 0u, 0u, 185u));
             }
 
-            /* Row 3 strip-chart cursors & legends */
-            cs_ax_vline(&fr, &ax_wfe, x_cur, 2.0f, cs_rgb(124u, 58u, 237u), 0);
-            cs_ax_plot_scatter(&fr, &ax_wfe, &x_cur, &wfe_stg1[k], 1, 4.5f,
-                               cs_rgb(255u, 127u, 14u), cs_rgb(15u, 23u, 42u));
-            cs_ax_plot_scatter(&fr, &ax_wfe, &x_cur, &wfe_final[k], 1, 4.5f,
-                               cs_rgb(31u, 119u, 180u), cs_rgb(15u, 23u, 42u));
-            cs_ax_draw_legend(&fr, &ax_wfe, leg_wfe, wfe_is_pupil ? 3 : 2, CS_LEG_UPPER_RIGHT,
+            /* Column 4 (Rows 1 & 2): Live 2D Wind Velocity Radar + Altitude Profile +
+             * Non-Atm WF (Petaling + Vibrations) Insert + Stacked KPIs (Template 1A) */
+            tlm_wind_draw_col5_panels(&fr, &wctx, t_cur, trail_s, col4_x, col4_w, row1_y, row2_y,
+                                      sq_size, &wst);
+
+            /* Row 3 strip-chart playhead cursors & legends */
+            cs_ax_vline(&fr, &ax_wfe, x_cur, 1.8f, cs_rgb(220u, 38u, 38u), 0);
+            cs_ax_plot_scatter(&fr, &ax_wfe, &x_cur, &wfe_stg1[k], 1, 4.2f,
+                               cs_rgb(249u, 115u, 22u), cs_rgb(15u, 23u, 42u));
+            cs_ax_plot_scatter(&fr, &ax_wfe, &x_cur, &wfe_final[k], 1, 4.2f,
+                               cs_rgb(29u, 78u, 216u), cs_rgb(15u, 23u, 42u));
+            cs_ax_draw_legend(&fr, &ax_wfe, leg_wfe, wfe_is_pupil ? 3 : 2, CS_LEG_LOWER_RIGHT,
                               wfe_is_pupil ? 3 : 2, 0);
 
-            cs_ax_vline(&fr, &ax_sr, x_cur, 2.0f, cs_rgb(124u, 58u, 237u), 0);
-            cs_ax_plot_scatter(&fr, &ax_sr, &x_cur, &psf_sr_t[1][k], 1, 4.5f,
+            cs_ax_vline(&fr, &ax_sr, x_cur, 1.8f, cs_rgb(220u, 38u, 38u), 0);
+            cs_ax_plot_scatter(&fr, &ax_sr, &x_cur, &psf_sr_t[1][k], 1, 4.2f,
                                cs_rgb(29u, 78u, 216u), cs_rgb(15u, 23u, 42u));
-            cs_ax_plot_scatter(&fr, &ax_sr, &x_cur, &psf_sr_t[3][k], 1, 4.5f,
+            cs_ax_plot_scatter(&fr, &ax_sr, &x_cur, &psf_sr_t[3][k], 1, 4.2f,
                                cs_rgb(220u, 38u, 38u), cs_rgb(15u, 23u, 42u));
             cs_ax_draw_legend(&fr, &ax_sr, leg_sr, 4, sr_leg_loc, 4, 0);
 
@@ -1175,6 +1359,10 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
                     "  \"has_psol_wf\": %s,\n"
                     "  \"has_wf_psol_diff\": %s,\n"
                     "  \"has_residual_wf\": %s,\n"
+                    "  \"wfs1_raw_vmin\": %.3f,\n"
+                    "  \"wfs1_raw_vmax\": %.3f,\n"
+                    "  \"wfs2_raw_vmin\": %.3f,\n"
+                    "  \"wfs2_raw_vmax\": %.3f,\n"
                     "  \"render_wall_s\": %.2f",
                     tlm_basename_ptr(job->out_mp4),
                     (job->poster_png[0] && access(job->poster_png, F_OK) == 0) ? "\"" : "",
@@ -1189,7 +1377,7 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
                     wf_suite.wf_in_src, wf_suite.psol_src, wf_suite.dm1_src, wf_suite.dm2_src,
                     wf_suite.wf_res_src, has_r0 ? "true" : "false", wf_suite.n_panels,
                     has_psol ? "true" : "false", has_diff ? "true" : "false",
-                    has_res ? "true" : "false", wall_s);
+                    has_res ? "true" : "false", w1_vmin, w1_vmax, w2_vmin, w2_vmax, wall_s);
             for (int i = 0; i < wf_suite.n_panels; i++)
             {
                 const tlm_wf_panel_t *pn = &wf_suite.panels[i];
@@ -1225,12 +1413,33 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
                     fprintf(jfp, ",\n  \"%s\": %.1f", jkey, rm);
                 }
             }
-            fprintf(jfp, "\n}\n");
+            double gust_max = 0.0, ptv_sum = 0.0, vib_sum = 0.0;
+            for (int k = 0; k < n_clip; k++)
+            {
+                tlm_wind_state_t wst;
+                tlm_wind_eval(&wctx, t_grid[k], &wst);
+                if (wst.burst_env > gust_max)
+                {
+                    gust_max = wst.burst_env;
+                }
+                ptv_sum += wst.petal_ptv_nm;
+                vib_sum += wst.vib_rms_nm;
+            }
+            fprintf(jfp,
+                    ",\n  \"has_wind_panel\": true"
+                    ",\n  \"has_nonatm_panel\": %s"
+                    ",\n  \"wind_gust_max\": %.3f"
+                    ",\n  \"petal_ptv_mean_nm\": %.1f"
+                    ",\n  \"vib_rms_mean_nm\": %.1f\n}\n",
+                    wctx.has_nonatm_pupil ? "true" : "false", gust_max,
+                    ptv_sum / (double) (n_clip > 0 ? n_clip : 1),
+                    vib_sum / (double) (n_clip > 0 ? n_clip : 1));
             fclose(jfp);
         }
     }
 
     /* Cleanup */
+    tlm_wind_free(&wctx);
     tlm_wf_suite_free(&wf_suite);
     for (int i = 0; i < 6; i++)
     {

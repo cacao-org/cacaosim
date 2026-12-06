@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Telemetry loaders: pyWFStlm, windlayers, petal-ctrl, modalwhite, ctrl breakdown, timeseries."""
 
+import csv
 import glob
 import json
 import math
@@ -486,8 +487,521 @@ def _parse_wl_info_txt(info_path):
     return out
 
 
+def _wl_ang_diff_deg(a_deg, b_deg):
+    """Signed angular difference (a - b) wrapped to [-180, 180]."""
+    d = (float(a_deg) - float(b_deg) + 180.0) % 360.0 - 180.0
+    return d
+
+
+def _wl_bulk_wind(layer_list, weight_key="cn2_frac", skip_static=False):
+    """Compute weighted bulk wind summary (vbar_x, vbar_y, speed, dir_deg, v_std)."""
+    xs, ys, ws = [], [], []
+    for l in layer_list or []:
+        if not isinstance(l, dict):
+            continue
+        if skip_static and l.get("is_static"):
+            continue
+        vx = l.get("vx_mps")
+        vy = l.get("vy_mps")
+        w = l.get(weight_key)
+        if w is None and weight_key == "frac_k":
+            w = l.get("pk_k")
+        if vx is None or vy is None or w is None:
+            continue
+        fx, fy, fw = float(vx), float(vy), float(w)
+        if not (math.isfinite(fx) and math.isfinite(fy) and math.isfinite(fw)) or fw <= 1e-6:
+            continue
+        if skip_static and math.hypot(fx, fy) < 0.15:
+            continue
+        xs.append(fx)
+        ys.append(fy)
+        ws.append(fw)
+    wsum = sum(ws)
+    if wsum <= 1e-12:
+        return None
+    vbx = sum(w * x for w, x in zip(ws, xs)) / wsum
+    vby = sum(w * y for w, y in zip(ws, ys)) / wsum
+    vvar = sum(w * ((x - vbx) ** 2 + (y - vby) ** 2) for w, x, y in zip(ws, xs, ys)) / wsum
+    vstd = math.sqrt(max(0.0, vvar))
+    spd = math.hypot(vbx, vby)
+    ang = (math.degrees(math.atan2(vby, vbx)) + 360.0) % 360.0
+    return {
+        "vbar_x": round(vbx, 3),
+        "vbar_y": round(vby, 3),
+        "speed_mps": round(spd, 3),
+        "dir_deg": round(ang, 1),
+        "v_std": round(vstd, 3),
+    }
+
+
+def _eval_wl_macro_regime(t_s, reg_sched=None, wind_switch_sec=0.0, wind_switch_deg=0.0):
+    """Evaluate macro atmospheric regime (id, label, spd_scale, rot_deg, seeing_scale) at t_s."""
+    t_s = float(t_s)
+    if isinstance(reg_sched, dict):
+        ramp_s = max(0.0, float(reg_sched.get("ramp_s", 0.0) or 0.0))
+        warm_sec = float(reg_sched.get("warmup_sec", 0.0) or 0.0)
+        if t_s < 0.0 and isinstance(reg_sched.get("warmup_segments"), list) and reg_sched["warmup_segments"]:
+            segs = reg_sched["warmup_segments"]
+            t_local = max(0.0, warm_sec + t_s)
+        else:
+            segs = reg_sched.get("science_segments") or []
+            t_local = max(0.0, t_s)
+        if segs:
+            by_id = {str(s.get("id", "")): s for s in segs if isinstance(s, dict)}
+            cur = segs[-1]
+            cur_idx = len(segs) - 1
+            for idx, s in enumerate(segs):
+                if t_local <= float(s.get("t_end_s", 0.0)) + 1e-9:
+                    cur = s
+                    cur_idx = idx
+                    break
+            spd1 = float(cur.get("wind_spd_scale", 1.0))
+            rot1 = float(cur.get("wind_rot_deg", 0.0))
+            see1 = float(cur.get("seeing_scale", 1.0))
+            prev_id = cur.get("prev_id")
+            if prev_id and str(prev_id) in by_id:
+                prev = by_id[str(prev_id)]
+            elif cur_idx > 0:
+                prev = segs[cur_idx - 1]
+            else:
+                prev = cur
+            spd0 = float(prev.get("wind_spd_scale", spd1))
+            rot0 = float(prev.get("wind_rot_deg", rot1))
+            see0 = float(prev.get("seeing_scale", see1))
+            dt_in = t_local - float(cur.get("t_start_s", 0.0))
+            if ramp_s > 1e-6 and 0.0 <= dt_in < ramp_s:
+                u = max(0.0, min(1.0, dt_in / ramp_s))
+                w = 0.5 * (1.0 - math.cos(math.pi * u))
+                spd = spd0 + w * (spd1 - spd0)
+                rot = rot0 + w * (rot1 - rot0)
+                see = see0 + w * (see1 - see0)
+            else:
+                spd, rot, see = spd1, rot1, see1
+            return (
+                str(cur.get("id", "R0")),
+                str(cur.get("label", cur.get("id", "Nominal"))),
+                spd,
+                rot,
+                see,
+            )
+
+    if wind_switch_sec > 0.0:
+        if t_s < wind_switch_sec:
+            return ("Pre", "Pre-Switch (0 deg)", 1.0, 0.0, 1.0)
+        return ("Post", f"Post-Switch ({wind_switch_deg:+.0f} deg)", 1.0, float(wind_switch_deg), 1.0)
+
+    return ("Nominal", "Nominal (Stationary)", 1.0, 0.0, 1.0)
+
+
+def _transform_wl_gt_layers(
+    base_gt,
+    reg_spd,
+    reg_rot,
+    ws_eff=None,
+    wd_eff=None,
+    be_eff=0.0,
+    use_pert=False,
+):
+    """Map base Maunakea layers to realized velocity frame at a given regime/window.
+
+    Applies the shared macro regime (reg_spd, reg_rot) uniformly across all layers, and when
+    realized Cn2-weighted perturbation telemetry (ws_eff, wd_eff, be_eff) is supplied, partitions
+    the stochastic/burst deviation from the macro regime between boundary-layer (<= 2 km) and
+    free-atmosphere (> 2 km) layers using the MMSE variance + burst weights of atmturb_dynwind.c.
+    """
+    c_bl = sum(float(g["cn2_frac"]) for g in base_gt if float(g["alt_agl_m"]) <= 2000.0)
+    c_fa = sum(float(g["cn2_frac"]) for g in base_gt if float(g["alt_agl_m"]) > 2000.0)
+    c_tot = max(c_bl + c_fa, 1e-9)
+    c_bl /= c_tot
+    c_fa /= c_tot
+
+    # MMSE conditional expectation gains for independent BL/FA Matern-3/2 perturbations
+    # (atmturb_dynwind.c: BL sig_d=22/10 deg, sig_s=0.22/0.12; FA sig_d=10/5 deg, sig_s=0.14/0.08)
+    var_bl_d = (0.78 * 22.0) ** 2 + (0.62 * 10.0) ** 2
+    var_fa_d = (0.78 * 10.0) ** 2 + (0.62 * 5.0) ** 2
+    den_d = max((c_bl ** 2) * var_bl_d + (c_fa ** 2) * var_fa_d, 1e-9)
+    g_bl_d_mmse = (c_bl * var_bl_d) / den_d
+    g_fa_d_mmse = (c_fa * var_fa_d) / den_d
+
+    var_bl_s = (0.78 * 0.22) ** 2 + (0.62 * 0.12) ** 2
+    var_fa_s = (0.78 * 0.14) ** 2 + (0.62 * 0.08) ** 2
+    den_s = max((c_bl ** 2) * var_bl_s + (c_fa ** 2) * var_fa_s, 1e-9)
+    g_bl_s_mmse = (c_bl * var_bl_s) / den_s
+    g_fa_s_mmse = (c_fa * var_fa_s) / den_s
+
+    # Burst partition (atmturb_dynwind.c: b_wt = 1.0 BL vs 0.35 FA)
+    w_b_norm = max(c_bl * 1.0 + c_fa * 0.35, 1e-9)
+    g_bl_b = 1.0 / w_b_norm
+    g_fa_b = 0.35 / w_b_norm
+
+    g_frac = min(1.0, max(0.0, float(be_eff) * 1.5))
+    g_bl_d = (1.0 - g_frac) * g_bl_d_mmse + g_frac * g_bl_b
+    g_fa_d = (1.0 - g_frac) * g_fa_d_mmse + g_frac * g_fa_b
+    g_bl_s = (1.0 - g_frac) * g_bl_s_mmse + g_frac * g_bl_b
+    g_fa_s = (1.0 - g_frac) * g_fa_s_mmse + g_frac * g_fa_b
+
+    has_pert_vals = (
+        use_pert
+        and ws_eff is not None
+        and wd_eff is not None
+        and math.isfinite(float(ws_eff))
+        and math.isfinite(float(wd_eff))
+    )
+    delta_spd = (float(ws_eff) - float(reg_spd)) if has_pert_vals else 0.0
+    delta_deg = (float(wd_eff) - float(reg_rot)) if has_pert_vals else 0.0
+
+    rad_m = math.radians(float(reg_rot))
+    cs_m, sn_m = math.cos(rad_m), math.sin(rad_m)
+
+    out = []
+    for g in base_gt:
+        vx0 = float(g["vx_mps"])
+        vy0 = float(g["vy_mps"])
+        is_bl = float(g["alt_agl_m"]) <= 2000.0
+        # Pure macro regime vector
+        mvx = float(reg_spd) * (cs_m * vx0 - sn_m * vy0)
+        mvy = float(reg_spd) * (sn_m * vx0 + cs_m * vy0)
+        mspd = math.hypot(mvx, mvy)
+        mdir = (math.degrees(math.atan2(mvy, mvx)) + 360.0) % 360.0
+
+        # Realized (macro + BL/FA-partitioned perturbation) vector
+        spdk = max(0.25, min(4.0, float(reg_spd) + (g_bl_s if is_bl else g_fa_s) * delta_spd))
+        degk = float(reg_rot) + (g_bl_d if is_bl else g_fa_d) * delta_deg
+        rad = math.radians(degk)
+        cs, sn = math.cos(rad), math.sin(rad)
+        vx = spdk * (cs * vx0 - sn * vy0)
+        vy = spdk * (sn * vx0 + cs * vy0)
+        spd = math.hypot(vx, vy)
+        ang = (math.degrees(math.atan2(vy, vx)) + 360.0) % 360.0
+        out.append(
+            {
+                "index": int(g["index"]),
+                "regime": str(g["regime"]),
+                "alt_agl_m": float(g["alt_agl_m"]),
+                "z_los_m": float(g["z_los_m"]),
+                "cn2_frac": float(g["cn2_frac"]),
+                "speed_mps": round(spd, 2),
+                "dir_deg": round(ang, 1),
+                "vx_mps": round(vx, 3),
+                "vy_mps": round(vy, 3),
+                "macro_speed_mps": round(mspd, 2),
+                "macro_dir_deg": round(mdir, 1),
+                "macro_vx_mps": round(mvx, 3),
+                "macro_vy_mps": round(mvy, 3),
+            }
+        )
+    return out
+
+
+def _eval_wl_gt_window(
+    base_gt,
+    t_end_s,
+    tavg_s,
+    pert_cols=None,
+    reg_sched=None,
+    wind_switch_sec=0.0,
+    wind_switch_deg=0.0,
+    use_pert=False,
+):
+    """Compute exponentially-weighted (matching mlt-windlayers tavg) truth over [t_start, t_end]."""
+    t_end = float(t_end_s)
+    tau = float(tavg_s) if (tavg_s is not None and float(tavg_s) > 0.0) else 0.0
+    t_start = max(0.0, t_end - tau) if tau > 0.0 else 0.0
+
+    # Evaluate macro regime (exponentially weighted over the window if crossing a ramp)
+    reg_id, reg_lbl, reg_spd_end, reg_rot_end, reg_see_end = _eval_wl_macro_regime(
+        t_end, reg_sched, wind_switch_sec, wind_switch_deg
+    )
+    if tau > 0.0:
+        n_q = 25
+        ts_q = np.linspace(max(0.0, t_end - 4.0 * tau), t_end, n_q)
+        ws_q = np.exp(-(t_end - ts_q) / tau)
+        ws_q /= np.sum(ws_q)
+        reg_spd_eff = 0.0
+        reg_rot_eff = 0.0
+        for tq, wq in zip(ts_q, ws_q):
+            _, _, spq, rtq, _ = _eval_wl_macro_regime(
+                float(tq), reg_sched, wind_switch_sec, wind_switch_deg
+            )
+            reg_spd_eff += float(wq) * spq
+            reg_rot_eff += float(wq) * rtq
+    else:
+        reg_spd_eff = reg_spd_end
+        reg_rot_eff = reg_rot_end
+
+    ws_eff = None
+    wd_eff = None
+    be_eff = 0.0
+    if isinstance(pert_cols, dict) and "t_phys_s" in pert_cols and "wind_scale" in pert_cols:
+        tp = pert_cols["t_phys_s"]
+        if tp.size > 0 and t_end >= float(tp[0]) - 0.1:
+            t_lo = max(float(tp[0]), t_end - 4.0 * tau) if tau > 0.0 else float(tp[0])
+            mask = (tp >= t_lo - 1e-9) & (tp <= t_end + 1e-6)
+            if not np.any(mask):
+                idx = int(np.argmin(np.abs(tp - t_end)))
+                ws_eff = float(pert_cols["wind_scale"][idx])
+                wd_eff = float(pert_cols["wind_deg"][idx]) if "wind_deg" in pert_cols else reg_rot_eff
+                be_eff = float(pert_cols["burst_env"][idx]) if "burst_env" in pert_cols else 0.0
+            else:
+                ts_m = tp[mask]
+                wt = np.exp(-(t_end - ts_m) / tau) if tau > 0.0 else np.ones_like(ts_m)
+                wsum = float(np.sum(wt))
+                if wsum > 1e-12:
+                    ws_eff = float(np.sum(wt * pert_cols["wind_scale"][mask]) / wsum)
+                    if "wind_deg" in pert_cols:
+                        wd_eff = float(np.sum(wt * pert_cols["wind_deg"][mask]) / wsum)
+                    else:
+                        wd_eff = reg_rot_eff
+                    if "burst_env" in pert_cols:
+                        be_eff = float(np.sum(wt * pert_cols["burst_env"][mask]) / wsum)
+
+    gt_real = _transform_wl_gt_layers(
+        base_gt,
+        reg_spd_eff,
+        reg_rot_eff,
+        ws_eff=ws_eff,
+        wd_eff=wd_eff,
+        be_eff=be_eff,
+        use_pert=use_pert,
+    )
+    gt_bulk = _wl_bulk_wind(gt_real, weight_key="cn2_frac", skip_static=False) or {}
+    meta = {
+        "t_start_s": round(t_start, 2),
+        "t_end_s": round(t_end, 2),
+        "tavg_s": round(tau, 2),
+        "regime_id": reg_id,
+        "regime_label": reg_lbl,
+        "macro_wind_spd_scale": round(reg_spd_eff, 3),
+        "macro_wind_rot_deg": round(reg_rot_eff, 1),
+        "realized_wind_scale": round(ws_eff, 3) if ws_eff is not None else round(reg_spd_eff, 3),
+        "realized_wind_deg": round(wd_eff, 1) if wd_eff is not None else round(reg_rot_eff, 1),
+        "realized_burst_env": round(be_eff, 3),
+        "gt_vbar_x": gt_bulk.get("vbar_x"),
+        "gt_vbar_y": gt_bulk.get("vbar_y"),
+        "gt_vbar_speed_mps": gt_bulk.get("speed_mps"),
+        "gt_vbar_dir_deg": gt_bulk.get("dir_deg"),
+        "gt_v_std": gt_bulk.get("v_std"),
+    }
+    return gt_real, meta
+
+
+def _match_wl_layers(tbl_rows, gt_layers, max_dv_mps=6.5):
+    """Parse layer rows (array or list of dicts) and match against realized ground-truth layers."""
+    def _safe_f(v, digits=3):
+        if v is None:
+            return None
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            return None
+        return round(fv, digits) if math.isfinite(fv) else None
+
+    layers = []
+    for row in tbl_rows:
+        if isinstance(row, dict):
+            vx = float(row["vx_mps"])
+            vy = float(row["vy_mps"])
+            spd = float(row["speed_mps"])
+            ddeg = float(row["dir_deg"])
+            snr = _safe_f(row.get("snr"), 2)
+            pk_k = _safe_f(row.get("pk_k"), 4)
+            pk_i = _safe_f(row.get("pk_i"), 4)
+            pk_x = _safe_f(row.get("pk_x"), 4)
+            frac_k = _safe_f(row.get("frac_k"), 4)
+            frac_i = _safe_f(row.get("frac_i"), 4)
+            z_v = _safe_f(row.get("z_m"), 1)
+            zerr_v = _safe_f(row.get("zerr_m"), 1)
+            coh_v = _safe_f(row.get("coh"), 3)
+            z_ax = _safe_f(row.get("z_axis_m"), 1)
+            z_dg = _safe_f(row.get("z_diag_m"), 1)
+        else:
+            if not (math.isfinite(row[15]) and row[15] >= 0.5):
+                continue
+            vx, vy, spd, ddeg = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+            snr = _safe_f(row[4], 2)
+            pk_k = _safe_f(row[5], 4)
+            pk_i = _safe_f(row[6], 4)
+            pk_x = _safe_f(row[7], 4)
+            frac_k = _safe_f(row[8], 4)
+            frac_i = _safe_f(row[9], 4)
+            z_v = _safe_f(row[10], 1)
+            zerr_v = _safe_f(row[11], 1)
+            coh_v = _safe_f(row[12], 3)
+            z_ax = _safe_f(row[13], 1)
+            z_dg = _safe_f(row[14], 1)
+
+        is_static = spd < 0.5
+        best_gt = None
+        best_dv = 1e9
+        best_score = 1e9
+        if not is_static and gt_layers:
+            for g in gt_layers:
+                dv = math.hypot(vx - float(g["vx_mps"]), vy - float(g["vy_mps"]))
+                if dv > max_dv_mps:
+                    continue
+                # Gentle altitude tie-breaker when scintillation coherence is informative
+                score = dv
+                if z_v is not None and coh_v is not None and coh_v >= 0.15:
+                    z_km_diff = abs(z_v - float(g["z_los_m"])) / 1000.0
+                    score += 0.08 * min(z_km_diff, 15.0)
+                if score < best_score:
+                    best_score = score
+                    best_dv = dv
+                    best_gt = g
+        dz_v = round(z_v - float(best_gt["z_los_m"]), 1) if (z_v is not None and best_gt is not None) else None
+        layers.append(
+            {
+                "index": len(layers),
+                "vx_mps": round(vx, 3),
+                "vy_mps": round(vy, 3),
+                "speed_mps": round(spd, 3),
+                "dir_deg": round(ddeg % 360.0, 2),
+                "snr": snr,
+                "pk_k": pk_k,
+                "pk_i": pk_i,
+                "pk_x": pk_x,
+                "frac_k": frac_k,
+                "frac_i": frac_i,
+                "z_m": z_v,
+                "zerr_m": zerr_v,
+                "coh": coh_v,
+                "z_axis_m": z_ax,
+                "z_diag_m": z_dg,
+                "is_static": is_static,
+                "matched_gt_index": best_gt["index"] if best_gt is not None else None,
+                "matched_gt_regime": best_gt["regime"] if best_gt is not None else ("Static / LWE" if is_static else None),
+                "matched_gt_speed_mps": best_gt["speed_mps"] if best_gt is not None else None,
+                "matched_gt_dir_deg": best_gt["dir_deg"] if best_gt is not None else None,
+                "matched_gt_z_los_m": best_gt["z_los_m"] if best_gt is not None else None,
+                "dv_mps": round(best_dv, 2) if best_gt is not None else None,
+                "dz_m": dz_v,
+            }
+        )
+    return layers
+
+
+def _flip_wl_table_polarity(tbl):
+    """Return a copy of a (N, 16) mlt-windlayers layer table with ksign-linear columns negated."""
+    out = np.array(tbl, dtype=np.float64, copy=True)
+    if out.ndim == 2 and out.shape[1] >= 15:
+        for col in (7, 10, 12, 13, 14):
+            out[:, col] = -out[:, col]
+    return out
+
+
+def _flip_wl_dict_polarity(d):
+    """Return a copy of a parsed layer dict with ksign-linear fields negated."""
+    out = dict(d)
+    for k in ("pk_x", "z_m", "coh", "z_axis_m", "z_diag_m"):
+        if out.get(k) is not None:
+            out[k] = -float(out[k])
+    return out
+
+
+def _load_wl_history_csv(hist_fp, meta, phys_time_s, frate_hz):
+    """Load per-update layer history from wl1_history.csv, mapped to physical science time."""
+    if not os.path.isfile(hist_fp):
+        return None
+    sci_start = meta.get("sci_start_wfs_cnt0")
+    sci_end = meta.get("sci_end_wfs_cnt0")
+    frate = float(meta.get("frate_hz") or frate_hz or 1000.0)
+    if frate <= 0.0:
+        frate = 1000.0
+
+    grouped = {}
+    order = []
+    try:
+        with open(hist_fp, "r", encoding="utf-8", newline="") as fh:
+            reader = csv.DictReader(fh)
+            if not reader.fieldnames or "update_idx" not in reader.fieldnames:
+                return None
+            for row in reader:
+                try:
+                    uid = int(row["update_idx"])
+                    wcnt = int(float(row["wfs_cnt0"]))
+                    ncum = int(float(row["nframes_cum"]))
+                    nblk = int(float(row["nblocks"]))
+                    tint = float(row["tint_s"])
+                    lidx = int(row["layer_idx"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                try:
+                    ks_raw = int(float(row.get("ksign", 1)))
+                    ks_val = -1 if ks_raw < 0 else 1
+                except (TypeError, ValueError):
+                    ks_val = 1
+                if uid not in grouped:
+                    grouped[uid] = {
+                        "update_idx": uid,
+                        "wfs_cnt0": wcnt,
+                        "nframes_cum": ncum,
+                        "nblocks": nblk,
+                        "tint_s": tint,
+                        "ksign": ks_val,
+                        "ksign_raw": ks_val,
+                        "layers_raw": [],
+                    }
+                    order.append(uid)
+                if lidx >= 0:
+                    def _opt_f(k):
+                        v = row.get(k, "")
+                        if v in ("", None):
+                            return None
+                        try:
+                            fv = float(v)
+                            return fv if math.isfinite(fv) else None
+                        except ValueError:
+                            return None
+                    vx = _opt_f("vx_mps")
+                    vy = _opt_f("vy_mps")
+                    spd = _opt_f("speed_mps")
+                    ang = _opt_f("dir_deg")
+                    if vx is not None and vy is not None and spd is not None and ang is not None:
+                        grouped[uid]["layers_raw"].append(
+                            {
+                                "vx_mps": vx,
+                                "vy_mps": vy,
+                                "speed_mps": spd,
+                                "dir_deg": ang,
+                                "snr": _opt_f("snr"),
+                                "pk_k": _opt_f("pk_k"),
+                                "pk_i": _opt_f("pk_i"),
+                                "pk_x": _opt_f("pk_x"),
+                                "frac_k": _opt_f("frac_k"),
+                                "frac_i": _opt_f("frac_i"),
+                                "z_m": _opt_f("z_m"),
+                                "zerr_m": _opt_f("zerr_m"),
+                                "coh": _opt_f("coh"),
+                                "z_axis_m": _opt_f("z_axis_m"),
+                                "z_diag_m": _opt_f("z_diag_m"),
+                            }
+                        )
+    except OSError:
+        return None
+
+    if not order:
+        return None
+
+    # Map wfs_cnt0 -> t_phys_s
+    if sci_start is not None:
+        c0 = float(sci_start)
+    elif sci_end is not None and phys_time_s > 0.0:
+        c0 = float(sci_end) - phys_time_s * frate
+    else:
+        c_last = float(grouped[order[-1]]["wfs_cnt0"])
+        c0 = c_last - phys_time_s * frate if phys_time_s > 0.0 else float(grouped[order[0]]["wfs_cnt0"])
+
+    updates = []
+    for uid in order:
+        rec = grouped[uid]
+        t_s = (float(rec["wfs_cnt0"]) - c0) / frate
+        rec["t_phys_s"] = round(t_s, 3)
+        updates.append(rec)
+    return updates
+
+
 def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
-    """Load Stage-1 mlt-windlayers FITS/info/report outputs & match against Maunakea truth."""
+    """Load Stage-1 mlt-windlayers FITS/history/info/report & match against time-varying truth."""
     lay_fp = os.path.join(out_dir, "wl1_layers.fits")
     rep_fp = os.path.join(out_dir, "wl1_report.txt")
     info_fp = os.path.join(out_dir, "wl1_info.txt")
@@ -501,11 +1015,16 @@ def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
     if tbl.ndim != 2 or tbl.shape[1] < 16:
         return None
 
-    # Read run_options.json for zenith_deg, disp_pa_deg & atmturb_fresnel if available
+    # Read run_options.json for geometry, scintillation & dynamic wind configuration
     atmturb_fresnel = 0
     disp_pa_deg = 0.0
     wind_var = True
     wind_burst = True
+    wind_switch_sec = 0.0
+    wind_switch_deg = 0.0
+    regime_profile = "none"
+    phys_time_s = 0.0
+    wfs1_rate_hz = 1000.0
     ro_fp = os.path.join(out_dir, "run_options.json")
     if os.path.isfile(ro_fp):
         try:
@@ -523,20 +1042,115 @@ def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
                     wind_var = str(opts["wind_var"]).strip().lower() not in ("0", "false", "off")
                 if opts.get("wind_burst") not in (None, ""):
                     wind_burst = str(opts["wind_burst"]).strip().lower() not in ("0", "false", "off")
+                if opts.get("wind_switch_sec") not in (None, ""):
+                    wind_switch_sec = float(opts["wind_switch_sec"])
+                if opts.get("wind_switch_deg") not in (None, ""):
+                    wind_switch_deg = float(opts["wind_switch_deg"])
+                if opts.get("regime_profile") not in (None, ""):
+                    regime_profile = str(opts["regime_profile"]).strip().lower()
+                if opts.get("phys_time") not in (None, ""):
+                    phys_time_s = float(opts["phys_time"])
+                if opts.get("wfs1_rate") not in (None, ""):
+                    wfs1_rate_hz = float(opts["wfs1_rate"])
         except Exception:
             pass
 
+    reg_sched = None
+    rs_fp = os.path.join(out_dir, "regime_schedule.json")
+    if os.path.isfile(rs_fp):
+        try:
+            with open(rs_fp, "r", encoding="utf-8") as fh:
+                loaded_rs = json.load(fh)
+            if isinstance(loaded_rs, dict):
+                reg_sched = loaded_rs
+                if phys_time_s <= 0.0 and loaded_rs.get("science_sec"):
+                    phys_time_s = float(loaded_rs["science_sec"])
+                if loaded_rs.get("profile"):
+                    regime_profile = str(loaded_rs["profile"]).strip().lower()
+        except Exception:
+            reg_sched = None
+
+    wl_meta = {}
+    meta_fp = os.path.join(out_dir, "wl1_meta.json")
+    if os.path.isfile(meta_fp):
+        try:
+            with open(meta_fp, "r", encoding="utf-8") as fh:
+                loaded_m = json.load(fh)
+            if isinstance(loaded_m, dict):
+                wl_meta = loaded_m
+        except Exception:
+            wl_meta = {}
+
+    pert_cols = _read_csv_colmap(os.path.join(out_dir, "perturb_timeseries.csv"))
+    if phys_time_s <= 0.0 and isinstance(pert_cols, dict) and "t_phys_s" in pert_cols and pert_cols["t_phys_s"].size > 0:
+        phys_time_s = float(pert_cols["t_phys_s"][-1])
+
+    pert_varies = False
+    if isinstance(pert_cols, dict) and "wind_scale" in pert_cols and pert_cols["wind_scale"].size > 2:
+        ws_arr = pert_cols["wind_scale"]
+        wd_arr = pert_cols.get("wind_deg")
+        if float(np.nanmax(ws_arr) - np.nanmin(ws_arr)) > 0.02:
+            pert_varies = True
+        if wd_arr is not None and wd_arr.size > 2 and float(np.nanmax(wd_arr) - np.nanmin(wd_arr)) > 2.0:
+            pert_varies = True
+
+    has_regimes = bool(isinstance(reg_sched, dict) and (reg_sched.get("science_segments") or []))
+    is_time_varying = bool(has_regimes or wind_switch_sec > 0.0 or wind_var or wind_burst or pert_varies)
+    if has_regimes:
+        regime_mode = str(reg_sched.get("profile") or regime_profile or "standard")
+    elif wind_switch_sec > 0.0:
+        regime_mode = "wind_switch"
+    elif wind_var or wind_burst or pert_varies:
+        regime_mode = "dynamic_stochastic"
+    else:
+        regime_mode = "stationary"
+
     fps_kv = _parse_wl_info_txt(info_fp)
+    tavg_s = float(fps_kv.get("tavg") or wl_meta.get("tavg_s") or 0.0)
+    tupdate_s = float(fps_kv.get("tupdate") or wl_meta.get("tupdate_s") or 0.0)
+    frate_hz = float(fps_kv.get("frate") or wl_meta.get("frate_hz") or wfs1_rate_hz or 1000.0)
+    tint_s = float(fps_kv.get("res.tint", 0.0) or 0.0)
+    if tavg_s <= 0.0 and is_time_varying and tint_s > 0.0 and tint_s < max(phys_time_s * 0.5, 5.0):
+        tavg_s = tint_s
+
+    hist_fp = os.path.join(out_dir, str(wl_meta.get("history_csv") or "wl1_history.csv"))
+    hist_updates = _load_wl_history_csv(hist_fp, wl_meta, phys_time_s, frate_hz)
+
+    # Auto-sign (phasign=0) polarity reconciliation:
+    # When mlt-windlayers runs with phasign=0, a strong near-ground lag peak can briefly
+    # out-peak high-altitude scintillation and flip res.ksign on a minority of updates.
+    # Reconcile those updates/snapshots to the run's majority polarity (>=70% of history).
+    phasign_cfg = int(fps_kv.get("phasign", 0) or 0)
+    ksign_raw_v = int(fps_kv.get("res.ksign", 1) or 1)
+    ksign_raw = -1 if ksign_raw_v < 0 else 1
+    ksign_eff = ksign_raw
+    ksign_maj = None
+    ksign_reconciled = False
+    if phasign_cfg == 0 and hist_updates and len(hist_updates) >= 5:
+        n_pos = sum(1 for u in hist_updates if u.get("ksign_raw", 1) > 0)
+        n_neg = sum(1 for u in hist_updates if u.get("ksign_raw", 1) < 0)
+        n_tot = n_pos + n_neg
+        if n_tot >= 5 and max(n_pos, n_neg) >= 0.70 * n_tot:
+            ksign_maj = 1 if n_pos >= n_neg else -1
+            for u in hist_updates:
+                if u.get("ksign_raw", 1) != ksign_maj:
+                    u["layers_raw"] = [_flip_wl_dict_polarity(d) for d in u["layers_raw"]]
+                    u["ksign"] = ksign_maj
+            if ksign_raw != ksign_maj:
+                tbl = _flip_wl_table_polarity(tbl)
+                ksign_eff = ksign_maj
+                ksign_reconciled = True
+
     cos_z = max(math.cos(math.radians(float(zenith_deg))), 0.1)
     airmass = 1.0 / cos_z
     pa_rad = math.radians(float(disp_pa_deg))
     ez_x, ez_y = math.sin(pa_rad), math.cos(pa_rad)
     ep_x, ep_y = ez_y, -ez_x
 
-    # Ground-truth 7-layer Maunakea profile mapped to WFS pupil pattern-motion frame
+    # Base nominal 7-layer Maunakea profile mapped to WFS pupil pattern-motion frame
     # including exact zenith foreshortening along ez (matches atmturb_geometry.c)
     tot_cn2 = sum(l["cn2_raw"] for l in _MK_ATM_LAYERS)
-    gt_layers = []
+    gt_nominal = []
     for l in _MK_ATM_LAYERS:
         spd_raw = float(l["speed_mps"])
         dr = float(l["dir_rad"])
@@ -550,7 +1164,7 @@ def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
         spd = math.hypot(vx_gt, vy_gt)
         dir_gt = (math.degrees(math.atan2(vy_gt, vx_gt)) + 360.0) % 360.0
         z_los = float(l["alt_agl_m"]) * airmass
-        gt_layers.append(
+        gt_nominal.append(
             {
                 "index": int(l["index"]),
                 "regime": str(l["regime"]),
@@ -564,57 +1178,58 @@ def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
             }
         )
 
-    def _safe_f(v, digits=3):
-        fv = float(v)
-        return round(fv, digits) if math.isfinite(fv) else None
-
-    layers = []
-    for row_i in range(tbl.shape[0]):
-        r = tbl[row_i]
-        if not (math.isfinite(r[15]) and r[15] >= 0.5):
-            continue
-        vx, vy, spd, ddeg = float(r[0]), float(r[1]), float(r[2]), float(r[3])
-        is_static = spd < 0.5
-        best_gt = None
-        best_dv = 1e9
-        if not is_static:
-            for g in gt_layers:
-                dv = math.hypot(vx - g["vx_mps"], vy - g["vy_mps"])
-                if dv < best_dv:
-                    best_dv = dv
-                    best_gt = g
-        if best_dv > 6.5:
-            best_gt = None
-        z_v = _safe_f(r[10], 1)
-        dz_v = round(z_v - best_gt["z_los_m"], 1) if (z_v is not None and best_gt is not None) else None
-        layers.append(
-            {
-                "index": len(layers),
-                "vx_mps": round(vx, 3),
-                "vy_mps": round(vy, 3),
-                "speed_mps": round(spd, 3),
-                "dir_deg": round(ddeg % 360.0, 2),
-                "snr": _safe_f(r[4], 2),
-                "pk_k": _safe_f(r[5], 4),
-                "pk_i": _safe_f(r[6], 4),
-                "pk_x": _safe_f(r[7], 4),
-                "frac_k": _safe_f(r[8], 4),
-                "frac_i": _safe_f(r[9], 4),
-                "z_m": z_v,
-                "zerr_m": _safe_f(r[11], 1),
-                "coh": _safe_f(r[12], 3),
-                "z_axis_m": _safe_f(r[13], 1),
-                "z_diag_m": _safe_f(r[14], 1),
-                "is_static": is_static,
-                "matched_gt_index": best_gt["index"] if best_gt is not None else None,
-                "matched_gt_regime": best_gt["regime"] if best_gt is not None else ("Static / LWE" if is_static else None),
-                "matched_gt_speed_mps": best_gt["speed_mps"] if best_gt is not None else None,
-                "matched_gt_dir_deg": best_gt["dir_deg"] if best_gt is not None else None,
-                "matched_gt_z_los_m": best_gt["z_los_m"] if best_gt is not None else None,
-                "dv_mps": round(best_dv, 2) if best_gt is not None else None,
-                "dz_m": dz_v,
-            }
+    # Evaluate realized ground truth aligned with the final snapshot's rolling window
+    t_snap_end = phys_time_s
+    if t_snap_end <= 0.0:
+        t_snap_end = float(tint_s) if tint_s > 0.0 else 0.0
+    if is_time_varying:
+        gt_layers, snap_window = _eval_wl_gt_window(
+            gt_nominal,
+            t_end_s=t_snap_end,
+            tavg_s=tavg_s,
+            pert_cols=pert_cols,
+            reg_sched=reg_sched,
+            wind_switch_sec=wind_switch_sec,
+            wind_switch_deg=wind_switch_deg,
+            use_pert=bool(wind_var or wind_burst or pert_varies),
         )
+    else:
+        gt_layers = [dict(g) for g in gt_nominal]
+        gt_bulk = _wl_bulk_wind(gt_layers, weight_key="cn2_frac", skip_static=False) or {}
+        snap_window = {
+            "t_start_s": 0.0,
+            "t_end_s": round(t_snap_end, 2),
+            "tavg_s": round(tavg_s, 2),
+            "regime_id": "Nominal",
+            "regime_label": "Nominal (Stationary)",
+            "macro_wind_spd_scale": 1.0,
+            "macro_wind_rot_deg": 0.0,
+            "realized_wind_scale": 1.0,
+            "realized_wind_deg": 0.0,
+            "realized_burst_env": 0.0,
+            "gt_vbar_x": gt_bulk.get("vbar_x"),
+            "gt_vbar_y": gt_bulk.get("vbar_y"),
+            "gt_vbar_speed_mps": gt_bulk.get("speed_mps"),
+            "gt_vbar_dir_deg": gt_bulk.get("dir_deg"),
+            "gt_v_std": gt_bulk.get("v_std"),
+        }
+
+    layers = _match_wl_layers(tbl, gt_layers)
+    rec_bulk = _wl_bulk_wind(layers, weight_key="frac_k", skip_static=True)
+    if rec_bulk is not None:
+        snap_window["rec_vbar_x"] = rec_bulk["vbar_x"]
+        snap_window["rec_vbar_y"] = rec_bulk["vbar_y"]
+        snap_window["rec_vbar_speed_mps"] = rec_bulk["speed_mps"]
+        snap_window["rec_vbar_dir_deg"] = rec_bulk["dir_deg"]
+        snap_window["rec_v_std"] = rec_bulk["v_std"]
+        if snap_window.get("gt_vbar_x") is not None and snap_window.get("gt_vbar_y") is not None:
+            snap_window["bulk_dv_mps"] = round(
+                math.hypot(
+                    rec_bulk["vbar_x"] - float(snap_window["gt_vbar_x"]),
+                    rec_bulk["vbar_y"] - float(snap_window["gt_vbar_y"]),
+                ),
+                2,
+            )
 
     # Save velocity maps as .npy for plotter and read VMAX / DV headers
     vmax = float(fps_kv.get("vmax", 50.0) or 50.0)
@@ -638,6 +1253,444 @@ def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
                     has_vmaps = True
             except Exception:
                 pass
+
+    # Load per-regime snapshots (wl1_layers_<tag>.fits & wl1_vmap*_<tag>.fits) when present
+    regime_snapshots = []
+    snap_specs = []
+    if isinstance(wl_meta.get("snapshots"), list) and wl_meta["snapshots"]:
+        snap_specs = [s for s in wl_meta["snapshots"] if isinstance(s, dict) and s.get("id")]
+    else:
+        # Discover any wl1_layers_<tag>.fits files on disk
+        for cand_tag in ("R0", "R1", "R2", "pre", "post"):
+            cand_fp = os.path.join(out_dir, f"wl1_layers_{cand_tag}.fits")
+            if os.path.isfile(cand_fp):
+                t_guess = phys_time_s
+                if has_regimes:
+                    for seg in reg_sched.get("science_segments") or []:
+                        if str(seg.get("id")) == cand_tag:
+                            t_guess = float(seg.get("t_end_s", phys_time_s))
+                            break
+                elif cand_tag == "pre" and wind_switch_sec > 0.0:
+                    t_guess = wind_switch_sec
+                snap_specs.append({"id": cand_tag, "t_phys_s": t_guess, "layers_fits": f"wl1_layers_{cand_tag}.fits"})
+
+    for sp in snap_specs:
+        sid = str(sp["id"])
+        s_lay_fp = os.path.join(out_dir, str(sp.get("layers_fits") or f"wl1_layers_{sid}.fits"))
+        if not os.path.isfile(s_lay_fp):
+            continue
+        try:
+            stbl = np.asarray(fits.getdata(s_lay_fp), dtype=np.float64)
+        except Exception:
+            continue
+        if stbl.ndim != 2 or stbl.shape[1] < 16:
+            continue
+        t_sp = float(sp.get("t_phys_s", phys_time_s))
+        if ksign_maj is not None and hist_updates:
+            sp_wcnt = sp.get("wfs_cnt0")
+            snap_upd = None
+            if sp_wcnt is not None:
+                c_sp = int(sp_wcnt)
+                prior = [u for u in hist_updates if int(u["wfs_cnt0"]) <= c_sp]
+                snap_upd = prior[-1] if prior else hist_updates[0]
+            else:
+                prior = [u for u in hist_updates if float(u["t_phys_s"]) <= t_sp + 0.15]
+                snap_upd = prior[-1] if prior else hist_updates[0]
+            if snap_upd is not None and snap_upd.get("ksign_raw", ksign_maj) != ksign_maj:
+                stbl = _flip_wl_table_polarity(stbl)
+        s_gt, s_win = _eval_wl_gt_window(
+            gt_nominal,
+            t_end_s=t_sp,
+            tavg_s=tavg_s,
+            pert_cols=pert_cols,
+            reg_sched=reg_sched,
+            wind_switch_sec=wind_switch_sec,
+            wind_switch_deg=wind_switch_deg,
+            use_pert=bool(wind_var or wind_burst or pert_varies),
+        )
+        s_lays = _match_wl_layers(stbl, s_gt)
+        s_mov = [l for l in s_lays if not l["is_static"]]
+        s_mat = [l for l in s_mov if l["matched_gt_index"] is not None]
+        s_dvs = [float(l["dv_mps"]) for l in s_mat if l.get("dv_mps") is not None]
+        s_rec_b = _wl_bulk_wind(s_lays, weight_key="frac_k", skip_static=True)
+        if s_rec_b is not None:
+            s_win["rec_vbar_x"] = s_rec_b["vbar_x"]
+            s_win["rec_vbar_y"] = s_rec_b["vbar_y"]
+            s_win["rec_vbar_speed_mps"] = s_rec_b["speed_mps"]
+            s_win["rec_vbar_dir_deg"] = s_rec_b["dir_deg"]
+            s_win["rec_v_std"] = s_rec_b["v_std"]
+            if s_win.get("gt_vbar_x") is not None and s_win.get("gt_vbar_y") is not None:
+                s_win["bulk_dv_mps"] = round(
+                    math.hypot(
+                        s_rec_b["vbar_x"] - float(s_win["gt_vbar_x"]),
+                        s_rec_b["vbar_y"] - float(s_win["gt_vbar_y"]),
+                    ),
+                    2,
+                )
+        s_has_vm = False
+        s_vk_fp = os.path.join(out_dir, str(sp.get("vmapk_fits") or f"wl1_vmapk_{sid}.fits"))
+        if os.path.isfile(s_vk_fp):
+            try:
+                arr = np.asarray(fits.getdata(s_vk_fp), dtype=np.float32)
+                if tmp_npys is not None and arr.ndim == 2:
+                    np_p = os.path.join(out_dir, f"wl1_vmapk_{sid}.npy")
+                    np.save(np_p, arr)
+                    tmp_npys.append(np_p)
+                    s_has_vm = True
+            except Exception:
+                pass
+        regime_snapshots.append(
+            {
+                "id": sid,
+                "label": s_win["regime_label"],
+                "t_phys_s": round(t_sp, 2),
+                "tint_s": round(float(sp.get("tint_s") or tint_s), 3),
+                "nblocks": int(sp.get("nblocks") or 0),
+                "n_moving_layers": len(s_mov),
+                "n_matched_gt": len(s_mat),
+                "mean_dv_mps": round(sum(s_dvs) / len(s_dvs), 2) if s_dvs else None,
+                "has_vmapk": s_has_vm,
+                "window": s_win,
+                "layers": s_lays,
+                "ground_truth_layers": s_gt,
+            }
+        )
+
+    # Build continuous time-evolution block (ground truth + live reconstructed history)
+    evolution = None
+    if is_time_varying or os.path.isfile(os.path.join(out_dir, "wl1_history.csv")):
+        reg_segs_out = []
+        if has_regimes:
+            for seg in reg_sched.get("science_segments") or []:
+                reg_segs_out.append(
+                    {
+                        "id": str(seg.get("id", "")),
+                        "label": str(seg.get("label", "")),
+                        "t_start_s": round(float(seg.get("t_start_s", 0.0)), 2),
+                        "t_end_s": round(float(seg.get("t_end_s", 0.0)), 2),
+                        "wind_spd_scale": round(float(seg.get("wind_spd_scale", 1.0)), 3),
+                        "wind_rot_deg": round(float(seg.get("wind_rot_deg", 0.0)), 1),
+                        "seeing_arcsec": round(float(seg.get("seeing_arcsec", 0.8)), 3),
+                    }
+                )
+        elif wind_switch_sec > 0.0 and phys_time_s > 0.0:
+            reg_segs_out = [
+                {
+                    "id": "Pre",
+                    "label": "Pre-Switch (0 deg)",
+                    "t_start_s": 0.0,
+                    "t_end_s": round(wind_switch_sec, 2),
+                    "wind_spd_scale": 1.0,
+                    "wind_rot_deg": 0.0,
+                },
+                {
+                    "id": "Post",
+                    "label": f"Post-Switch ({wind_switch_deg:+.0f} deg)",
+                    "t_start_s": round(wind_switch_sec, 2),
+                    "t_end_s": round(phys_time_s, 2),
+                    "wind_spd_scale": 1.0,
+                    "wind_rot_deg": round(wind_switch_deg, 1),
+                },
+            ]
+
+        # Sample realized ground-truth trajectories across science [0..phys_time_s]
+        gt_trace = {
+            "t_s": [],
+            "wind_scale": [],
+            "wind_deg": [],
+            "burst_env": [],
+            "macro_spd_scale": [],
+            "macro_rot_deg": [],
+            "vbar_x": [],
+            "vbar_y": [],
+            "vbar_speed_mps": [],
+            "vbar_dir_deg": [],
+            "v_std": [],
+            "bl_speed_mps": [],
+            "bl_dir_deg": [],
+            "jet_speed_mps": [],
+            "jet_dir_deg": [],
+            "fa_mid_speed_mps": [],
+            "fa_mid_dir_deg": [],
+        }
+        t_max_gt = phys_time_s if phys_time_s > 0.0 else 30.0
+        n_gt_pts = min(121, max(31, int(round(t_max_gt * 4.0)) + 1))
+        gt_t_grid = np.linspace(0.0, t_max_gt, n_gt_pts)
+        tp_p = pert_cols["t_phys_s"] if (isinstance(pert_cols, dict) and "t_phys_s" in pert_cols) else None
+        for tg in gt_t_grid:
+            tgf = float(tg)
+            _, _, r_sp, r_rt, _ = _eval_wl_macro_regime(tgf, reg_sched, wind_switch_sec, wind_switch_deg)
+            ws_i, wd_i, be_i = r_sp, r_rt, 0.0
+            if tp_p is not None and tp_p.size > 0:
+                idx = int(np.searchsorted(tp_p, tgf))
+                if idx >= tp_p.size:
+                    idx = tp_p.size - 1
+                elif idx > 0 and abs(tp_p[idx - 1] - tgf) < abs(tp_p[idx] - tgf):
+                    idx -= 1
+                ws_i = float(pert_cols["wind_scale"][idx])
+                wd_i = float(pert_cols["wind_deg"][idx]) if "wind_deg" in pert_cols else r_rt
+                be_i = float(pert_cols["burst_env"][idx]) if "burst_env" in pert_cols else 0.0
+            gt_inst = _transform_wl_gt_layers(
+                gt_nominal,
+                r_sp,
+                r_rt,
+                ws_eff=ws_i,
+                wd_eff=wd_i,
+                be_eff=be_i,
+                use_pert=bool(tp_p is not None and (wind_var or wind_burst or pert_varies)),
+            )
+            gb = _wl_bulk_wind(gt_inst, weight_key="cn2_frac", skip_static=False) or {}
+            g_bl = gt_inst[0] if len(gt_inst) > 0 else {}
+            g_jet = gt_inst[4] if len(gt_inst) > 4 else gt_inst[-1]
+            g_fam = gt_inst[5] if len(gt_inst) > 5 else g_jet
+            gt_trace["t_s"].append(round(tgf, 3))
+            gt_trace["wind_scale"].append(round(ws_i, 3))
+            gt_trace["wind_deg"].append(round(wd_i, 1))
+            gt_trace["burst_env"].append(round(be_i, 3))
+            gt_trace["macro_spd_scale"].append(round(r_sp, 3))
+            gt_trace["macro_rot_deg"].append(round(r_rt, 1))
+            gt_trace["vbar_x"].append(gb.get("vbar_x"))
+            gt_trace["vbar_y"].append(gb.get("vbar_y"))
+            gt_trace["vbar_speed_mps"].append(gb.get("speed_mps"))
+            gt_trace["vbar_dir_deg"].append(gb.get("dir_deg"))
+            gt_trace["v_std"].append(gb.get("v_std"))
+            gt_trace["bl_speed_mps"].append(g_bl.get("speed_mps"))
+            gt_trace["bl_dir_deg"].append(g_bl.get("dir_deg"))
+            gt_trace["jet_speed_mps"].append(g_jet.get("speed_mps"))
+            gt_trace["jet_dir_deg"].append(g_jet.get("dir_deg"))
+            gt_trace["fa_mid_speed_mps"].append(g_fam.get("speed_mps"))
+            gt_trace["fa_mid_dir_deg"].append(g_fam.get("dir_deg"))
+
+        # Reconstructed time series: prefer full wl1_history.csv, else fallback to eof_regime_trace_stg1.csv
+        rec_trace = {
+            "t_s": [],
+            "phase": [],
+            "regime": [],
+            "vbar_x": [],
+            "vbar_y": [],
+            "vbar_speed_mps": [],
+            "vbar_dir_deg": [],
+            "v_std": [],
+            "n_moving": [],
+            "bulk_dv_mps": [],
+        }
+        layer_points = []
+        evo_source = "ground_truth_only"
+        has_per_layer_hist = False
+
+        if hist_updates:
+            evo_source = "wl1_history"
+            has_per_layer_hist = True
+            for upd in hist_updates:
+                ts = float(upd["t_phys_s"])
+                if phys_time_s > 0.0 and ts > phys_time_s + 0.35:
+                    continue
+                phase = "warmup" if ts < -1e-6 else "science"
+                gt_u, win_u = _eval_wl_gt_window(
+                    gt_nominal,
+                    t_end_s=max(0.0, ts) if phase == "science" else ts,
+                    tavg_s=tavg_s,
+                    pert_cols=pert_cols if phase == "science" else None,
+                    reg_sched=reg_sched,
+                    wind_switch_sec=wind_switch_sec,
+                    wind_switch_deg=wind_switch_deg,
+                    use_pert=bool(phase == "science" and (wind_var or wind_burst or pert_varies)),
+                )
+                matched_u = _match_wl_layers(upd["layers_raw"], gt_u)
+                mov_u = [l for l in matched_u if not l["is_static"]]
+                rb = _wl_bulk_wind(matched_u, weight_key="frac_k", skip_static=True)
+                if rb is not None:
+                    bdv = None
+                    if win_u.get("gt_vbar_x") is not None and win_u.get("gt_vbar_y") is not None:
+                        bdv = round(
+                            math.hypot(
+                                rb["vbar_x"] - float(win_u["gt_vbar_x"]),
+                                rb["vbar_y"] - float(win_u["gt_vbar_y"]),
+                            ),
+                            2,
+                        )
+                    rec_trace["t_s"].append(round(ts, 3))
+                    rec_trace["phase"].append(phase)
+                    rec_trace["regime"].append(win_u["regime_id"])
+                    rec_trace["vbar_x"].append(rb["vbar_x"])
+                    rec_trace["vbar_y"].append(rb["vbar_y"])
+                    rec_trace["vbar_speed_mps"].append(rb["speed_mps"])
+                    rec_trace["vbar_dir_deg"].append(rb["dir_deg"])
+                    rec_trace["v_std"].append(rb["v_std"])
+                    rec_trace["n_moving"].append(len(mov_u))
+                    rec_trace["bulk_dv_mps"].append(bdv)
+                if phase == "science":
+                    for l in mov_u:
+                        layer_points.append(
+                            {
+                                "t_s": round(ts, 3),
+                                "regime": win_u["regime_id"],
+                                "layer_idx": l["index"],
+                                "vx_mps": l["vx_mps"],
+                                "vy_mps": l["vy_mps"],
+                                "speed_mps": l["speed_mps"],
+                                "dir_deg": l["dir_deg"],
+                                "z_m": l["z_m"],
+                                "coh": l["coh"],
+                                "frac_k": l["frac_k"],
+                                "snr": l["snr"],
+                                "matched_gt_index": l["matched_gt_index"],
+                                "matched_gt_regime": l["matched_gt_regime"],
+                                "dv_mps": l["dv_mps"],
+                            }
+                        )
+        else:
+            # Fallback for existing runs: live mlt-windlayers bulk descriptor logged by mkEOFPF
+            eof_csv_fp = os.path.join(out_dir, "eof_regime_trace_stg1.csv")
+            if os.path.isfile(eof_csv_fp):
+                try:
+                    with open(eof_csv_fp, "r", encoding="utf-8", newline="") as fh:
+                        reader = csv.DictReader(fh)
+                        for row in reader:
+                            try:
+                                dmode = int(float(row.get("desc_mode", 0)))
+                                if dmode != 1:
+                                    continue
+                                ts = float(row["t_phys_s"])
+                                if phys_time_s > 0.0 and ts > phys_time_s + 0.35:
+                                    continue
+                                vbx = float(row["desc_0"])
+                                vby = float(row["desc_1"])
+                                vst = float(row["desc_2"])
+                            except (KeyError, TypeError, ValueError):
+                                continue
+                            if not (math.isfinite(ts) and math.isfinite(vbx) and math.isfinite(vby)):
+                                continue
+                            phase = str(row.get("phase") or ("warmup" if ts < 0.0 else "science"))
+                            reg_r = str(row.get("gt_regime") or "")
+                            spd = math.hypot(vbx, vby)
+                            ang = (math.degrees(math.atan2(vby, vbx)) + 360.0) % 360.0
+                            bdv = None
+                            if phase == "science":
+                                _, win_u = _eval_wl_gt_window(
+                                    gt_nominal,
+                                    t_end_s=max(0.0, ts),
+                                    tavg_s=tavg_s,
+                                    pert_cols=pert_cols,
+                                    reg_sched=reg_sched,
+                                    wind_switch_sec=wind_switch_sec,
+                                    wind_switch_deg=wind_switch_deg,
+                                    use_pert=bool(wind_var or wind_burst or pert_varies),
+                                )
+                                if not reg_r:
+                                    reg_r = win_u["regime_id"]
+                                if win_u.get("gt_vbar_x") is not None and win_u.get("gt_vbar_y") is not None:
+                                    bdv = round(
+                                        math.hypot(
+                                            vbx - float(win_u["gt_vbar_x"]),
+                                            vby - float(win_u["gt_vbar_y"]),
+                                        ),
+                                        2,
+                                    )
+                            rec_trace["t_s"].append(round(ts, 3))
+                            rec_trace["phase"].append(phase)
+                            rec_trace["regime"].append(reg_r or "Nominal")
+                            rec_trace["vbar_x"].append(round(vbx, 3))
+                            rec_trace["vbar_y"].append(round(vby, 3))
+                            rec_trace["vbar_speed_mps"].append(round(spd, 3))
+                            rec_trace["vbar_dir_deg"].append(round(ang, 1))
+                            rec_trace["v_std"].append(round(vst, 3) if math.isfinite(vst) else None)
+                            rec_trace["n_moving"].append(None)
+                            rec_trace["bulk_dv_mps"].append(bdv)
+                    if rec_trace["t_s"]:
+                        evo_source = "eof_regime_trace"
+                except OSError:
+                    pass
+
+        # Compute science tracking summary (overall + per-regime, skipping 1.5*tavg settle margin)
+        settle_s = min(2.5, max(0.5, 1.2 * tavg_s)) if tavg_s > 0.0 else 0.0
+        sci_idx = [i for i, p in enumerate(rec_trace["phase"]) if p == "science"]
+        sci_dvs = [rec_trace["bulk_dv_mps"][i] for i in sci_idx if rec_trace["bulk_dv_mps"][i] is not None]
+        per_regime_stats = []
+        for seg in reg_segs_out:
+            rid = seg["id"]
+            t0_s = float(seg["t_start_s"])
+            t1_s = float(seg["t_end_s"])
+            t_settle = min(t1_s - 0.5, t0_s + settle_s)
+            r_idx = [
+                i for i in sci_idx
+                if (t_settle <= rec_trace["t_s"][i] <= t1_s + 0.05)
+            ]
+            r_dvs = [rec_trace["bulk_dv_mps"][i] for i in r_idx if rec_trace["bulk_dv_mps"][i] is not None]
+            r_vbx = [rec_trace["vbar_x"][i] for i in r_idx if rec_trace["vbar_x"][i] is not None]
+            r_vby = [rec_trace["vbar_y"][i] for i in r_idx if rec_trace["vbar_y"][i] is not None]
+            r_vstd = [rec_trace["v_std"][i] for i in r_idx if rec_trace["v_std"][i] is not None]
+            # True bulk mean over same settled sub-window
+            gt_sub = [
+                j for j, tg in enumerate(gt_trace["t_s"])
+                if t_settle <= tg <= t1_s + 0.05
+            ]
+            gt_vbx = [gt_trace["vbar_x"][j] for j in gt_sub if gt_trace["vbar_x"][j] is not None]
+            gt_vby = [gt_trace["vbar_y"][j] for j in gt_sub if gt_trace["vbar_y"][j] is not None]
+            gt_jet_s = [gt_trace["jet_speed_mps"][j] for j in gt_sub if gt_trace["jet_speed_mps"][j] is not None]
+            gt_jet_d = [gt_trace["jet_dir_deg"][j] for j in gt_sub if gt_trace["jet_dir_deg"][j] is not None]
+            rec_mean_spd = math.hypot(sum(r_vbx) / len(r_vbx), sum(r_vby) / len(r_vby)) if r_vbx else None
+            rec_mean_dir = (
+                (math.degrees(math.atan2(sum(r_vby) / len(r_vby), sum(r_vbx) / len(r_vbx))) + 360.0) % 360.0
+                if r_vbx
+                else None
+            )
+            gt_mean_spd = math.hypot(sum(gt_vbx) / len(gt_vbx), sum(gt_vby) / len(gt_vby)) if gt_vbx else None
+            gt_mean_dir = (
+                (math.degrees(math.atan2(sum(gt_vby) / len(gt_vby), sum(gt_vbx) / len(gt_vbx))) + 360.0) % 360.0
+                if gt_vbx
+                else None
+            )
+            entry = {
+                "id": rid,
+                "label": seg["label"],
+                "t_start_s": t0_s,
+                "t_end_s": t1_s,
+                "wind_spd_scale": seg["wind_spd_scale"],
+                "wind_rot_deg": seg["wind_rot_deg"],
+                "n_updates": len(r_idx),
+                "rec_vbar_speed_mps": round(rec_mean_spd, 2) if rec_mean_spd is not None else None,
+                "rec_vbar_dir_deg": round(rec_mean_dir, 1) if rec_mean_dir is not None else None,
+                "rec_v_std": round(sum(r_vstd) / len(r_vstd), 2) if r_vstd else None,
+                "gt_vbar_speed_mps": round(gt_mean_spd, 2) if gt_mean_spd is not None else None,
+                "gt_vbar_dir_deg": round(gt_mean_dir, 1) if gt_mean_dir is not None else None,
+                "gt_jet_speed_mps": round(sum(gt_jet_s) / len(gt_jet_s), 1) if gt_jet_s else None,
+                "gt_jet_dir_deg": round(gt_jet_d[len(gt_jet_d) // 2], 0) if gt_jet_d else None,
+                "mean_bulk_dv_mps": round(sum(r_dvs) / len(r_dvs), 2) if r_dvs else None,
+                "dir_err_deg": (
+                    round(_wl_ang_diff_deg(rec_mean_dir, gt_mean_dir), 1)
+                    if (rec_mean_dir is not None and gt_mean_dir is not None)
+                    else None
+                ),
+            }
+            if has_per_layer_hist and r_idx:
+                r_times = {rec_trace["t_s"][i] for i in r_idx}
+                lp_r = [p for p in layer_points if p["t_s"] in r_times]
+                jet_hits = {p["t_s"] for p in lp_r if p.get("matched_gt_index") == 4}
+                bl_hits = {p["t_s"] for p in lp_r if p.get("matched_gt_index") in (0, 1, 2, 3)}
+                jet_dvs = [float(p["dv_mps"]) for p in lp_r if p.get("matched_gt_index") == 4 and p.get("dv_mps") is not None]
+                bl_dvs = [float(p["dv_mps"]) for p in lp_r if p.get("matched_gt_index") in (0, 1, 2, 3) and p.get("dv_mps") is not None]
+                entry["jet_detect_pct"] = round(100.0 * len(jet_hits) / len(r_times), 1)
+                entry["bl_detect_pct"] = round(100.0 * len(bl_hits) / len(r_times), 1)
+                entry["jet_mean_dv_mps"] = round(sum(jet_dvs) / len(jet_dvs), 2) if jet_dvs else None
+                entry["bl_mean_dv_mps"] = round(sum(bl_dvs) / len(bl_dvs), 2) if bl_dvs else None
+            per_regime_stats.append(entry)
+
+        tracking_metrics = {
+            "science_updates": len(sci_idx),
+            "bulk_dv_mean_mps": round(sum(sci_dvs) / len(sci_dvs), 2) if sci_dvs else None,
+            "bulk_dv_median_mps": round(float(np.median(sci_dvs)), 2) if sci_dvs else None,
+            "per_regime": per_regime_stats,
+        }
+        evolution = {
+            "source": evo_source,
+            "has_per_layer_history": has_per_layer_hist,
+            "regime_segments": reg_segs_out,
+            "ground_truth_trace": gt_trace,
+            "reconstructed_trace": rec_trace,
+            "layer_points": layer_points,
+            "tracking_metrics": tracking_metrics,
+        }
 
     pupgeom_rows = []
     pg_fp = os.path.join(out_dir, "wl1_pupgeom.fits")
@@ -670,9 +1723,12 @@ def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
     moving_layers = [l for l in layers if not l["is_static"]]
     matched_layers = [l for l in moving_layers if l["matched_gt_index"] is not None]
     fresnel_labels = {0: "Geometric (fresnel=0)", 1: "Split-Step Fresnel (fresnel=1)", 2: "Fourier Rytov (fresnel=2)"}
+    nupdates = int(fps_kv.get("res.nupdates", 0) or 0)
+    if nupdates == 0 and evolution and evolution.get("reconstructed_trace"):
+        nupdates = len(evolution["reconstructed_trace"].get("t_s") or [])
 
     wl_res = {
-        "schema_version": 1,
+        "schema_version": 2,
         "enabled": True,
         "stage": 1,
         "wfs_stream": str(fps_kv.get("wfs", "csim_wfs_nir")),
@@ -685,13 +1741,21 @@ def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
         "airmass": round(airmass, 4),
         "wind_var": wind_var,
         "wind_burst": wind_burst,
+        "is_time_varying": is_time_varying,
+        "regime_profile": regime_mode,
+        "phys_time_s": round(phys_time_s, 2),
+        "tavg_s": round(tavg_s, 2),
+        "tupdate_s": round(tupdate_s, 2),
+        "nupdates": nupdates,
         "nframes": int(fps_kv.get("res.nframes", 0) or 0),
         "nblocks": int(fps_kv.get("res.nblocks", 0) or 0),
-        "tint_s": round(float(fps_kv.get("res.tint", 0.0) or 0.0), 3),
+        "tint_s": round(tint_s, 3),
         "nlayers": len(layers),
         "n_moving_layers": len(moving_layers),
         "n_matched_gt": len(matched_layers),
-        "ksign": int(fps_kv.get("res.ksign", 1) or 1),
+        "ksign": ksign_eff,
+        "ksign_raw": ksign_raw,
+        "ksign_reconciled": ksign_reconciled,
         "zvalid": bool(int(fps_kv.get("res.zvalid", 1) or 0)),
         "npix": int(fps_kv.get("res.npix", 0) or 0),
         "dx_m": round(float(fps_kv.get("res.dx", 0.0) or 0.0), 5),
@@ -706,9 +1770,13 @@ def load_windlayers_metrics(out_dir, tmp_npys=None, zenith_deg=30.0):
         "vmax_mps": round(vmax, 2),
         "dv_mps": round(dv_step, 3),
         "has_vmaps": has_vmaps,
+        "snapshot_window": snap_window,
         "pupgeom": pupgeom_rows,
         "layers": layers,
         "ground_truth_layers": gt_layers,
+        "ground_truth_nominal_layers": gt_nominal,
+        "regime_snapshots": regime_snapshots,
+        "evolution": evolution,
         "report_text": report_text,
     }
 
@@ -1486,6 +2554,63 @@ def load_and_summarize_timeseries(out_dir, wf_metrics, tmp_npys):
                     "petal_rms_nm_max": float(np.max(pr)),
                     "petal_ptv_nm_mean": float(np.mean(pp)),
                     "petal_ptv_nm_max": float(np.max(pp)),
+                }
+        except Exception:
+            pass
+
+    reg_sched_p = os.path.join(out_dir, "regime_schedule.json")
+    if os.path.isfile(reg_sched_p):
+        try:
+            with open(reg_sched_p, "r", encoding="utf-8") as fh:
+                reg_raw = json.load(fh)
+            if isinstance(reg_raw, dict) and isinstance(reg_raw.get("science_segments"), list):
+                def _quad_mean(arr_1d):
+                    fin = arr_1d[np.isfinite(arr_1d)]
+                    return float(np.sqrt(np.mean(fin ** 2))) if fin.size > 0 else None
+
+                def _arith_mean(arr_1d):
+                    fin = arr_1d[np.isfinite(arr_1d)]
+                    return float(np.mean(fin)) if fin.size > 0 else None
+
+                sci_out = []
+                for seg in reg_raw["science_segments"]:
+                    if not isinstance(seg, dict):
+                        continue
+                    t0 = float(seg.get("t_start_s", 0.0))
+                    t1 = float(seg.get("t_end_s", 0.0))
+                    t_tr = min(t1, t0 + 2.0)
+                    rec = dict(seg)
+                    if wf_arr is not None and wf_arr.shape[0] > 0:
+                        tw = wf_arr[:, 1]
+                        m_all = (tw >= t0) & (tw < t1 + 1e-6)
+                        m_tr = (tw >= t0) & (tw < t_tr + 1e-6)
+                        m_st = (tw >= t_tr) & (tw < t1 + 1e-6)
+                        rec["wfe_raw_rms_nm"] = _quad_mean(wf_arr[m_all, 2])
+                        rec["wfe_stg1_rms_nm"] = _quad_mean(wf_arr[m_all, 3])
+                        rec["wfe_final_rms_nm"] = _quad_mean(wf_arr[m_all, 4])
+                        rec["trans_2s_stg1_rms_nm"] = _quad_mean(wf_arr[m_tr, 3])
+                        rec["trans_2s_final_rms_nm"] = _quad_mean(wf_arr[m_tr, 4])
+                        rec["steady_stg1_rms_nm"] = _quad_mean(wf_arr[m_st, 3])
+                        rec["steady_final_rms_nm"] = _quad_mean(wf_arr[m_st, 4])
+                    if sr_arr is not None and sr_arr.shape[0] > 0:
+                        ts = sr_arr[:, 0]
+                        m_all = (ts >= t0) & (ts < t1 + 1e-6)
+                        m_tr = (ts >= t0) & (ts < t_tr + 1e-6)
+                        rec["vis_stg1_sr_mean"] = _arith_mean(sr_arr[m_all, 3])
+                        rec["vis_final_sr_mean"] = _arith_mean(sr_arr[m_all, 5])
+                        rec["nir_stg1_sr_mean"] = _arith_mean(sr_arr[m_all, 9])
+                        rec["nir_final_sr_mean"] = _arith_mean(sr_arr[m_all, 11])
+                        rec["trans_2s_vis_final_sr"] = _arith_mean(sr_arr[m_tr, 5])
+                        rec["trans_2s_nir_final_sr"] = _arith_mean(sr_arr[m_tr, 11])
+                    sci_out.append(rec)
+                ts_summary["regimes"] = {
+                    "profile": str(reg_raw.get("profile", "standard")),
+                    "ramp_s": float(reg_raw.get("ramp_s", 0.5)),
+                    "base_seeing_arcsec": float(reg_raw.get("base_seeing_arcsec", 0.8)),
+                    "warmup_sec": float(reg_raw.get("warmup_sec", 0.0)),
+                    "science_sec": float(reg_raw.get("science_sec", 0.0)),
+                    "warmup_segments": list(reg_raw.get("warmup_segments") or []),
+                    "science_segments": sci_out,
                 }
         except Exception:
             pass

@@ -309,7 +309,7 @@ if(COMMAND milk_add_runnable_module)
         "cacaosim-CTRL;src/tui/ctrl_main.c"
         "cacaosim-gui-screenshot;src/tools/gui_screenshot_main.c"
         "cacaosim-dm-ripple-video;src/tools/dm_ripple_video.c"
-        "cacaosim-telemetry-video;src/tools/tlm_io.c;src/tools/tlm_panels.c;src/tools/tlm_render.c;src/tools/tlm_main.c"
+        "cacaosim-telemetry-video;src/tools/tlm_io.c;src/tools/tlm_panels.c;src/tools/tlm_wind.c;src/tools/tlm_render.c;src/tools/tlm_main.c"
         "cacaosim-report-plots;src/report/report_json_npy.c;src/report/report_plots_psf_wf.c;src/report/report_plots_hw_eof.c;src/report/report_plots_main.c"
     )
         list(GET _tool 0 _tname)
@@ -601,6 +601,7 @@ int main(int argc, char *argv[])
         cacaosim-telemetry-video
         src/tools/tlm_io.c
         src/tools/tlm_panels.c
+        src/tools/tlm_wind.c
         src/tools/tlm_render.c
         src/tools/tlm_main.c
     )

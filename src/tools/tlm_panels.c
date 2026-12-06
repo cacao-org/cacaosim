@@ -955,9 +955,11 @@ static void tlm_load_wfstat_clip(
     tlm_wfstat_clip_t *out)
 {
     memset(out, 0, sizeof(*out));
-    const char *wf_pfxs[2] = { realtime ? "wf_full" : "wf_clip", "wf_clip" };
-    const char *dm_pfxs[2] = { realtime ? "dm_full" : "dm_clip", "dm_clip" };
-    int         n_try      = realtime ? 2 : 1;
+    const char *wf_pfxs[2] = { realtime ? "wf_full" : "wf_clip",
+                               realtime ? "wf_clip" : "wf_full" };
+    const char *dm_pfxs[2] = { realtime ? "dm_full" : "dm_clip",
+                               realtime ? "dm_clip" : "dm_full" };
+    int         n_try      = 2;
 
     for (int t = 0; t < n_try; t++)
     {

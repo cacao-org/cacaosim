@@ -122,7 +122,7 @@ def analyze_bench_chromaticity(bench_path):
         "spider_w": 0.012,
         "spider_deg": 45.0,
         "spider_offset": 0.0,
-        "star_mag": 6.0,
+        "star_mag": 8.0,
         "star_teff": 9600.0,
         "tput_tel": 0.75,
         "master_hz": 2000.0,
@@ -191,7 +191,7 @@ def analyze_bench_chromaticity(bench_path):
     spider_w = float(bench.get("spider_w", 0.012))
     spider_deg = float(bench.get("spider_deg", 45.0))
     spider_offset = float(bench.get("spider_offset", 0.0))
-    mag = float(bench.get("star_mag", 6.0))
+    mag = float(bench.get("star_mag", 8.0))
     teff = max(500.0, float(bench.get("star_teff", 9600.0)))
     tput = float(bench.get("tput_tel", bench.get("tel_tput", 0.75)))
     master_hz = max(1.0, float(bench.get("master_hz", bench.get("frame_rate", 2000.0))))

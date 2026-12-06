@@ -465,8 +465,13 @@ def render_core_slots(out_dir, data, _want_plot):
                 cube = wcubes[ek]
                 if kind == "raw":
                     disp_cube = cube
-                    vmin = 95.0
-                    vmax = max(150.0, float(np.percentile(disp_cube, 99.7)))
+                    vmin = float(np.nanpercentile(disp_cube, 1.0))
+                    vmax = float(np.nanpercentile(disp_cube, 99.5))
+                    if not np.isfinite(vmin):
+                        vmin = 0.0
+                    if not np.isfinite(vmax) or vmax <= vmin + 1.0e-6:
+                        hi = float(np.nanmax(disp_cube))
+                        vmax = hi if (np.isfinite(hi) and hi > vmin + 1.0e-6) else (vmin + 1.0)
                     cmap_w = "magma"
                     cblab = "Detector [ADU]"
                 else:
@@ -1608,6 +1613,55 @@ def render_core_slots(out_dir, data, _want_plot):
             float(np.nanmax(t_wf)) if t_wf.size else phys_t,
             float(np.nanmax(t_sr)) if t_sr.size else phys_t,
         )
+        reg_segs_ts = (ts_m.get("regimes") or {}).get("science_segments") or []
+        if reg_segs_ts:
+            _reg_colors = ("#dbeafe", "#fef3c7", "#dcfce7", "#f3e8ff")
+            for _ax_i, _ax in enumerate(axest):
+                for _ri, _rseg in enumerate(reg_segs_ts):
+                    _rt0 = float(_rseg.get("t_start_s", 0.0))
+                    _rt1 = float(_rseg.get("t_end_s", xmax))
+                    _ax.axvspan(
+                        _rt0,
+                        _rt1,
+                        color=_reg_colors[_ri % len(_reg_colors)],
+                        alpha=0.22,
+                        zorder=0,
+                    )
+                    if _rt0 > 0.05:
+                        _ax.axvline(
+                            _rt0,
+                            color="#475569",
+                            ls="--",
+                            lw=1.0,
+                            alpha=0.65,
+                            zorder=2,
+                        )
+                    if _ax_i == 1:
+                        _rlbl = (
+                            f"{_rseg.get('id', f'R{_ri}')}: "
+                            f"{float(_rseg.get('seeing_arcsec', 0.8)):.2f}\", "
+                            f"{float(_rseg.get('wind_spd_scale', 1.0)):.2f}x, "
+                            f"{float(_rseg.get('wind_rot_deg', 0.0)):+.0f}°"
+                        )
+                        _ax.text(
+                            _rt0 + 0.02 * (_rt1 - _rt0),
+                            0.04,
+                            _rlbl,
+                            transform=_ax.get_xaxis_transform(),
+                            ha="left",
+                            va="bottom",
+                            fontsize=7.8,
+                            fontweight="bold",
+                            color="#1e293b",
+                            bbox=dict(
+                                boxstyle="round,pad=0.2",
+                                facecolor="white",
+                                edgecolor="#94a3b8",
+                                alpha=0.84,
+                                lw=0.7,
+                            ),
+                            zorder=7,
+                        )
         axest[3].set_xlim(0.0, max(xmax, 0.1))
         axest[3].set_xlabel("Physical Simulation Time t [s]", fontsize=10.5)
         figt.savefig(os.path.join(out_dir, "wf_strehl_timeseries_4x1.png"), dpi=180)
@@ -1681,6 +1735,44 @@ def render_core_slots(out_dir, data, _want_plot):
             ax01.set_ylim(_y01_lo, _y01_hi + 0.22 * max(_y01_hi - _y01_lo, 5.0))
             ax01.grid(True, alpha=0.28)
             ax01.legend(loc="upper right", fontsize=8.3, framealpha=0.92)
+
+            _reg_segs_p = ((data.get("timeseries_metrics") or {}).get("regimes") or {}).get(
+                "science_segments"
+            ) or []
+            if _reg_segs_p:
+                _reg_colors_p = ("#dbeafe", "#fef3c7", "#dcfce7", "#f3e8ff")
+                for _ax_idx, _ax_r in enumerate((ax00, ax01)):
+                    for _ri, _rseg in enumerate(_reg_segs_p):
+                        _rt0 = float(_rseg.get("t_start_s", 0.0))
+                        _rt1 = float(_rseg.get("t_end_s", float(np.nanmax(tp))))
+                        _ax_r.axvspan(
+                            _rt0,
+                            _rt1,
+                            color=_reg_colors_p[_ri % len(_reg_colors_p)],
+                            alpha=0.20,
+                            zorder=0,
+                        )
+                        if _rt0 > 0.05:
+                            _ax_r.axvline(_rt0, color="#475569", ls="--", lw=0.95, alpha=0.65)
+                        if _ax_idx == 0:
+                            _ax_r.text(
+                                _rt0 + 0.03 * (_rt1 - _rt0),
+                                0.04,
+                                str(_rseg.get("id", f"R{_ri}")),
+                                transform=_ax_r.get_xaxis_transform(),
+                                ha="left",
+                                va="bottom",
+                                fontsize=8.0,
+                                fontweight="bold",
+                                color="#1e293b",
+                                bbox=dict(
+                                    boxstyle="round,pad=0.18",
+                                    facecolor="white",
+                                    edgecolor="#94a3b8",
+                                    alpha=0.80,
+                                    lw=0.6,
+                                ),
+                            )
 
             # Panel (1,0): Telescope & bench vibration PSD
             ax10 = axp[1, 0]
@@ -1816,7 +1908,7 @@ def render_core_slots(out_dir, data, _want_plot):
         ax_sp.set_ylim(2.0e4, max(8.0e11, _y_peak_sp * 260.0))
         ax_sp.set_ylabel("Spectral Photon Rate [ph / s / µm]")
         _c_bench = chrom.get("bench") or {}
-        _mv_sp = float(sa_top.get("star_mV", _c_bench.get("star_mag", 6.0)))
+        _mv_sp = float(sa_top.get("star_mV", _c_bench.get("star_mag", 8.0)))
         _teff_sp = float(sa_top.get("star_teff_K", _c_bench.get("star_teff", 9600.0)))
         ax_sp.set_title(
             f"Propagated 32-Bin Stellar & Dichroic Beam Spectra "

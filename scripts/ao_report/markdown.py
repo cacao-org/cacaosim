@@ -470,7 +470,7 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
         f"- **Seeing**: `{seeing_md:.2f}\"` FWHM at `0.50 um` "
         f"(von Karman matched `r0 = {r0_md_m*100:.1f} cm`, `{l0_short_md}`, "
         f"`L0_eff = {l0_eff_md:.0f} m`) | "
-        f"**Star**: mV={sa.get('star_mV', 6):.1f}, mH={sa.get('star_mH', 6):.1f}",
+        f"**Star**: mV={sa.get('star_mV', 8):.1f}, mH={sa.get('star_mH', 8):.1f}",
     ]
     pert_md = (s.get("timeseries_metrics") or {}).get("perturbations")
     if isinstance(pert_md, dict) and pert_md:
@@ -494,6 +494,22 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             )
         if p_parts:
             lines.append(f"- **Realistic Perturbations**: {'; '.join(p_parts)}")
+    reg_md = (s.get("timeseries_metrics") or {}).get("regimes")
+    if isinstance(reg_md, dict) and reg_md.get("science_segments"):
+        _rsegs = reg_md["science_segments"]
+        _rdesc = ", ".join(
+            f"{sg.get('id', '?')} ({float(sg.get('seeing_arcsec', 0.8)):.2f}\", "
+            f"{float(sg.get('wind_spd_scale', 1.0)):.2f}x, "
+            f"{float(sg.get('wind_rot_deg', 0.0)):+.0f} deg)"
+            for sg in _rsegs
+            if isinstance(sg, dict)
+        )
+        lines.append(
+            f"- **Matched Atmospheric Regime Schedule** (`{reg_md.get('profile', 'standard')}`, "
+            f"C1 cosine ramp `{float(reg_md.get('ramp_s', 0.5)):.2f} s`, "
+            f"warmup `{float(reg_md.get('warmup_sec', 0.0)):.0f} s` -> "
+            f"science `{float(reg_md.get('science_sec', 0.0)):.0f} s`): {_rdesc}"
+        )
     adc_md = s.get("adc_dispersion")
     if isinstance(adc_md, dict) and adc_md.get("config"):
         _ac = adc_md["config"]
@@ -644,10 +660,24 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             + (f" (z={float(l['z_m'])/1000.0:.1f} km)" if l.get("z_m") is not None else "")
             for l in _wmov[:4]
         )
+        _wsw = wl_md.get("snapshot_window") if isinstance(wl_md.get("snapshot_window"), dict) else {}
+        _wtv = bool(wl_md.get("is_time_varying"))
+        _wctx = ""
+        if _wtv and _wsw:
+            _rid = str(_wsw.get("regime_id") or "")
+            _t0 = float(_wsw.get("t_start_s") or 0.0)
+            _t1 = float(_wsw.get("t_end_s") or 0.0)
+            _tavg = float(wl_md.get("tavg_s") or _wsw.get("tavg_s") or 0.0)
+            _wctx = f"end-of-run `{_rid}` rolling window `t={_t0:.1f}-{_t1:.1f} s` (`tavg={_tavg:.1f} s`), "
+            _evo = wl_md.get("evolution") if isinstance(wl_md.get("evolution"), dict) else {}
+            _tm = _evo.get("tracking_metrics") if isinstance(_evo.get("tracking_metrics"), dict) else {}
+            if _tm.get("bulk_dv_mean_mps") is not None:
+                _wctx += f"live tracking mean `|dv_bulk|={float(_tm['bulk_dv_mean_mps']):.2f} m/s`, "
         lines.append(
             f"- **Atmospheric Wind Layers Reconstruction (`milk-fpsexec-mlt-windlayers`)**: "
-            f"`{int(wl_md.get('n_moving_layers', len(_wmov)))}` moving layers detected "
-            f"(`{wl_md.get('atmturb_fresnel_label', '')}`, `D_pix={float(wl_md.get('diampix', 0.0)):.1f}`, "
+            f"`{int(wl_md.get('n_moving_layers', len(_wmov)))}` moving layers "
+            f"(`{int(wl_md.get('n_matched_gt', 0))}` matched realized truth; "
+            f"{_wctx}`{wl_md.get('atmturb_fresnel_label', '')}`, `D_pix={float(wl_md.get('diampix', 0.0)):.1f}`, "
             f"`bg={float(wl_md.get('bg_adu', 0.0)):.1f} ADU`): {_wtop or 'none'} — "
             f"see [Wind Layers Reconstruction](pyrwfs.html#wind-layers-reconstruction) "
             f"and [windlayers_summary.json](windlayers_summary.json)"
@@ -1186,9 +1216,9 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                     "weighted by modal `mPFmixfact`).",
                     "",
                     "| Loop Stage | Modes | Rate [Hz] | PSOL Lag [fr / ms] | `WFSfact` | "
-                    "Updates (`N_train`) | OL / ZOH / Pred RMS | Lag Var Red. | Off-Diag | "
-                    "Timeouts |",
-                    "| :--- | ---: | ---: | :---: | ---: | :---: | :---: | ---: | ---: | ---: |",
+                    "Updates (`N_train` / `N_eff`) | OL / ZOH / Pred RMS | In-Win / OOS Var Red. | "
+                    "Overfit | Regimes (`K`, `sw`) | Off-Diag | Timeouts |",
+                    "| :--- | ---: | ---: | :---: | ---: | :---: | :---: | :---: | ---: | :---: | ---: | ---: |",
                 ]
             )
             for st_lbl, st_k in (
@@ -1198,18 +1228,116 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 stp = pc_sec.get(st_k, {})
                 if not stp:
                     continue
+                _eff_s = float(stp.get("eff_samples", 0.0))
+                _ns_str = (
+                    f"`{stp.get('n_samples', 0)}` / `{_eff_s:.0f}`"
+                    if _eff_s > 0.0
+                    else f"`{stp.get('n_samples', 0)}`"
+                )
+                _vr_oos = float(stp.get("var_red_oos_pct", 0.0))
+                _ovr = float(stp.get("overfit_ratio", 0.0))
+                _vr_str = (
+                    f"**`{stp.get('var_red_pct', 0):.1f}%`** / **`{_vr_oos:.1f}%`**"
+                    if float(stp.get("rms_pred_oos", 0.0)) > 0.0
+                    else f"**`{stp.get('var_red_pct', 0):.1f}%`**"
+                )
+                _ovr_str = f"`{_ovr:.3f}`" if _ovr > 0.0 else "`-`"
+                _rk = int(stp.get("regime_k", 0))
+                _rck = int(stp.get("regime_cur_k", -1))
+                _sw = int(stp.get("wl_switches", 0))
+                _reg_str = (
+                    f"`K={_rk}` (`@{_rck}`, `sw={_sw}`)"
+                    if _rk > 0
+                    else f"`off` (`sw={_sw}`)"
+                )
                 lines.append(
                     f"| {st_lbl} | `{stp.get('n_modes', 0)}` | "
                     f"`{stp.get('loop_rate_hz', 0):.0f}` | "
                     f"`{stp.get('pflatency_fr', 0):.2f}` / "
                     f"`{stp.get('pflatency_ms', 0):.2f}` | "
                     f"`{stp.get('wfsfact', 1.0):.3f}` | "
-                    f"`{stp.get('n_updates', 0)}` (`{stp.get('n_samples', 0)}`) | "
+                    f"`{stp.get('n_updates', 0)}` ({_ns_str}) | "
                     f"`{stp.get('rms_ol', 0):.4f}` / `{stp.get('rms_zoh', 0):.4f}` / "
                     f"**`{stp.get('rms_pred', 0):.4f}`** | "
-                    f"**`{stp.get('var_red_pct', 0):.1f}%`** | "
+                    f"{_vr_str} | {_ovr_str} | {_reg_str} | "
                     f"`{stp.get('offdiag_frac', 0)*100:.1f}%` | "
                     f"`{stp.get('timeout_cnt', 0)}` |"
+                )
+            _hl1 = int(pc_sec.get("pf_gram_halflife", 0) or 0)
+            _hl2 = int(pc_sec.get("pf_gram_halflife2", 0) or 0)
+            _kmax = int(pc_sec.get("pf_regime_kmax", 0) or 0)
+            if _hl1 > 0 or _kmax > 0:
+                lines.append("")
+                lines.append(
+                    f"- **Extended Memory & Regime Library (`EOF/MEM` + `EOF/REG`)**: "
+                    f"`gram_halflife = {_hl1}` fr (Stg1) / `{_hl2}` fr (Stg2), "
+                    f"`regime_kmax = {_kmax}`, `kappa = {float(pc_sec.get('pf_regime_kappa', 0.03)):.3g}`, "
+                    f"`bw = {float(pc_sec.get('pf_regime_bw', 2.5)):.2g}`, "
+                    f"`rlim = {float(pc_sec.get('pf_regime_rlim', 3.0)):.2g}`, "
+                    f"`zoh_ridge = {pc_sec.get('pf_zoh_ridge', 'ON')}` / `{pc_sec.get('pf_zoh_ridge2', 'OFF')}`."
+                )
+            _reg_tbl = (s.get("timeseries_metrics") or {}).get("regimes")
+            if isinstance(_reg_tbl, dict) and _reg_tbl.get("science_segments"):
+                lines.extend(
+                    [
+                        "",
+                        "### Per-Regime Closed-Loop Performance & Post-Switch Recovery",
+                        "",
+                        "| Regime | Window [s] | Conditions (Seeing / Wind) | "
+                        "Stg1 WFE [nm] (2s Trans / Steady) | Final WFE [nm] (2s Trans / Steady) | "
+                        "Vis Strehl (2s Trans) | H-Band Strehl (2s Trans) |",
+                        "| :--- | :---: | :--- | :---: | :---: | :---: | :---: |",
+                    ]
+                )
+                def _fmt_nm(v):
+                    return f"{float(v):.1f}" if v is not None else "-"
+
+                def _fmt_sr(v):
+                    return f"{float(v)*100:.1f}%" if v is not None else "-"
+
+                for _sg in _reg_tbl["science_segments"]:
+                    if not isinstance(_sg, dict):
+                        continue
+                    _win = f"`{float(_sg.get('t_start_s', 0)):.1f}..{float(_sg.get('t_end_s', 0)):.1f}`"
+                    _cond = (
+                        f"{float(_sg.get('seeing_arcsec', 0.8)):.2f}\", "
+                        f"{float(_sg.get('wind_spd_scale', 1.0)):.2f}x, "
+                        f"{float(_sg.get('wind_rot_deg', 0.0)):+.0f} deg"
+                    )
+                    _s1_str = (
+                        f"**`{_fmt_nm(_sg.get('wfe_stg1_rms_nm'))}`** "
+                        f"(`{_fmt_nm(_sg.get('trans_2s_stg1_rms_nm'))}` / "
+                        f"`{_fmt_nm(_sg.get('steady_stg1_rms_nm'))}`)"
+                    )
+                    _fn_str = (
+                        f"**`{_fmt_nm(_sg.get('wfe_final_rms_nm'))}`** "
+                        f"(`{_fmt_nm(_sg.get('trans_2s_final_rms_nm'))}` / "
+                        f"`{_fmt_nm(_sg.get('steady_final_rms_nm'))}`)"
+                    )
+                    _vs_str = (
+                        f"**`{_fmt_sr(_sg.get('vis_final_sr_mean'))}`** "
+                        f"(`{_fmt_sr(_sg.get('trans_2s_vis_final_sr'))}`)"
+                    )
+                    _ns_str = (
+                        f"**`{_fmt_sr(_sg.get('nir_final_sr_mean'))}`** "
+                        f"(`{_fmt_sr(_sg.get('trans_2s_nir_final_sr'))}`)"
+                    )
+                    lines.append(
+                        f"| **{_sg.get('id', '?')}** ({_sg.get('label', '')}) | {_win} | "
+                        f"{_cond} | {_s1_str} | {_fn_str} | {_vs_str} | {_ns_str} |"
+                    )
+            eof_reg_fig_p = os.path.join(out_dir, "eof_mem_reg_summary_3x2.png")
+            if os.path.isfile(eof_reg_fig_p):
+                lines.extend(
+                    [
+                        "",
+                        "- **EOF/MEM & EOF/REG Multi-Regime Diagnostics**: See dedicated "
+                        "[EOF Predictor](eof.html) sub-page and raw telemetry summary "
+                        "[eof_regime_summary.json](eof_regime_summary.json).",
+                        "",
+                        "![EOF/MEM & EOF/REG Multi-Regime Cluster Library, Retrieval Proportions, "
+                        "Effective Memory & OOS Gain (3x2)](eof_mem_reg_summary_3x2.png)",
+                    ]
                 )
             pc_fig_p = os.path.join(out_dir, "predictive_control_summary_2x2.png")
             if os.path.isfile(pc_fig_p):
