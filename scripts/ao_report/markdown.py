@@ -320,6 +320,7 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
         url = def_url
         branch = def_branch
         sha = ""
+        dirty = None
         if rdir:
             raw_url = _git_query(rdir, "remote", "get-url", "origin")
             if raw_url:
@@ -332,6 +333,11 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
             if br and br != "HEAD":
                 branch = br
             sha = _git_query(rdir, "rev-parse", "HEAD")
+            if sha:
+                # True when the run used tracked files that differ from the recorded commit
+                dirty = bool(
+                    _git_query(rdir, "status", "--porcelain", "--untracked-files=no")
+                )
         repos_out.append(
             {
                 "name": name,
@@ -339,6 +345,7 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
                 "branch": branch,
                 "commit": sha,
                 "short_commit": sha[:7] if sha else "",
+                "dirty": dirty,
                 "role": role,
             }
         )
@@ -1981,6 +1988,8 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             sha_cell = (
                 f"[`{rshort}`]({rurl}/commit/{rsha})" if rsha and rshort else "`HEAD`"
             )
+            if r.get("dirty"):
+                sha_cell += " (dirty)"
             lines.append(
                 f"| [{rname}]({rurl}) | `{rbr}` | {sha_cell} | {r['role']} |"
             )
