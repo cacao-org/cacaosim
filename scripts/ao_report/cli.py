@@ -38,6 +38,7 @@ from ao_report.tlm_loaders import (
     load_modalwhite_metrics,
     load_petal_ctrl_metrics,
     load_pyrwfs_telemetry_metrics,
+    load_pywfsfft_metrics,
     load_windlayers_metrics,
 )
 
@@ -444,6 +445,7 @@ def main():
     )
     petal_ctrl_info = load_petal_ctrl_metrics(out_dir, tmp_npys)
     modalwhite_info = load_modalwhite_metrics(out_dir)
+    pywfsfft_info = load_pywfsfft_metrics(out_dir)
     coro_metrics = analyze_coronagraph_and_lowfs(
         out_dir,
         chrom_info,
@@ -602,6 +604,8 @@ def main():
         summary["petal_ctrl"] = petal_ctrl_info
     if modalwhite_info is not None:
         summary["modalwhite"] = modalwhite_info
+    if pywfsfft_info is not None:
+        summary["pywfsfft"] = pywfsfft_info
 
     if chrom_info is not None:
         summary["chromaticity"] = chrom_info
@@ -885,6 +889,22 @@ def main():
             f"DM06 RMS={float(petal_ctrl_info.get('dm06_rms_um', 0.0)):.3f} um | "
             f"Final evSN={float(_pe.get('ev_sn', 0.0)):+.3f}, sgS={float(_pe.get('sg_s', 0.0)):+.3f}"
         )
+
+    if pywfsfft_info is not None and pywfsfft_info.get("enabled"):
+        print("\n[Nonlinear Fourier PyWFS Reconstructor (Cal-FFT-GN, pywfsfft)]")
+        for _sk, _tag in (("stage1", "Stage 1 (AO3k)"), ("stage2", "Stage 2 (SCExAO)")):
+            _fs = pywfsfft_info.get(_sk)
+            if isinstance(_fs, dict) and int(_fs.get("nframes", 0)) > 0:
+                print(
+                    f"  {_tag:<18s}: hs={pywfsfft_info.get('fft_hotstart')} | "
+                    f"chi2_pred={float(_fs.get('chi2_pred', 0.0)):.2f}, "
+                    f"chi2={float(_fs.get('chi2', 0.0)):.2f}, "
+                    f"cohSR={float(_fs.get('coh_sr', 1.0)):.3f}, "
+                    f"rms={float(_fs.get('rms_rad', 0.0)):.3f} rad, "
+                    f"cold={int(_fs.get('sci_cold_frames', 0))}/{int(_fs.get('sci_frames', 0))} "
+                    f"({float(_fs.get('sci_cold_pct', 0.0)):.1f}%), "
+                    f"dt={float(_fs.get('dt_us', 0.0)):.0f} us"
+                )
 
     if modalwhite_info is not None and modalwhite_info.get("stages"):
         print("\n[Closed-Loop Modal Whiteness Audit (modalwhite)]")

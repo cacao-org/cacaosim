@@ -391,6 +391,25 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
         if int(c2d_rep.get("whiten_order", 4)) != 4:
             c2d_flags += f" --sysid-whiten-order {int(c2d_rep['whiten_order'])}"
 
+    fft_flags = ""
+    fft_rep = summary.get("pywfsfft")
+    if isinstance(fft_rep, dict) and fft_rep.get("enabled"):
+        w1r = str(fft_rep.get("wfs1_recon", "mvm"))
+        w2r = str(fft_rep.get("wfs2_recon", "mvm"))
+        if w1r == "fft" and w2r == "fft":
+            fft_flags = " --wfs-recon fft"
+        else:
+            if w1r == "fft":
+                fft_flags += " --wfs1-recon fft"
+            if w2r == "fft":
+                fft_flags += " --wfs2-recon fft"
+        fft_flags += (
+            f" --fft-hotstart {int(fft_rep.get('fft_hotstart', 0))}"
+            f" --fft-lap1 {float(fft_rep.get('fft_lap1', 2.2)):g}"
+            f" --fft-lap2 {float(fft_rep.get('fft_lap2', 2.2)):g}"
+            f" --fft-alpha-ema {float(fft_rep.get('fft_alpha_ema', 0.04)):g}"
+        )
+
     out_base = os.path.basename(os.path.abspath(out_dir))
     out_flag = f" --outdir _work/{out_base}" if out_base != "ao3k_scexao" else ""
 
@@ -408,7 +427,7 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
         f" --mgain-floor {l1.get('mgain_floor', 0.10):.2f}"
         f" --mgain-tt {l1.get('mgain_tt_factor', 1.0):.2f}"
         f" --svdlim1 {svd1}"
-        f" --svdlim2 {svd2}{l3_flags}{pf_flags}{c2d_flags}"
+        f" --svdlim2 {svd2}{l3_flags}{pf_flags}{c2d_flags}{fft_flags}"
         f" --save-rm _work/ao3k_scexao_rm{out_flag}{tlm_flag}"
     )
 
@@ -640,6 +659,28 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             f"`diag(Mdb)` = `{float(c2d_md.get('mdb_diag_med', 0)):.3f}`, "
             f"virtual `A` held-out `R^2` = `{float(c2d_md.get('r2_a_raw_med', 0)):.3f}`)"
         )
+    fft_md = s.get("pywfsfft")
+    if isinstance(fft_md, dict) and fft_md.get("enabled"):
+        _hs_names = {0: "Cold TURBO", 1: "PSOL-DM RTI", 2: "EOF-Guided RTI"}
+        _hs_lbl = _hs_names.get(int(fft_md.get("fft_hotstart", 0)), str(fft_md.get("fft_hotstart")))
+        _f_parts = []
+        for _sk, _tag in (("stage1", "Stg1"), ("stage2", "Stg2")):
+            _fs = fft_md.get(_sk)
+            if isinstance(_fs, dict) and int(_fs.get("nframes", 0)) > 0:
+                _f_parts.append(
+                    f"{_tag}: `chi2={float(_fs.get('chi2', 0.0)):.2f}`, "
+                    f"`cohSR={float(_fs.get('coh_sr', 1.0)):.3f}`, "
+                    f"`cold={float(_fs.get('sci_cold_pct', 0.0)):.1f}%`, "
+                    f"`dt={float(_fs.get('dt_us', 0.0)):.0f} us`"
+                )
+        if _f_parts:
+            lines.append(
+                f"- **Nonlinear Fourier PyWFS Reconstructor (`Cal-FFT-GN`, `cacao-fpsexec-pywfsfft`)**: "
+                f"{_hs_lbl} (`{int(fft_md.get('fft_threads', 6))}` AVX-512 threads, "
+                f"`lam_lap={fft_md.get('fft_lap1')}/{fft_md.get('fft_lap2')}`, "
+                f"joint coherent+incoherent halo `alpha_ema={fft_md.get('fft_alpha_ema', 0.04)}`): "
+                f"{' | '.join(_f_parts)} ([pywfsfft_stats.json](pywfsfft_stats.json))"
+            )
     pyr_md = s.get("pyrwfs_telemetry")
     if isinstance(pyr_md, dict) and pyr_md.get("stages"):
         p_parts = []
@@ -1425,6 +1466,53 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                         "Modal Residual Summary (2x2)](predictive_control_summary_2x2.png)",
                     ]
                 )
+
+    fft_sec = s.get("pywfsfft")
+    if isinstance(fft_sec, dict) and fft_sec.get("enabled"):
+        _hs_map = {
+            0: "Cold TURBO (2x2 coarse -> fine)",
+            1: "PSOL-DM Hot-Start RTI + chi2 rescue",
+            2: "EOF-Guided Hot-Start RTI + chi2 rescue",
+        }
+        _hs_desc = _hs_map.get(int(fft_sec.get("fft_hotstart", 0)), str(fft_sec.get("fft_hotstart")))
+        lines.extend(
+            [
+                "",
+                "## Nonlinear Fourier PyWFS Reconstructor (`Cal-FFT-GN`, `cacao-fpsexec-pywfsfft`)",
+                "",
+                f"- **Algorithm**: Allocation-free C11 + AVX-512 2D-FFT Gauss-Newton phase retrieval "
+                f"replacing the linear modal MVM (`wfs2cmodeval-{{1,2}}`) with exact Poisson+RON Fisher "
+                f"weighting, spider-bridged symmetric 2D Laplacian regularization, and a closed-form "
+                f"joint coherent + incoherent super-Nyquist halo model (`I_hat = flux * [(1-alpha)*I_coh(phi) + alpha*I_inc]`, "
+                f"causal EMA `alpha_ema = {float(fft_sec.get('fft_alpha_ema', 0.04)):.2f}`).",
+                f"- **Execution Mode**: **{_hs_desc}** (`{int(fft_sec.get('fft_threads', 6))}` worker threads/stage, "
+                f"`lam_lap = {fft_sec.get('fft_lap1')} / {fft_sec.get('fft_lap2')}`, "
+                f"`lam_l2 = {fft_sec.get('fft_l2')}`, `RTI = {fft_sec.get('fft_ngn_rti')}x{fft_sec.get('fft_ncg_rti')}`, "
+                f"`chi2_thr = {fft_sec.get('fft_chi2_thr')}`, `eof_beta = {fft_sec.get('fft_eof_beta')}`)",
+                "",
+                "| Loop Stage | Grid (`N_f / N_c`) | Calib `flat_corr` | `chi2_pred` / `chi2` | Halo `coh_sr (1-a)` | Phase RMS [rad] | Cold Rescue (`%`) | Mean `dt` [us] |",
+                "| :--- | :---: | ---: | :---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for _flbl, _fk in (("Stage 1 (`AO3k`, J-band 1.22 um)", "stage1"), ("Stage 2 (`SCExAO`, Vis 0.75 um)", "stage2")):
+            _fs = fft_sec.get(_fk)
+            if not isinstance(_fs, dict) or int(_fs.get("nframes", 0)) <= 0:
+                continue
+            _fc = _fs.get("calib") or {}
+            _grid = (
+                f"`{int(_fc.get('n_fft_f', 0))}` / `{int(_fc.get('n_fft_c', 0))}`"
+                if _fc.get("n_fft_f")
+                else "—"
+            )
+            _fcorr = f"`{float(_fc['corr_flat_f']):.5f}`" if "corr_flat_f" in _fc else "—"
+            lines.append(
+                f"| {_flbl} | {_grid} | {_fcorr} | "
+                f"`{float(_fs.get('chi2_pred', 0.0)):.2f}` / **`{float(_fs.get('chi2', 0.0)):.2f}`** | "
+                f"**`{float(_fs.get('coh_sr', 1.0)):.3f}`** | "
+                f"`{float(_fs.get('rms_rad', 0.0)):.3f}` | "
+                f"`{int(_fs.get('sci_cold_frames', 0))}/{int(_fs.get('sci_frames', 0))}` (`{float(_fs.get('sci_cold_pct', 0.0)):.1f}%`) | "
+                f"**`{float(_fs.get('dt_us', 0.0)):.0f}`** |"
+            )
 
     mw_sec = s.get("modalwhite")
     if isinstance(mw_sec, dict) and mw_sec.get("stages"):

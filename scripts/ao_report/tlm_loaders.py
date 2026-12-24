@@ -2048,6 +2048,33 @@ def load_modalwhite_metrics(out_dir):
     return None
 
 
+def load_pywfsfft_metrics(out_dir):
+    """Load nonlinear 2D-FFT Gauss-Newton PyWFS reconstructor metrics (pywfsfft_stats.json)."""
+    p_stats = os.path.join(out_dir, "pywfsfft_stats.json")
+    if not os.path.isfile(p_stats):
+        return None
+    try:
+        with open(p_stats, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return None
+        w1 = str(data.get("wfs1_recon", "mvm")).lower()
+        w2 = str(data.get("wfs2_recon", "mvm")).lower()
+        if w1 != "fft" and w2 != "fft":
+            return None
+        for sk, idx in (("stage1", 1), ("stage2", 2)):
+            cal_p = os.path.join(out_dir, f"pywfsfft_cal_stg{idx}.json")
+            if os.path.isfile(cal_p):
+                with open(cal_p, "r", encoding="utf-8") as cfh:
+                    cmeta = json.load(cfh)
+                if isinstance(cmeta, dict) and isinstance(data.get(sk), dict):
+                    data[sk]["calib"] = cmeta
+        data["enabled"] = True
+        return data
+    except Exception:
+        return None
+
+
 
 def _parse_bench_dm_cfgs(out_dir):
     """Parse [dm.*] geometry (nact_x, nact_y, dm_diam, if_coupling) from the .bench file."""
