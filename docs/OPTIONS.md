@@ -3,7 +3,7 @@
 > **Auto-generated from `cacaosim_bench_schema.c` and runtime `MILK_RUNNABLE` introspection.**
 > Regenerate at any time with: `cacaosim-bench options --format markdown --output docs/OPTIONS.md`
 
-Summary: **165** `.bench` option definitions · **12** FPS compute units (**371** FPS parameters) · **61** CLI flags.
+Summary: **262** `.bench` option definitions · **14** FPS compute units (**504** FPS parameters) · **61** CLI flags.
 
 ## 1. Declarative `.bench` Configuration Options
 
@@ -28,14 +28,34 @@ Summary: **165** `.bench` option definitions · **12** FPS compute units (**371*
 | `oversample` | — | `uint` | `1` | x | `fused+modular` | Advanced | Internal temporal oversampling factor K (dt_internal = 1 / (K * master_hz)) |
 | `atm_interp` | — | `bool` | `1` | — | `fused-only` | Advanced | Linearly interpolate dual atmospheric screens across oversampled substeps Values: `0\|1` |
 | `telemetry_stride` | — | `uint` | `0` | ticks | `fused-only` | Advanced | Decimation stride for optional diagnostic beam exports (0 = every tick) |
-| `in_wf` | — | `string` | `outarraypha` | shm | `fused+modular` | Basic | Input 2D atmospheric turbulence phase/OPD SHM stream |
-| `in_amp` | — | `string` | `""` | shm | `fused+modular` | Basic | Optional 2D atmospheric scintillation amplitude SHM stream |
+| `in_wf` | — | `string` | `outarraypha` | shm | `fused+modular` | Basic | Input 2D/3D atmospheric turbulence phase/OPD SHM stream |
+| `in_amp` | — | `string` | `""` | shm | `fused+modular` | Basic | Optional 2D/3D atmospheric scintillation amplitude SHM stream |
 | `in_pup` | — | `string` | `csim_pup` | shm | `fused+modular` | Basic | Input entrance pupil amplitude SHM stream (or FITS path) |
 | `in_ncpa` | — | `string` | `""` | shm | `fused+modular` | Basic | Optional common-path static NCPA OPD [um] SHM stream |
 | `out_beam` | `source_beam` | `string` | `b_pup` | beam | `fused+modular` | Basic | Root optical beam name emitted from entrance pupil |
 | `wf_unit` | — | `enum` | `rad` | — | `fused+modular` | Basic | Physical unit of in_wf stream: 'um' (OPD microns) or 'rad' (phase at ref_lambda) Values: `um\|rad` |
 | `ref_lambda` | — | `float` | `0.50` | um | `fused+modular` | Basic | Reference wavelength when wf_unit == 'rad' |
 | `turb_gain` | — | `float` | `1.0` | x | `fused+modular` | Basic | Dimensionless multiplier scaling input atmospheric OPD |
+| `vib_enable` | — | `bool` | `0` | — | `fused+modular` | Advanced | Enable stochastic telescope & optical-bench vibrations (14.5..138 Hz) Values: `0\|1` |
+| `vib_rms_nm` | — | `float` | `45.0` | nm | `fused+modular` | Advanced | Total telescope & bench vibration OPD RMS [nm] |
+| `vib_seed` | — | `uint` | `101` | — | `fused+modular` | Advanced | Deterministic PRNG seed for vibration oscillators |
+| `petal_enable` | — | `bool` | `0` | — | `fused+modular` | Advanced | Enable thermally induced slow-varying pupil petaling / Low-Wind Effect Values: `0\|1` |
+| `petal_rms_nm` | — | `float` | `1000.0` | nm | `fused+modular` | Advanced | Total thermal petaling (LWE) OPD RMS [nm] |
+| `petal_tau_s` | — | `float` | `3.0` | s | `fused+modular` | Advanced | Thermal petaling correlation timescale [s] |
+| `petal_seed` | — | `uint` | `202` | — | `fused+modular` | Advanced | Deterministic PRNG seed for thermal petaling |
+| `atm_disp_enable` | — | `bool` | `1` | — | `fused+modular` | Basic | Enable refractive atmospheric dispersion (Maunakea Ciddor/Filippenko) Values: `0\|1` |
+| `zenith_deg` | `zenith_angle_deg` | `float` | `0.0` | deg | `fused+modular` | Basic | Target telescope zenith angle [deg] driving atmospheric dispersion and shear |
+| `disp_pa_deg` | `parallactic_angle_deg` | `float` | `0.0` | deg | `fused+modular` | Basic | Zenith dispersion azimuth on pupil [deg] (0 = +X, 90 = +Y) |
+| `imr_mode` | — | `enum` | `pupil_track` | — | `fused-only` | Advanced | Image rotator tracking mode: pupil_track (ADI) or field_track (rotates disp_pa) Values: `pupil_track\|field_track` |
+| `parallactic_rate_dps` | — | `float` | `0.0` | deg/s | `fused-only` | Advanced | Parallactic angle slew rate [deg/s] in field_track IMR mode |
+| `site_alt_m` | — | `float` | `4205.0` | m | `fused+modular` | Advanced | Observatory site elevation [m] (Maunakea Subaru = 4205.0) |
+| `atm_pressure_hpa` | — | `float` | `615.0` | hPa | `fused+modular` | Advanced | Ambient atmospheric pressure [hPa] (Maunakea nominal = 615) |
+| `atm_temp_c` | — | `float` | `2.0` | C | `fused+modular` | Advanced | Ambient air temperature [deg C] (Maunakea nominal = 2) |
+| `atm_rh_pct` | — | `float` | `20.0` | % | `fused+modular` | Advanced | Ambient relative humidity [%] (Maunakea nominal = 20) |
+| `atm_disp_ref_um` | — | `float` | `1.65` | um | `fused+modular` | Advanced | Zero-shift reference pointing wavelength for atmospheric dispersion [um] |
+| `chrom_turb` | — | `bool` | `0` | — | `fused+modular` | Advanced | Enable multi-wavelength chromatic atmospheric turbulence shear (Bouguer ray shift) Values: `0\|1` |
+| `chrom_lambdas` | — | `string` | `0.65,0.75,1.22,1.65,1.85` | um | `fused+modular` | Advanced | CSV anchor wavelengths [um] for multi-wavelength chromatic phase/amplitude cube |
+| `atmturb_fresnel` | — | `enum` | `2` | — | `fused+modular` | Advanced | Atmospheric diffraction propagation mode (0=geometric, 1=split-step, 2=Fourier Rytov) Values: `0\|1\|2` |
 | `backend` | — | `enum` | `auto` | — | `fused+modular` | Basic | Compute execution engine selection Values: `auto\|cpu\|cuda` |
 
 ### Common Node Keys — Shared Optical Wiring & 2D Registration
@@ -43,7 +63,7 @@ Summary: **165** `.bench` option definitions · **12** FPS compute units (**371*
 | Key | Aliases | Type | Default | Unit | Mode | Tier | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `in` | `in_beam` | `string` | `(required)` | beam | `fused+modular` | Basic | Upstream optical beam name consumed by this optical element |
-| `out` | `out_beam` | `string` | `(required)` | beam | `fused+modular` | Basic | Primary downstream optical beam produced by inline elements (DM, TTM, WFE, Coro) |
+| `out` | `out_beam` | `string` | `(required)` | beam | `fused+modular` | Basic | Primary downstream optical beam produced by inline elements (DM, TTM, ADC, WFE, Coro) |
 | `shift_x` | — | `float` | `0.0` | px | `fused+modular` | Basic | Lateral X pupil misregistration in wavefront pixels (coro: fused-only) |
 | `shift_y` | — | `float` | `0.0` | px | `fused+modular` | Basic | Lateral Y pupil misregistration in wavefront pixels (coro: fused-only) |
 | `rot_deg` | — | `float` | `0.0` | deg | `fused+modular` | Basic | In-plane pupil clocking rotation angle (coro: fused-only) |
@@ -66,13 +86,79 @@ Summary: **165** `.bench` option definitions · **12** FPS compute units (**371*
 | `max_stroke` | — | `float` | `5.0` | um | `fused+modular` | Basic | Symmetric mechanical actuator stroke clip [+/- um] |
 | `dac_bits` | — | `int` | `16` | bits | `fused+modular` | Basic | Drive electronics DAC quantization bits (0 = ideal float) |
 | `nonlin_quad` | — | `float` | `0.0` | — | `fused+modular` | Basic | Quadratic electrostrictive/piezo actuator nonlinearity |
-| `dyn_mode` | — | `enum` | `rc` | — | `fused+modular` | Basic | Discrete ZOH servo model: instant (0), 1st-order RC lag (1), or 2nd-order oscillator (2) Values: `instant\|rc\|osc` |
+| `dyn_mode` | — | `enum` | `rc` | — | `fused+modular` | Basic | DM temporal model: instant(0), RC(1), 2nd-order osc(2), or coupled 2D plate PDE(3) Values: `instant\|rc\|osc\|plate` |
 | `tau_us` | `tau_sec` | `float` | `120.0` | us | `fused+modular` | Basic | 1st-order RC settling time constant [us] (alias 'tau_sec' takes SI seconds) |
-| `f0_hz` | — | `float` | `2500.0` | Hz | `fused+modular` | Basic | 2nd-order damped oscillator natural resonance frequency |
+| `f0_hz` | — | `float` | `2500.0` | Hz | `fused+modular` | Basic | Natural resonance frequency [Hz] (mode 2 osc & mode 3 plate) |
 | `zeta` | — | `float` | `0.70` | — | `fused+modular` | Basic | 2nd-order oscillator damping ratio (0.7 = critically damped) |
+| `act_pitch_mm` | — | `float` | `1.5` | mm | `fused+modular` | Advanced | Physical actuator spacing [mm] for coupled 2D plate PDE (dyn_mode=plate) |
+| `wave_c` | — | `float` | `14.0` | m/s | `fused+modular` | Advanced | Facesheet membrane wave speed c_m [m/s] (dyn_mode=plate) |
+| `bend_beta` | — | `float` | `0.0085` | m2/s | `fused+modular` | Advanced | Flexural plate dispersion coeff beta=sqrt(D/rho*h) [m^2/s] (dyn_mode=plate) |
+| `damp_g0` | — | `float` | `195.0` | 1/s | `fused+modular` | Advanced | Viscous modal decay rate gamma_0 [1/s] (dyn_mode=plate) |
+| `damp_g2` | — | `float` | `1.5` | — | `fused+modular` | Advanced | Kelvin-Voigt Laplacian high-k damping [pitch^2/s] (dyn_mode=plate) |
+| `plate_drive` | — | `enum` | `force` | — | `fused+modular` | Advanced | Plate drive coupling: voice-coil force (force/1) or displacement-calibrated (disp/0) Values: `disp\|force` |
+| `rim_bc` | — | `enum` | `free` | — | `fused+modular` | Advanced | Circular rim boundary condition: free Neumann (1) or clamped Dirichlet (0) Values: `clamped\|free` |
 | `delay_frames` | — | `float` | `1.0` | fr | `fused+modular` | Basic | Fractional master-clock latency [frames] (active when delay_us == 0) |
 | `delay_us` | `delay_sec` | `float` | `0.0` | us | `fused+modular` | Advanced | Physical command transport delay [us] overriding delay_frames ('delay_sec' takes seconds) |
 | `zoh_mean` | — | `bool` | `1` | — | `fused-only` | Advanced | Integrate sub-tick ZOH exposure average across actuator transition (1 = ON) Values: `0\|1` |
+
+### `[adc.<id>]` — Atmospheric Dispersion Compensator (Subaru AO188)
+
+| Key | Aliases | Type | Default | Unit | Mode | Tier | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `preset` | — | `enum` | `ao188` | — | `fused+modular` | Basic | ADC optical model: AO188 measured (Table 11), nominal (Table 10), Zemax S-LAH60/S-BAH27, or custom Snell doublet Values: `ao188\|ao188_nominal\|snell_doublet\|ao188_zemax` |
+| `mode` | — | `enum` | `lut` | — | `fused+modular` | Basic | ADC control mode: retracted, manual angles, LUT tracking, SHM, or LUT+SHM trim Values: `retracted\|manual\|lut\|shm\|lut_plus_shm` |
+| `opt_band` | — | `enum` | `whole` | — | `fused+modular` | Basic | LUT optimization passband (Egner Table 11 whole 0.50-2.50 um or single band) Values: `whole\|H\|J\|z\|Kp\|K\|vis\|custom` |
+| `opt_lam1_um` | — | `float` | `1.50` | um | `fused+modular` | Advanced | Custom LUT optimization band lower bound [um] |
+| `opt_lam2_um` | — | `float` | `1.78` | um | `fused+modular` | Advanced | Custom LUT optimization band upper bound [um] |
+| `angle1_deg` | — | `float` | `-90.0` | deg | `fused+modular` | Basic | Manual prism #1 rotation angle [deg] (zero disp = -90) |
+| `angle2_deg` | — | `float` | `90.0` | deg | `fused+modular` | Basic | Manual prism #2 rotation angle [deg] (zero disp = +90) |
+| `manual_use_psi` | — | `bool` | `0` | — | `fused+modular` | Advanced | In manual mode, command Egner angle psi instead of a1/a2 Values: `0\|1` |
+| `manual_psi_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Manual Egner prism dispersion angle psi [deg] |
+| `glass1` | — | `string` | `S-FPL51` | — | `fused+modular` | Advanced | Custom Snell doublet glass #1 (OpticsMaterials name) |
+| `glass2` | — | `string` | `S-NBH5` | — | `fused+modular` | Advanced | Custom Snell doublet glass #2 (OpticsMaterials name) |
+| `alpha1_deg` | — | `float` | `-1.526` | deg | `fused+modular` | Advanced | Custom Snell doublet wedge #1 apex angle [deg] |
+| `alpha2_deg` | — | `float` | `1.085` | deg | `fused+modular` | Advanced | Custom Snell doublet wedge #2 apex angle [deg] |
+| `alpha_mid_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Cemented internal interface tilt [deg] for 3-surface doublet ADC (AO188 Zemax: 4.729) |
+| `beam_mag` | — | `float` | `88.333` | x | `fused+modular` | Advanced | Pupil magnification D_tel / D_beam_adc (AO188 = 88.333) |
+| `lut_scale_err` | — | `float` | `0.0` | — | `fused+modular` | Basic | Fractional LUT dispersion scaling error (e.g. 0.10 = +10%) |
+| `lut_pa_err_deg` | — | `float` | `0.0` | deg | `fused+modular` | Basic | Static LUT parallactic-angle offset error [deg] |
+| `lut_p_err_hpa` | — | `float` | `0.0` | hPa | `fused+modular` | Advanced | LUT atmospheric pressure sensor bias [hPa] |
+| `lut_t_err_c` | — | `float` | `0.0` | C | `fused+modular` | Advanced | LUT atmospheric temperature sensor bias [deg C] |
+| `lut_use_nominal` | — | `bool` | `0` | — | `fused+modular` | Advanced | Drive measured AO188 prisms with Table 10 nominal LUT (models LUT mismatch) Values: `0\|1` |
+| `ideal_mech` | — | `bool` | `1` | — | `fused+modular` | Basic | 1 = ideal instantaneous prism stages; 0 = Egner Table 29 step/slew/backlash Values: `0\|1` |
+| `enc_step_deg` | — | `float` | `0.087` | deg | `fused+modular` | Advanced | Prism rotation step quantization [deg] (Table 29: 0.087) |
+| `max_slew_dps` | — | `float` | `3.750` | deg/s | `fused+modular` | Advanced | Maximum prism rotation slew rate [deg/s] |
+| `backlash_deg` | — | `float` | `0.200` | deg | `fused+modular` | Advanced | Mechanical gear backlash hysteresis [deg] (Table 29) |
+| `prism_offset_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Static relative rotational offset error between prism #1 and #2 [deg] |
+| `unit_rot_err_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Static complete-ADC unit clocking error [deg] |
+| `tput_enable` | — | `bool` | `1` | — | `fused+modular` | Basic | Apply AR-coated doublet spectral throughput when deployed Values: `0\|1` |
+| `tput_base` | — | `float` | `0.96` | — | `fused+modular` | Basic | Mid-band optical transmission of deployed ADC prisms |
+| `in_cmd` | — | `string` | `""` | shm | `fused+modular` | Basic | Optional [2x1] float32 SHM prism command/trim stream (empty = none) |
+| `out_state` | — | `string` | `""` | shm | `fused+modular` | Basic | Optional [10x1] float32 SHM ADC live telemetry stream (empty = none) |
+
+### `[optic.<id>]` — Inline Transmissive Refractive Optical Element (HWP, BS, Window)
+
+| Key | Aliases | Type | Default | Unit | Mode | Tier | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `enabled` | — | `bool` | `1` | — | `fused+modular` | Basic | 1 = optic inserted in beam; 0 = retracted/bypass (zero dispersion/WFE, T=1) Values: `0\|1` |
+| `preset` | — | `enum` | `custom` | — | `fused+modular` | Basic | Built-in Subaru AO188/LTAO/SCExAO transmissive optical prescription or custom slab(s) Values: `custom\|ao188_hwp\|ao188_bs_scexao\|ao188_bs_ircs\|ao188_bs_ltao\|ltao_pickoff_comp\|nirwfs_v2\|scexao_dm_window\|scexao_vis_ir_dichro` |
+| `mat1` | `mat` | `string` | `SiO2` | — | `fused+modular` | Basic | Primary slab material (SiO2, Quartz, MgF2, CaF2, BaF2, S-LAH60, S-BAH27...) |
+| `thick1_mm` | `thick_mm` | `float` | `0.0` | mm | `fused+modular` | Basic | Primary slab center thickness along normal [mm] |
+| `aoi1_deg` | `aoi_deg` | `float` | `0.0` | deg | `fused+modular` | Basic | Primary slab chief-ray angle of incidence [deg] |
+| `azim1_deg` | `azim_deg` | `float` | `0.0` | deg | `fused+modular` | Advanced | Primary slab tilt azimuth in pupil plane [deg] |
+| `wedge1_deg` | `wedge_deg` | `float` | `0.0` | deg | `fused+modular` | Advanced | Primary slab back-surface wedge angle [deg] |
+| `mat2` | — | `string` | `""` | — | `fused+modular` | Advanced | Optional second slab material (compound retarder or crossed compensator) |
+| `thick2_mm` | — | `float` | `0.0` | mm | `fused+modular` | Advanced | Optional second slab center thickness [mm] |
+| `aoi2_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Optional second slab chief-ray incidence angle [deg] |
+| `azim2_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Optional second slab tilt azimuth [deg] (90 = crossed) |
+| `n_pass` | — | `int` | `1` | — | `fused+modular` | Advanced | Optical passes: 1 = single-pass plate, 2 = double-pass DM window |
+| `f_num` | — | `float` | `0.0` | — | `fused+modular` | Basic | Beam f-number (>0 converging, <0 diverging, 0 collimated) |
+| `z_foc_mm` | — | `float` | `0.0` | mm | `fused+modular` | Advanced | Distance from slab 1 to focal plane [mm] (0 = auto) |
+| `beam_diam_mm` | — | `float` | `18.0` | mm | `fused+modular` | Advanced | Collimated beam diameter [mm] |
+| `ref_lam_um` | — | `float` | `1.65` | um | `fused+modular` | Basic | Alignment & boresight reference wavelength [um] |
+| `subtract_ref` | — | `bool` | `1` | — | `fused+modular` | Basic | 1 = subtract Z(ref_lam) (pure chromatic WFE); 0 = include static + chromatic WFE Values: `0\|1` |
+| `tput` | — | `float` | `0.98` | — | `fused+modular` | Basic | Broadband optical intensity transmission when enabled |
+| `lambda_cut` | — | `float` | `0.0` | um | `fused+modular` | Advanced | Optional long-pass cut wavelength [um] (0 = flat tput) |
 
 ### `[splitter.<id>]` — Gray & Dichroic Beamsplitter
 
@@ -100,6 +186,17 @@ Summary: **165** `.bench` option definitions · **12** FPS compute units (**371*
 | `trans_dy` | — | `float` | `0.0` | px | `fused+modular` | Advanced | Transmitted-arm lateral Y pupil shift [px] |
 | `trans_rot` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Transmitted-arm pupil clocking |
 | `trans_scale` | — | `float` | `1.0` | x | `fused+modular` | Advanced | Transmitted-arm radial pupil magnification factor |
+| `trans_enabled` | — | `bool` | `0` | — | `fused+modular` | Basic | Enable refractive substrate chromaticity on transmitted arm (auto-on with trans_preset) Values: `0\|1` |
+| `trans_preset` | — | `enum` | `none` | — | `fused+modular` | Basic | Built-in transmissive substrate prescription for splitter transmitted arm Values: `none\|custom\|nirwfs_v2\|scexao_vis_ir_dichro\|ao188_bs_scexao\|ao188_bs_ircs\|ao188_bs_ltao` |
+| `trans_mat` | — | `string` | `SiO2` | — | `fused+modular` | Advanced | Transmitted-arm substrate optical material name |
+| `trans_thick_mm` | — | `float` | `0.0` | mm | `fused+modular` | Advanced | Transmitted-arm substrate center thickness [mm] |
+| `trans_aoi_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Transmitted-arm substrate chief-ray incidence angle [deg] |
+| `trans_azim_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Transmitted-arm substrate tilt azimuth [deg] |
+| `trans_wedge_deg` | — | `float` | `0.0` | deg | `fused+modular` | Advanced | Transmitted-arm substrate back-surface wedge angle [deg] |
+| `trans_f_num` | — | `float` | `0.0` | — | `fused+modular` | Advanced | Transmitted-arm beam f-number (>0 converging, <0 diverging, 0 collimated) |
+| `trans_beam_diam_mm` | — | `float` | `18.0` | mm | `fused+modular` | Advanced | Transmitted-arm collimated beam diameter [mm] |
+| `trans_ref_lam_um` | — | `float` | `1.65` | um | `fused+modular` | Advanced | Reference alignment wavelength for transmitted-arm substrate [um] |
+| `trans_subtract_ref` | — | `bool` | `1` | — | `fused+modular` | Advanced | 1 = pure chromatic WFE relative to ref_lam_um; 0 = static + chromatic WFE Values: `0\|1` |
 
 ### `[coro.<id>]` — Coronagraphic Masks, Lyot Stop & LOWFS Pickoff
 
@@ -114,7 +211,7 @@ Summary: **165** `.bench` option definitions · **12** FPS compute units (**371*
 | `in_fpm_pha` | — | `string` | `""` | mask | `fused+modular` | Basic | Custom 2D/3D focal-plane phase/OPD mask (FITS/SHM) |
 | `in_lyot` | `in_lyot_amp` | `string` | `""` | mask | `fused+modular` | Basic | Custom 2D/3D Lyot-stop amplitude mask (FITS/SHM) |
 | `in_lyot_pha` | — | `string` | `""` | mask | `fused+modular` | Basic | Custom 2D/3D Lyot-stop phase/OPD mask (FITS/SHM) |
-| `mode` | `coro_mode` | `enum` | `lyot_spot` | — | `fused+modular` | Basic | Focal-plane mask architecture and propagator Values: `lyot_spot\|phase_dimple\|vortex\|4qpm\|custom_mft\|custom_fft` |
+| `mode` | `coro_mode` | `enum` | `lyot_spot` | — | `fused+modular` | Basic | Focal-plane mask architecture and propagator Values: `lyot_spot\|phase_dimple\|vortex\|4qpm\|custom_mft\|custom_fft\|cone_pedestal` |
 | `lambda_um` | — | `float` | `1.65` | um | `fused+modular` | Basic | Coronagraph design reference wavelength |
 | `bw_frac` | `dlambda_um` | `float` | `0.0` | — | `fused+modular` | Basic | Polychromatic fractional bandwidth dLambda/Lambda ('dlambda_um' takes microns) |
 | `nlambda` | — | `int` | `0` | ch | `fused+modular` | Basic | Polychromatic cube slices (0 = auto from bw_frac / 3D FITS) |
@@ -126,8 +223,17 @@ Summary: **165** `.bench` option definitions · **12** FPS compute units (**371*
 | `fpm_pixscale` | `fpm_pixscale_ld` | `float` | `8.0` | px/(l/D) | `fused+modular` | Basic | Custom MFT focal mask plate scale [pixels per lambda_0/D] |
 | `vortex_charge` | — | `int` | `2` | — | `fused+modular` | Basic | Vortex coronagraph topological charge l (even int) |
 | `pad_factor` | — | `uint` | `4` | x | `fused+modular` | Basic | Zero-padded 2D FFT oversampling for vortex/4qpm/custom_fft |
+| `fpm_preset` | — | `enum` | `custom` | — | `fused+modular` | Basic | SCExAO Nanoscribe IP-S cone-on-pedestal FPM mask selector Values: `custom\|scexao_ips_170\|scexao_ips_200\|scexao_ips_240\|scexao_ips_290` |
+| `fpm_mat` | `fpm_material` | `string` | `IP-S` | — | `fused+modular` | Basic | Transparent polymer/glass material for cone_pedestal FPM (default: IP-S) |
+| `fpm_f_num` | — | `float` | `28.33` | F/# | `fused+modular` | Basic | Focal-plane beam focal ratio F/# converting microns to lambda/D |
+| `fpm_diam_um` | — | `float` | `170.0` | um | `fused+modular` | Basic | Cone-on-pedestal FPM physical outer diameter D [um] |
+| `fpm_cone_h_um` | — | `float` | `7.37` | um | `fused+modular` | Basic | Refractive cone height h_cone [um] above the pedestal |
+| `fpm_ped_h_um` | — | `float` | `6.0` | um | `fused+modular` | Basic | Cylinder pedestal height h_ped [um] beneath the cone |
+| `fpm_apex_rad_um` | — | `float` | `1.0` | um | `fused+modular` | Advanced | Rounded cone apex tip radius [um] (~1.0 um for Nanoscribe IP-S) |
+| `fpm_rough_nm` | — | `float` | `7.5` | nm | `fused+modular` | Advanced | Cone-pedestal surface height roughness [nm RMS] (5-10 nm for IP-S) |
+| `fpm_rough_seed` | — | `uint64` | `0` | — | `fused+modular` | Advanced | Deterministic PRNG seed for FPM surface roughness (0 = built-in default) |
 | `lowfs_mode` | — | `enum` | `fpm_refl` | — | `fused+modular` | Basic | LOWFS pickoff plane: starlight rejected at FPM ('fpm_refl') or reflective Lyot stop Values: `fpm_refl\|lyot_refl` |
-| `lowfs_pup_diam` | `lowfs_pup` | `float` | `1.0` | D_pup | `fused+modular` | Basic | Pupil stop diameter ratio on FPM-reflected LOWFS path |
+| `lowfs_pup_diam` | `lowfs_pup` | `float` | `1.0` | D_pup | `fused+modular` | Basic | LOWFS pupil/Lyot mirror stop diameter ratio vs entrance pupil (>1 widens lyot_refl FOV) |
 | `lowfs_refl` | — | `float` | `0.95` | — | `fused+modular` | Basic | Amplitude reflectivity into LOWFS pickoff arm |
 | `tput` | — | `float` | `0.92` | — | `fused+modular` | Basic | Coronagraph relay optical intensity throughput |
 | `lyot_outer` | — | `float` | `0.85` | D | `fused+modular` | Basic | Lyot stop outer clear diameter ratio vs entrance pupil |
@@ -193,6 +299,7 @@ Summary: **165** `.bench` option definitions · **12** FPS compute units (**371*
 | `roof_ld` | — | `float` | `0.0` | l/D | `fused+modular` | Basic | Pyramid glass apex roof defect half-width [lambda/D] |
 | `fstop_frac` | — | `float` | `0.45` | — | `fused-only` | Advanced | Focal-plane field stop radius fraction preventing sub-pupil aliasing |
 | `chrom_sep` | — | `float` | `0.0` | — | `fused-only` | Advanced | Glass dispersion chromatic pupil-separation coefficient d(sep)/d(ln lam) |
+| `align_center_lam` | — | `bool` | `0` | — | `fused+modular` | Advanced | Recenter (TT) and refocus (Z4) chromatic disp at WFS lambda_um Values: `0\|1` |
 
 ### `[shwfs.<id>]` — Diffractive Shack-Hartmann Lenslet WFS
 
@@ -272,7 +379,103 @@ Combine telescope pupil, atmosphere, and star spectrum into beam
 | `.wf_unit` | `int32` | `1` | `init` | Input in_wf unit: 0 = OPD [um], 1 = phase [rad] (default: 1) |
 | `.ref_lambda` | `float32` | `0.5` | `init` | Reference wavelength [um] for phase input (default: 0.50) |
 | `.turb_gain` | `float32` | `1` | `live` | Live atmospheric turbulence multiplier (0 = flat WF) |
+| `.vib_enable` | `onoff` | `OFF` | `live` | Enable stochastic telescope/bench vibrations (14.5..138 Hz) |
+| `.vib_rms_nm` | `float32` | `45` | `live` | Total telescope/bench vibration OPD RMS [nm] (default: 45.0) |
+| `.petal_enable` | `onoff` | `OFF` | `live` | Enable thermally induced slow-varying pupil petaling (LWE) |
+| `.petal_rms_nm` | `float32` | `1000` | `live` | Total thermal petaling (LWE) OPD RMS [nm] (default: 1000.0) |
+| `.petal_tau_s` | `float32` | `3` | `live` | Thermal petaling correlation timescale [s] (default: 3.0) |
+| `.petal_off0_nm` | `float32` | `0` | `live` | Live additive LWE piston step offset on island 0 / East [nm OPD] |
+| `.petal_off1_nm` | `float32` | `0` | `live` | Live additive LWE piston step offset on island 1 / North [nm OPD] |
+| `.petal_off2_nm` | `float32` | `0` | `live` | Live additive LWE piston step offset on island 2 / West [nm OPD] |
+| `.petal_off3_nm` | `float32` | `0` | `live` | Live additive LWE piston step offset on island 3 / South [nm OPD] |
+| `.atm_disp_enable` | `onoff` | `ON` | `live` | Enable Maunakea atmospheric chromatic dispersion (0 = off, 1 = on) |
+| `.zenith_deg` | `float32` | `0` | `live` | Observing zenith angle [deg] for atmospheric dispersion (default: 0) |
+| `.disp_pa_deg` | `float32` | `0` | `live` | Azimuth of zenith dispersion vector on pupil [deg] (default: 0) |
+| `.atm_pressure_hpa` | `float32` | `615` | `init` | Ambient atmospheric pressure [hPa] (default: 615) |
+| `.atm_temp_c` | `float32` | `2` | `init` | Ambient air temperature [deg C] (default: 2.0) |
+| `.atm_rh_pct` | `float32` | `20` | `init` | Ambient relative humidity [%] (default: 20.0) |
+| `.atm_disp_ref_um` | `float32` | `1.65` | `init` | Atmospheric dispersion zero-shift ref wavelength [um] |
 | `.frame_rate` | `float32` | `0` | `live` | Internal TIMER_ABSTIME pacing rate [Hz] (0 = use trigger) |
+
+### `adc` (`milk-fpsexec-cacaosim-adc` · FPS `cacaosim_adc`)
+
+Subaru AO188 Atmospheric Dispersion Compensator (ADC) simulator
+
+| Keyword | Type | Default | Access | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `.in_beam` | `stream` | `b_pup` | `init` | Input 3D [OPD_um, Amp] optical beam SHM stream |
+| `.out_beam` | `stream` | `b_adc` | `init` | Output 3D [OPD_um, Amp] optical beam SHM stream |
+| `.in_cmd` | `string` | `""` | `init` | Optional [2x1] float32 SHM prism command stream (empty = none) |
+| `.out_state` | `string` | `""` | `init` | Optional [10x1] float32 SHM telemetry output stream (empty = none) |
+| `.nwf` | `uint32` | `256` | `init` | Fallback wavefront grid size [pixels] |
+| `.preset` | `string` | `ao188` | `init` | ADC preset: ao188 (Table 11), ao188_nominal (Table 10), snell_doublet, ao188_zemax |
+| `.mode` | `string` | `lut` | `live` | ADC mode: retracted, manual, lut, shm, lut_plus_shm |
+| `.opt_band` | `string` | `whole` | `live` | LUT band: whole, H, J, z, K', K, vis, custom |
+| `.opt_lam1_um` | `float32` | `1.5` | `init` | Custom LUT band lower bound [um] |
+| `.opt_lam2_um` | `float32` | `1.78` | `init` | Custom LUT band upper bound [um] |
+| `.angle1_deg` | `float32` | `-90` | `live` | Manual prism #1 angle [deg] |
+| `.angle2_deg` | `float32` | `90` | `live` | Manual prism #2 angle [deg] |
+| `.manual_use_psi` | `int32` | `0` | `live` | 1 = use manual_psi_deg in manual mode |
+| `.manual_psi_deg` | `float32` | `0` | `live` | Manual Egner dispersion angle psi [deg] |
+| `.glass1` | `string` | `S-FPL51` | `init` | Doublet glass #1 name (for snell_doublet) |
+| `.glass2` | `string` | `S-NBH5` | `init` | Doublet glass #2 name (for snell_doublet) |
+| `.alpha1_deg` | `float32` | `-1.526` | `init` | Doublet wedge #1 outer tilt angle [deg] |
+| `.alpha_mid_deg` | `float32` | `0` | `init` | Doublet cemented middle interface tilt angle [deg] (0 = flat) |
+| `.alpha2_deg` | `float32` | `1.085` | `init` | Doublet wedge #2 outer tilt angle [deg] |
+| `.beam_mag` | `float32` | `88.333` | `init` | Pupil magnification D_tel / D_beam_adc (default: 88.333) |
+| `.zenith_deg` | `float32` | `30` | `live` | Target zenith distance for LUT [deg] |
+| `.disp_pa_deg` | `float32` | `0` | `live` | Zenith dispersion azimuth on pupil [deg] |
+| `.atm_pressure_hpa` | `float32` | `615` | `init` | Ambient atmospheric pressure [hPa] |
+| `.atm_temp_c` | `float32` | `2` | `init` | Ambient air temperature [deg C] |
+| `.atm_rh_pct` | `float32` | `20` | `init` | Ambient relative humidity [%] |
+| `.atm_disp_ref_um` | `float32` | `1.65` | `init` | Reference pointing wavelength [um] |
+| `.lut_scale_err` | `float32` | `0` | `live` | Fractional LUT dispersion gain error |
+| `.lut_pa_err_deg` | `float32` | `0` | `live` | Static LUT PA alignment error [deg] |
+| `.lut_p_err_hpa` | `float32` | `0` | `live` | LUT pressure bias [hPa] |
+| `.lut_t_err_c` | `float32` | `0` | `live` | LUT temperature bias [deg C] |
+| `.lut_use_nominal` | `int32` | `0` | `init` | 1 = drive measured prisms with Table 10 nominal LUT |
+| `.ideal_mech` | `int32` | `1` | `init` | 1 = ideal stages; 0 = Table 29 step/slew/backlash |
+| `.enc_step_deg` | `float32` | `0.087` | `init` | Rotation step quantization [deg] (Table 29: 0.087) |
+| `.max_slew_dps` | `float32` | `3.75` | `init` | Max prism rotation rate [deg/s] (Table 29: 3.75) |
+| `.backlash_deg` | `float32` | `0.2` | `init` | Rotational backlash [deg] (Table 29: 0.200) |
+| `.prism_offset_deg` | `float32` | `0` | `init` | Static relative rotational offset error between prisms [deg] |
+| `.unit_rot_err_deg` | `float32` | `0` | `init` | Static complete-unit rotation error [deg] |
+| `.tput_enable` | `int32` | `1` | `init` | 1 = apply AR-coated doublet spectral throughput when deployed |
+| `.tput_base` | `float32` | `0.96` | `init` | Mid-band ADC transmission when deployed [0..1] |
+| `.dt_sec` | `float32` | `0.0005` | `init` | Frame step duration [s] for stage slew integration |
+
+### `optic` (`milk-fpsexec-cacaosim-optic` · FPS `cacaosim_optic`)
+
+Transmissive refractive optical element (HWP, BS, window) simulator
+
+| Keyword | Type | Default | Access | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `.in_beam` | `stream` | `b_pup` | `init` | Input 3D [OPD_um, Amp] optical beam SHM stream |
+| `.out_beam` | `stream` | `b_opt` | `init` | Output 3D [OPD_um, Amp] optical beam SHM stream |
+| `.nwf` | `uint32` | `256` | `init` | Fallback wavefront grid size [pixels] |
+| `.enabled` | `int32` | `1` | `live` | 1 = optic in beam; 0 = retracted/bypass (zero chromaticity, T=1) |
+| `.preset` | `string` | `custom` | `live` | Optic preset name (custom, ao188_hwp, ao188_bs_*, nirwfs_v2, ...) |
+| `.mat1` | `string` | `SiO2` | `init` | Slab #1 optical material (SiO2, Quartz, MgF2, CaF2, BaF2, ...) |
+| `.thick1_mm` | `float32` | `0` | `init` | Slab #1 center thickness [mm] |
+| `.aoi1_deg` | `float32` | `0` | `init` | Slab #1 chief-ray angle of incidence [deg] |
+| `.azim1_deg` | `float32` | `0` | `init` | Slab #1 tilt azimuth [deg] (0 = +X, 90 = +Y) |
+| `.wedge1_deg` | `float32` | `0` | `init` | Slab #1 back-face wedge angle [deg] |
+| `.wedge1_azim_deg` | `float32` | `0` | `init` | Slab #1 wedge azimuth offset [deg] |
+| `.mat2` | `string` | `""` | `init` | Optional slab #2 optical material (empty = single slab) |
+| `.thick2_mm` | `float32` | `0` | `init` | Optional slab #2 center thickness [mm] |
+| `.aoi2_deg` | `float32` | `0` | `init` | Optional slab #2 angle of incidence [deg] |
+| `.azim2_deg` | `float32` | `0` | `init` | Optional slab #2 tilt azimuth [deg] |
+| `.wedge2_deg` | `float32` | `0` | `init` | Optional slab #2 wedge angle [deg] |
+| `.wedge2_azim_deg` | `float32` | `0` | `init` | Optional slab #2 wedge azimuth offset [deg] |
+| `.n_pass` | `int32` | `1` | `init` | Number of passes (1 = single-pass, 2 = double-pass DM window) |
+| `.f_num` | `float32` | `0` | `init` | Beam f-number (>0 converging, <0 diverging, 0 collimated) |
+| `.z_foc_mm` | `float32` | `0` | `init` | Distance from slab 1 to focal plane [mm] (0 = auto) |
+| `.beam_diam_mm` | `float32` | `18` | `init` | Collimated beam diameter [mm] |
+| `.ref_lam_um` | `float32` | `1.65` | `init` | Reference alignment wavelength [um] |
+| `.subtract_ref` | `int32` | `1` | `live` | 1 = pure chromatic WFE relative to ref_lam_um; 0 = static + chromatic WFE |
+| `.tput` | `float32` | `0.98` | `live` | Broadband optical transmission when enabled [0..1] |
+| `.lambda_cut` | `float32` | `0` | `init` | Optional long-pass cut wavelength [um] (0 = flat tput) |
+| `.roll_um` | `float32` | `0.03` | `init` | Long-pass transition edge width [um] |
 
 ### `wfe` (`milk-fpsexec-cacaosim-wfe` · FPS `csim_wfe`)
 
@@ -319,11 +522,18 @@ Simulate DM / Tip-Tilt electronics, dynamics, OPD, & in-line beam
 | `.max_stroke` | `float32` | `5` | `live` | Mechanical stroke saturation limit [um] (<=0 disables) |
 | `.dac_bits` | `int32` | `16` | `init` | DAC quantization bit depth (0 = floating-point) |
 | `.nonlin_quad` | `float32` | `0` | `init` | Quadratic voltage/stroke non-linearity coefficient |
-| `.dyn_mode` | `int32` | `1` | `init` | Temporal mode: 0=instant, 1=1st-order RC, 2=2nd-order oscillator |
+| `.dyn_mode` | `int32` | `1` | `init` | Temporal mode: 0=instant, 1=RC, 2=2nd-order osc, 3=coupled 2D plate PDE |
 | `.dt_sec` | `float32` | `0.0005` | `init` | Physics time step [s] (default: 0.0005 = 2 kHz) |
-| `.tau_sec` | `float32` | `0.00015` | `live` | 1st-order 1/e time constant [s] (default: 0.00015) |
-| `.f0_hz` | `float32` | `3000` | `init` | 2nd-order natural resonance frequency [Hz] (default: 3000) |
+| `.tau_sec` | `float32` | `0.00015` | `live` | 1st-order RC time constant [s] (mode 1 & mode 3 coil pre-filter) |
+| `.f0_hz` | `float32` | `3000` | `init` | Natural resonance frequency [Hz] (mode 2 & mode 3 foundation) |
 | `.zeta` | `float32` | `0.7` | `init` | 2nd-order damping ratio (default: 0.7) |
+| `.act_pitch_mm` | `float32` | `1.5` | `init` | Physical actuator pitch [mm] for mode 3 plate PDE (default: 1.5) |
+| `.wave_c` | `float32` | `14` | `init` | Membrane wave speed c_m [m/s] for mode 3 plate PDE (default: 14.0) |
+| `.bend_beta` | `float32` | `0.0085` | `init` | Flexural plate dispersion beta [m^2/s] for mode 3 (default: 0.0085) |
+| `.damp_g0` | `float32` | `195` | `init` | Viscous modal decay rate gamma_0 [1/s] for mode 3 (default: 195) |
+| `.damp_g2` | `float32` | `1.5` | `init` | Kelvin-Voigt Laplacian damping gamma_2 [pitch^2/s] (default: 1.5) |
+| `.plate_drive` | `int32` | `1` | `init` | Mode 3 drive: 0 = displacement-calibrated, 1 = voice-coil force (default: 1) |
+| `.rim_bc` | `int32` | `1` | `init` | Mode 3 circular rim BC: 0 = clamped, 1 = free Neumann (default: 1) |
 | `.delay_frames` | `float32` | `0` | `live` | Transport latency [frames, fractional supported] |
 | `.delay_us` | `float32` | `0` | `live` | Physical transport latency [us] (>0 overrides delay_frames via delay_us/dt) |
 | `.shift_x` | `float32` | `0` | `init` | DM-to-pupil X shift [pixels] (default: 0) |
@@ -363,6 +573,16 @@ Split optical beam via dichroic or gray beamsplitter into two arms
 | `.trans_dy` | `float32` | `0` | `init` | Transmitted arm Y shift [pixels] (default: 0) |
 | `.trans_rot` | `float32` | `0` | `init` | Transmitted arm rotation [deg] (default: 0) |
 | `.trans_scale` | `float32` | `1` | `init` | Transmitted arm magnification (default: 1.0) |
+| `.trans_preset` | `string` | `custom` | `init` | Transmitted substrate preset: custom, nirwfs_v2, scexao_vis_ir_dichro |
+| `.trans_mat` | `string` | `SiO2` | `init` | Transmitted substrate glass (SiO2, CaF2, BaF2, ...) |
+| `.trans_thick_mm` | `float32` | `0` | `init` | Transmitted substrate thickness [mm] (0 = zero chromaticity) |
+| `.trans_aoi_deg` | `float32` | `0` | `init` | Transmitted substrate incidence angle [deg] |
+| `.trans_azim_deg` | `float32` | `0` | `init` | Transmitted substrate tilt azimuth [deg] |
+| `.trans_wedge_deg` | `float32` | `0` | `init` | Transmitted substrate wedge [deg] |
+| `.trans_f_num` | `float32` | `0` | `init` | Transmitted substrate beam f-number (>0 conv, <0 div, 0 coll) |
+| `.trans_beam_diam_mm` | `float32` | `18` | `init` | Transmitted substrate collimated beam diameter [mm] |
+| `.trans_ref_lam_um` | `float32` | `1.65` | `init` | Transmitted substrate reference wavelength [um] |
+| `.trans_subtract_ref` | `int32` | `1` | `init` | 1 = pure chromatic WFE; 0 = static + chromatic WFE |
 
 ### `coro` (`milk-fpsexec-cacaosim-coro` · FPS `csim_coro`)
 
@@ -382,8 +602,8 @@ Simulate coronagraphic focal/pupil masks, Lyot, and LOWFS pickoff
 | `.in_lyot` | `string` | `""` | `init` | Optional custom Lyot stop amplitude mask (FITS or SHM, 2D/3D) |
 | `.in_lyot_pha` | `string` | `""` | `init` | Optional custom Lyot stop phase/OPD mask (FITS or SHM, 2D/3D) |
 | `.nwf` | `uint32` | `128` | `init` | Fallback pupil grid size [pixels] (default: 128) |
-| `.coro_mode` | `int32` | `0` | `init` | 0=Lyot, 1=dimple, 2=vortex, 3=4QPM, 4=custom MFT, 5=custom FFT |
-| `.n_mft` | `uint32` | `48` | `init` | Babinet MFT core resolution for modes 0..1 (default: 48) |
+| `.coro_mode` | `int32` | `0` | `init` | 0=Lyot, 1=dimple, 2=vortex, 3=4QPM, 4=custom MFT, 5=custom FFT, 6=cone_pedestal |
+| `.n_mft` | `uint32` | `48` | `init` | Babinet MFT core resolution for modes 0, 1, 6 (default: 48; 96 for cone) |
 | `.pad_factor` | `uint32` | `4` | `init` | 2D FFT padding factor for modes 2, 3, 5 (>=2, default: 4) |
 | `.pup_diam` | `float32` | `0.9375` | `init` | Entrance pupil diameter fraction of nwf (default: 0.9375) |
 | `.lambda_um` | `float32` | `1.65` | `init` | Coronagraph central wavelength [um] (default: 1.65) |
@@ -395,8 +615,17 @@ Simulate coronagraphic focal/pupil masks, Lyot, and LOWFS pickoff
 | `.fpm_pixscale` | `float32` | `8` | `init` | Custom MFT focal sampling [pixels per lambda0/D] (default: 8.0) |
 | `.pha_unit` | `int32` | `0` | `init` | Custom *_pha mask unit: 0 = radians, 1 = OPD [um] (default: 0) |
 | `.vortex_charge` | `int32` | `2` | `init` | Optical vortex topological charge (2 or 4, default: 2) |
+| `.fpm_preset` | `string` | `custom` | `init` | Cone FPM preset: custom, scexao_ips_170, scexao_ips_200, scexao_ips_240, 290 |
+| `.fpm_mat` | `string` | `IP-S` | `init` | Transparent cone FPM optical material (default: IP-S) |
+| `.fpm_f_num` | `float32` | `28.33` | `init` | Focal-plane beam f-number F/# for cone_pedestal (default: 28.33) |
+| `.fpm_diam_um` | `float32` | `170` | `init` | Cone-on-pedestal FPM physical diameter D [um] (default: 170.0) |
+| `.fpm_cone_h_um` | `float32` | `7.37` | `init` | Cone height h_cone [um] above pedestal (default: 7.37) |
+| `.fpm_ped_h_um` | `float32` | `6` | `init` | Cylinder pedestal height h_ped [um] (default: 6.0) |
+| `.fpm_apex_rad_um` | `float32` | `1` | `init` | Rounded cone apex tip radius [um] (default: 1.0) |
+| `.fpm_rough_nm` | `float32` | `7.5` | `init` | Cone-pedestal surface roughness [nm RMS] (default: 7.5) |
+| `.fpm_rough_seed` | `uint64` | `0` | `init` | Deterministic PRNG seed for FPM surface roughness (0 = default) |
 | `.lowfs_mode` | `int32` | `0` | `live` | LOWFS pickoff: 0=fpm_refl (FPM absorbed), 1=lyot_refl (Lyot stop reflected) |
-| `.lowfs_pup_diam` | `float32` | `1` | `init` | Pupil aperture size on FPM->LOWFS path [D_pup] (default: 1.0) |
+| `.lowfs_pup_diam` | `float32` | `1` | `init` | LOWFS pupil/Lyot stop diameter [D_pup] (default: 1.0; >1 widens lyot_refl FOV) |
 | `.lowfs_refl` | `float32` | `0.95` | `live` | Amplitude reflectivity into out_lowfs port (default: 0.95) |
 | `.tput` | `float32` | `0.92` | `live` | Coronagraph relay optical throughput [0..1] (default: 0.92) |
 | `.lyot_outer` | `float32` | `0.85` | `init` | Lyot stop outer diameter fraction of pup_diam (default: 0.85) |
@@ -439,6 +668,7 @@ Simulate modulated/unmodulated 4-sided Pyramid WFS and detector
 | `.mod_phase_deg` | `float32` | `0` | `init` | Initial modulator azimuth at exposure start [deg] (default: 0.0) |
 | `.pup_sep` | `float32` | `0.5` | `init` | Sub-pupil center separation fraction of FFT grid (default: 0.50) |
 | `.roof_ld` | `float32` | `0` | `init` | Pyramid vertex roof width [lambda/D] (default: 0.0) |
+| `.align_center_lam` | `onoff` | `OFF` | `init` | Recenter (TT) and refocus (Z4) chromatic disp at WFS lambda_um |
 | `.shift_x` | `float32` | `0` | `init` | WFS pupil X registration shift [pixels] (default: 0) |
 | `.shift_y` | `float32` | `0` | `init` | WFS pupil Y registration shift [pixels] (default: 0) |
 | `.rot_deg` | `float32` | `0` | `init` | WFS pupil CCW rotation [deg] (default: 0) |
@@ -616,6 +846,11 @@ Fused zero-hop HT hardware simulator (DM + PyWFS + FPcam)
 | `.wfstat_ticks` | `uint64` | `20000` | `live` | Frames to accumulate before auto-writing (0 = until disabled) |
 | `.wfstat_stride` | `uint32` | `0` | `live` | Master-tick stride between wfstat samples (0 = auto oversample) |
 | `.wfstat_extra` | `onoff` | `ON` | `live` | Snapshot WFS/DM/PSF diagnostic streams at the 5 sample instants |
+| `.wfstat_cm1` | `string` | `""` | `live` | Optional Stage-1 CMmodesDM SHM stream for within/outside control WFE split |
+| `.wfstat_cm2` | `string` | `""` | `live` | Optional Stage-2 CMmodesDM SHM stream for within/outside control WFE split |
+| `.wfstat_clip_start` | `uint64` | `0` | `live` | 1-based outer frame start for short-timescale WF/DM video clip (0 = auto mid) |
+| `.wfstat_clip_len` | `uint32` | `0` | `live` | Number of contiguous outer frames to capture for WF/DM video clip (0 = off) |
+| `.wfstat_full_fps` | `float32` | `0` | `live` | Strided full-duration WF/DM capture rate [Hz] for 1x real-time video (0 = off) |
 | `.wfstat_frames` | `uint64` | `0` | `output` | Frames accumulated by the current/last in-DAG wavefront stats run |
 | `.calib_fast` | `onoff` | `OFF` | `live` | Lockstep calibration: skip fpcam/DM dynamics & force WFS navg=1 |
 | `.calib_temporal` | `onoff` | `OFF` | `live` | Step real DM dynamics & oversampled WFS subframes during .calib_fast |
@@ -663,6 +898,22 @@ Fused zero-hop HT hardware simulator (DM + PyWFS + FPcam)
 | `.wf_unit` | `int32` | `1` | `init` | Input in_wf unit: 0 = OPD [um], 1 = phase [rad] (default: 1) |
 | `.ref_lambda` | `float32` | `0.5` | `init` | Reference wavelength [um] for phase input (default: 0.50) |
 | `.turb_gain` | `float32` | `1` | `live` | Live turbulence multiplier (0 = off for calibration, 1 = nominal) |
+| `.vib_enable` | `onoff` | `OFF` | `live` | Enable stochastic telescope/bench vibrations (14.5..138 Hz) |
+| `.vib_rms_nm` | `float32` | `45` | `live` | Total telescope/bench vibration OPD RMS [nm] (default: 45.0) |
+| `.petal_enable` | `onoff` | `OFF` | `live` | Enable thermally induced slow-varying pupil petaling (LWE) |
+| `.petal_rms_nm` | `float32` | `1000` | `live` | Total thermal petaling (LWE) OPD RMS [nm] (default: 1000.0) |
+| `.petal_tau_s` | `float32` | `3` | `live` | Thermal petaling correlation timescale [s] (default: 3.0) |
+| `.petal_off0_nm` | `float32` | `0` | `live` | Live additive LWE piston step offset on island 0 / East [nm OPD] |
+| `.petal_off1_nm` | `float32` | `0` | `live` | Live additive LWE piston step offset on island 1 / North [nm OPD] |
+| `.petal_off2_nm` | `float32` | `0` | `live` | Live additive LWE piston step offset on island 2 / West [nm OPD] |
+| `.petal_off3_nm` | `float32` | `0` | `live` | Live additive LWE piston step offset on island 3 / South [nm OPD] |
+| `.atm_disp_enable` | `onoff` | `ON` | `live` | Live gate for atmospheric dispersion (ON/OFF) |
+| `.zenith_deg` | `float32` | `0` | `live` | Live telescope zenith angle [deg] for atmospheric dispersion & ADC LUT |
+| `.disp_pa_deg` | `float32` | `0` | `live` | Live zenith dispersion azimuth on pupil [deg] |
+| `.adc_mode` | `int32` | `-1` | `live` | Live ADC mode override (-1=bench default, 0=retract, 1=man, 2=lut, 3=shm, 4=l+s) |
+| `.adc_opt_band` | `int32` | `-1` | `live` | Live ADC LUT opt_band override (-1=bench default, 0=whole, 1=H, 2=J, ..., 7=cust) |
+| `.adc_lut_scale_err` | `float32` | `0` | `live` | Live additive LUT dispersion gain error applied to ADC nodes |
+| `.adc_lut_pa_err_deg` | `float32` | `0` | `live` | Live additive LUT PA error [deg] applied to ADC nodes |
 | `.frame_rate` | `float32` | `2000` | `live` | Wall-clock pacing [Hz] (0 = procinfo trigger; .bench master_hz sets physics) |
 | `.rng_seed` | `uint64` | `98765` | `init` | Detector PRNG seed |
 | `.backend` | `int32` | `0` | `init` | Compute backend: 0=auto, 1=CPU, 2=CUDA |
@@ -683,6 +934,9 @@ Real-time pupil wavefront stats & synchronized FITS cube recorder
 | `.target_ticks` | `uint64` | `20000` | `init` | Planned integration tick count for 5 sample markers |
 | `.dt_phys` | `float32` | `0.0005` | `init` | Physical frame interval [s] (default: 0.0005) |
 | `.snap_extra` | `onoff` | `ON` | `init` | Capture synchronized WFS/DM/PSF 2D snapshot cubes |
+| `.clip_start` | `uint64` | `0` | `init` | 1-based frame start for short-timescale WF/DM video clip (0 = auto mid) |
+| `.clip_len` | `uint32` | `0` | `init` | Contiguous frame count for short-timescale WF/DM video clip (0 = off) |
+| `.full_fps` | `float32` | `0` | `init` | Strided full-duration WF/DM capture rate [Hz] for 1x real-time video (0 = off) |
 
 ## 3. Command-Line Tools (`cacaosim-bench`, `cacaosim-bench-view`, `cacaosim-CTRL`)
 
@@ -699,7 +953,7 @@ Real-time pupil wavefront stats & synchronized FITS cube recorder
 | `cacaosim-bench` | `--mod-rad` | `<float>` | 3.0 | `plan` | Flat-mode Pyramid modulation radius [lambda/D] |
 | `cacaosim-bench` | `--backend` | `<0|1|2>` | 0 | `deploy` | Compute backend override: 0 = auto, 1 = CPU, 2 = CUDA |
 | `cacaosim-bench` | `--atmturb` | — | OFF | `deploy` | Co-launch milk-fpsexec-atmturb-mkwfs live phase-screen stream |
-| `cacaosim-bench` | `--seeing` | `<float>` | 0.7 | `deploy` | Atmospheric seeing [arcsec] when --atmturb is active |
+| `cacaosim-bench` | `--seeing` | `<float>` | 0.8 | `deploy` | Atmospheric seeing [arcsec] when --atmturb is active |
 | `cacaosim-bench` | `--restart` | — | OFF | `deploy` | Force unit restart and reset live FPFLAG_WRITERUN parameters |
 | `cacaosim-bench` | `--workdir` | `<dir>` | — | `deploy` | Override fpspipe workspace root directory |
 | `cacaosim-bench` | `--no-view` | — | OFF | `display` | Suppress automatic ANSI schematic rendering on start/status |
@@ -726,7 +980,7 @@ Real-time pupil wavefront stats & synchronized FITS cube recorder
 | `cacaosim-bench-view` | `-W, --width` | `<cols>` | auto | `display` | Override schematic panel width in columns [76..124] |
 | `cacaosim-bench-view` | `--mode` | `<fused|modular>` | fused | `deploy` | Deployment engine mode (also filters --list-options when passed with it) |
 | `cacaosim-bench-view` | `--atmturb` | — | OFF | `deploy` | Co-launch milk-fpsexec-atmturb-mkwfs turbulence stream |
-| `cacaosim-bench-view` | `--seeing` | `<arcsec>` | 0.7 | `deploy` | Atmospheric seeing [arcsec] when --atmturb is enabled |
+| `cacaosim-bench-view` | `--seeing` | `<arcsec>` | 0.8 | `deploy` | Atmospheric seeing [arcsec] when --atmturb is enabled |
 | `cacaosim-bench-view` | `--emit-plan` | `<dir>` | — | `plan` | Compile .bench (or --flat) into fpspipe plan files in <dir> and exit |
 | `cacaosim-bench-view` | `--flat` | — | OFF | `plan` | Emit single-stage flat plan without a .bench file (with --emit-plan) |
 | `cacaosim-bench-view` | `--staged-bench` | `<path>` | — | `plan` | Write resolved .bench file for htsim staging (with --emit-plan) |
@@ -744,7 +998,7 @@ Real-time pupil wavefront stats & synchronized FITS cube recorder
 | `cacaosim-CTRL` | `--schematic` | — | OFF | `workflow` | Start directly on F3:SCHEMATIC full-screen optical diagram tab |
 | `cacaosim-CTRL` | `--mode` | `<fused|modular>` | fused | `deploy` | Default deployment engine mode inside TUI |
 | `cacaosim-CTRL` | `--atmturb` | — | OFF | `deploy` | Enable milk-fpsexec-atmturb-mkwfs co-launch on deploy |
-| `cacaosim-CTRL` | `--seeing` | `<arcsec>` | 0.7 | `deploy` | Atmospheric seeing [arcsec] when --atmturb is active |
+| `cacaosim-CTRL` | `--seeing` | `<arcsec>` | 0.8 | `deploy` | Atmospheric seeing [arcsec] when --atmturb is active |
 | `cacaosim-CTRL` | `--theme` | `<name>` | dark | `display` | milk palette: dark, night, accessible, light, or nordic |
 | `cacaosim-CTRL` | `--ascii` | — | OFF | `display` | Pure 7-bit ASCII borders, arrows, and spectrum bars |
 | `cacaosim-CTRL` | `-p, --pretty` | — | OFF | `display` | Force 24-bit TrueColor ANSI output |

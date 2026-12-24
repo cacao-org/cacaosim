@@ -861,6 +861,58 @@ static int apply_node_kv(cacaosim_node_cfg_t *nd, const char *k, const char *v)
         {
             nd->coro.vortex_charge = atoi(v);
         }
+        else if (strcmp(k, "fpm_preset") == 0)
+        {
+            int32_t pr = cacaosim_coro_parse_fpm_preset(v);
+            if (pr >= 0)
+            {
+                cacaosim_coro_apply_fpm_preset(&nd->coro, pr);
+            }
+        }
+        else if (strcmp(k, "fpm_mat") == 0 || strcmp(k, "fpm_material") == 0)
+        {
+            bench_cfg_copy_str(nd->coro.fpm_mat, sizeof(nd->coro.fpm_mat), v);
+        }
+        else if (strcmp(k, "fpm_f_num") == 0)
+        {
+            nd->coro.fpm_f_num = strtof(v, NULL);
+            if (nd->coro.mode == CACAOSIM_CORO_CONE_PEDESTAL && nd->coro.fpm_f_num > 0.5f &&
+                nd->coro.fpm_diam_um > 1.0f)
+            {
+                float l0            = (nd->coro.lambda_um > 0.05f) ? nd->coro.lambda_um : 1.65f;
+                nd->coro.fpm_rad_ld = (0.5f * nd->coro.fpm_diam_um) / (nd->coro.fpm_f_num * l0);
+            }
+        }
+        else if (strcmp(k, "fpm_diam_um") == 0)
+        {
+            nd->coro.fpm_diam_um = strtof(v, NULL);
+            if (nd->coro.mode == CACAOSIM_CORO_CONE_PEDESTAL && nd->coro.fpm_f_num > 0.5f &&
+                nd->coro.fpm_diam_um > 1.0f)
+            {
+                float l0            = (nd->coro.lambda_um > 0.05f) ? nd->coro.lambda_um : 1.65f;
+                nd->coro.fpm_rad_ld = (0.5f * nd->coro.fpm_diam_um) / (nd->coro.fpm_f_num * l0);
+            }
+        }
+        else if (strcmp(k, "fpm_cone_h_um") == 0)
+        {
+            nd->coro.fpm_cone_h_um = strtof(v, NULL);
+        }
+        else if (strcmp(k, "fpm_ped_h_um") == 0)
+        {
+            nd->coro.fpm_ped_h_um = strtof(v, NULL);
+        }
+        else if (strcmp(k, "fpm_apex_rad_um") == 0)
+        {
+            nd->coro.fpm_apex_rad_um = strtof(v, NULL);
+        }
+        else if (strcmp(k, "fpm_rough_nm") == 0)
+        {
+            nd->coro.fpm_rough_nm = strtof(v, NULL);
+        }
+        else if (strcmp(k, "fpm_rough_seed") == 0)
+        {
+            nd->coro.fpm_rough_seed = strtoull(v, NULL, 10);
+        }
         else if (strcmp(k, "lowfs_refl") == 0)
         {
             nd->coro.lowfs_refl = strtof(v, NULL);

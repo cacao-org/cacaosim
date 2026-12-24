@@ -212,6 +212,7 @@ int cacaosim_bench_init(
     /* Allocate named optical beam buffers (initially monochromatic nlam = 1) */
     for (uint32_t b = 0; b < ctx->n_beams; b++)
     {
+        ctx->beams[b].pup_diam  = cfg->pup_diam;
         ctx->beams[b].nlam      = 1u;
         ctx->beams[b].poly_mode = (int32_t) CACAOSIM_POLY_NONE;
         ctx->beams[b].owns_buf  = 1;
@@ -549,6 +550,8 @@ int cacaosim_bench_init(
             ctx->beams[nd->out_idx].poly_mode =
                 (nd->coro_ctx.eff_nlam > 1) ? (int32_t) CACAOSIM_POLY_COMPLEX_FIELD
                                             : (int32_t) CACAOSIM_POLY_NONE;
+            ctx->beams[nd->out_idx].pup_diam =
+                (bin_co->pup_diam > 1e-4f) ? bin_co->pup_diam : cfg->pup_diam;
             cacaosim_disp_zero(&ctx->beams[nd->out_idx].disp);
             if (nd->lowfs_idx >= 0)
             {
@@ -563,6 +566,7 @@ int cacaosim_bench_init(
                 ctx->beams[nd->lowfs_idx].poly_mode =
                     (nd->coro_ctx.eff_nlam > 1) ? (int32_t) CACAOSIM_POLY_COMPLEX_FIELD
                                                 : (int32_t) CACAOSIM_POLY_NONE;
+                ctx->beams[nd->lowfs_idx].pup_diam = nd->coro_ctx.lowfs_out_pup_diam;
                 cacaosim_disp_zero(&ctx->beams[nd->lowfs_idx].disp);
             }
             if (connect_shm)
@@ -592,8 +596,10 @@ int cacaosim_bench_init(
         else if (nd->cfg.kind == CACAOSIM_NODE_WFE)
         {
             /* Static WFE maps are stored in SI meters [m] in SHM; auto-synthesize if absent */
-            float rms_m   = (nd->cfg.wfe_rms_nm > 0.0f) ? (nd->cfg.wfe_rms_nm * 1.0e-9f) : 0.0f;
-            float defoc_m = nd->cfg.wfe_defocus_nm * 1.0e-9f;
+            const cacaosim_beam_slot_t *bin_wfe = &ctx->beams[nd->in_idx];
+            float wfe_pdim = (bin_wfe->pup_diam > 1e-4f) ? bin_wfe->pup_diam : cfg->pup_diam;
+            float rms_m    = (nd->cfg.wfe_rms_nm > 0.0f) ? (nd->cfg.wfe_rms_nm * 1.0e-9f) : 0.0f;
+            float defoc_m  = nd->cfg.wfe_defocus_nm * 1.0e-9f;
             if (connect_shm)
             {
                 nd->img_wfe = stream_connect(nd->cfg.in_wfe);
@@ -611,12 +617,12 @@ int cacaosim_bench_init(
                         return -1;
                     }
                     nd->img_wfe.md->write = 1;
-                    cacaosim_make_wfe_m(ctx->nwf, cfg->pup_diam, ctx->pup_ptr, rms_m,
+                    cacaosim_make_wfe_m(ctx->nwf, wfe_pdim, ctx->pup_ptr, rms_m,
                                         nd->cfg.wfe_alpha, nd->cfg.wfe_seed,
                                         nd->img_wfe.im->array.F);
                     if (fabsf(defoc_m) > 1e-15f)
                     {
-                        cacaosim_add_defocus_m(ctx->nwf, cfg->pup_diam, defoc_m,
+                        cacaosim_add_defocus_m(ctx->nwf, wfe_pdim, defoc_m,
                                                nd->img_wfe.im->array.F);
                     }
                     if (nd->img_wfe.im->kw != NULL && nd->img_wfe.md->NBkw >= 1)
@@ -641,11 +647,11 @@ int cacaosim_bench_init(
                                   nd->cfg.id);
                     return -1;
                 }
-                cacaosim_make_wfe_m(ctx->nwf, cfg->pup_diam, ctx->pup_ptr, rms_m,
+                cacaosim_make_wfe_m(ctx->nwf, wfe_pdim, ctx->pup_ptr, rms_m,
                                     nd->cfg.wfe_alpha, nd->cfg.wfe_seed, nd->wfe_m_buf);
                 if (fabsf(defoc_m) > 1e-15f)
                 {
-                    cacaosim_add_defocus_m(ctx->nwf, cfg->pup_diam, defoc_m, nd->wfe_m_buf);
+                    cacaosim_add_defocus_m(ctx->nwf, wfe_pdim, defoc_m, nd->wfe_m_buf);
                 }
             }
 
@@ -665,7 +671,6 @@ int cacaosim_bench_init(
                 cacaosim_cuda_h2d_f32(nd->d_wfe_m, src_wfe, ctx->npix_wf, ctx->cuda_stream);
             }
 
-            const cacaosim_beam_slot_t *bin_wfe = &ctx->beams[nd->in_idx];
             if (bin_wfe->nlam > 1u &&
                 bench_dag_upgrade_beam_poly(ctx, &ctx->beams[nd->out_idx], bin_wfe->nlam,
                                             bin_wfe->lam_um, err_buf, err_cap) != 0)
@@ -674,6 +679,7 @@ int cacaosim_bench_init(
                 return -1;
             }
             ctx->beams[nd->out_idx].poly_mode = bin_wfe->poly_mode;
+            ctx->beams[nd->out_idx].pup_diam  = wfe_pdim;
         }
         else
         {
@@ -757,13 +763,14 @@ int cacaosim_bench_init(
             }
 
             /* Named beams always carry OPD in microns (wf_unit = 0) and integrated eff_flux_ph */
-            int rc = -1;
+            float sens_pdim = (bin_sens->pup_diam > 1e-4f) ? bin_sens->pup_diam : cfg->pup_diam;
+            int   rc        = -1;
             if (nd->cfg.kind == CACAOSIM_NODE_PYRWFS)
             {
                 uint32_t eff_st = (nd->eff_stride >= 1u) ? nd->eff_stride : 1u;
                 uint32_t m_subf = nd->eff_navg / eff_st;
                 nd->cfg.pyrwfs.nwf           = ctx->nwf;
-                nd->cfg.pyrwfs.pup_diam      = cfg->pup_diam;
+                nd->cfg.pyrwfs.pup_diam      = sens_pdim;
                 nd->cfg.pyrwfs.wf_unit       = 0;
                 nd->cfg.pyrwfs.backend       = eff_backend;
                 nd->cfg.pyrwfs.bw_frac       = nd->cfg.bw_frac;
@@ -791,7 +798,7 @@ int cacaosim_bench_init(
             else if (nd->cfg.kind == CACAOSIM_NODE_SHWFS)
             {
                 nd->cfg.shwfs.nwf          = ctx->nwf;
-                nd->cfg.shwfs.pup_diam     = cfg->pup_diam;
+                nd->cfg.shwfs.pup_diam     = sens_pdim;
                 nd->cfg.shwfs.wf_unit      = 0;
                 nd->cfg.shwfs.backend      = eff_backend;
                 nd->cfg.shwfs.bw_frac      = nd->cfg.bw_frac;
@@ -811,7 +818,7 @@ int cacaosim_bench_init(
             else if (nd->cfg.kind == CACAOSIM_NODE_ZWFS)
             {
                 nd->cfg.zwfs.nwf          = ctx->nwf;
-                nd->cfg.zwfs.pup_diam     = cfg->pup_diam;
+                nd->cfg.zwfs.pup_diam     = sens_pdim;
                 nd->cfg.zwfs.wf_unit      = 0;
                 nd->cfg.zwfs.backend      = eff_backend;
                 nd->cfg.zwfs.bw_frac      = nd->cfg.bw_frac;
@@ -831,7 +838,7 @@ int cacaosim_bench_init(
             else if (nd->cfg.kind == CACAOSIM_NODE_FPCAM)
             {
                 nd->cfg.fpcam.nwf            = ctx->nwf;
-                nd->cfg.fpcam.pup_diam       = cfg->pup_diam;
+                nd->cfg.fpcam.pup_diam       = sens_pdim;
                 nd->cfg.fpcam.wf_unit        = 0;
                 nd->cfg.fpcam.backend        = eff_backend;
                 nd->cfg.fpcam.bw_frac        = nd->cfg.bw_frac;

@@ -268,7 +268,7 @@ int bench_cfg_parse_split_mode(const char *v)
  *
  * Role:
  *   Maps `[coro.<id>] mode` strings ("lyot_spot", "phase_dimple"/"roddier", "vortex", "4qpm",
- *   "custom_mft"/"custom", "custom_fft") to `cacaosim_coro_mode_t` enumerators.
+ *   "custom_mft"/"custom", "custom_fft", "cone_pedestal") to `cacaosim_coro_mode_t` enumerators.
  *
  * Rationale:
  *   Distinguishes analytic MFT/FFT coronagraphs from arbitrary FITS/SHM mask propagators using
@@ -301,6 +301,11 @@ int bench_cfg_parse_coro_mode(const char *v)
     if (strcasecmp(v, "custom_fft") == 0)
     {
         return CACAOSIM_CORO_CUSTOM_FFT;
+    }
+    if (strcasecmp(v, "cone_pedestal") == 0 || strcasecmp(v, "cone") == 0 ||
+        strcasecmp(v, "axicon") == 0)
+    {
+        return CACAOSIM_CORO_CONE_PEDESTAL;
     }
     return atoi(v);
 }
@@ -492,6 +497,15 @@ void bench_cfg_init_node_defaults(
         nd->coro.bw_frac         = 0.0f;
         nd->coro.nlambda         = 0;
         nd->coro.mask_pha_unit   = 0;
+        nd->coro.fpm_preset      = CACAOSIM_CORO_FPM_CUSTOM;
+        nd->coro.fpm_f_num       = 28.33f;
+        nd->coro.fpm_diam_um     = 170.0f;
+        nd->coro.fpm_cone_h_um   = 7.37f;
+        nd->coro.fpm_ped_h_um    = 6.0f;
+        nd->coro.fpm_apex_rad_um = 1.0f;
+        nd->coro.fpm_rough_nm    = 7.5f;
+        nd->coro.fpm_rough_seed  = 0ULL;
+        snprintf(nd->coro.fpm_mat, sizeof(nd->coro.fpm_mat), "IP-S");
     }
     else if (kind == CACAOSIM_NODE_WFE)
     {

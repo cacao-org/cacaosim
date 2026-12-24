@@ -189,6 +189,7 @@ int main(void)
     test_temporal_oversampling_physics();
     test_chromaticity_and_poly_wfs();
     test_subaru_lyot_coro_and_llowfs();
+    test_scexao_ips_cone_pedestal_coro();
     test_options_schema_and_tui_coverage();
     test_entrance_perturbations();
     test_atm_disp_and_ao188_adc();

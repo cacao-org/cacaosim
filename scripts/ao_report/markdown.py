@@ -730,11 +730,20 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             f"see [Wind Layers Reconstruction](pyrwfs.html#wind-layers-reconstruction) "
             f"and [windlayers_summary.json](windlayers_summary.json)"
         )
-    coro_cam_note = (
-        ", plus post-Lyot H-band coronagraphic dark-hole camera (`nir_coro`, `3.0 l/D` spot)"
-        if coro_m
-        else ""
-    )
+    if coro_m:
+        if str(coro_m.get("coro_type", "")) == "cone_pedestal":
+            _fpm_short = (
+                f"`D={coro_m.get('fpm_diam_um', 170.0):.0f} um` "
+                f"{coro_m.get('fpm_mat', 'IP-S')} cone-on-pedestal FPM "
+                f"(`{coro_m['spot_radius_ld']:.2f} l/D`)"
+            )
+        else:
+            _fpm_short = f"`{coro_m.get('spot_radius_ld', 3.0):.1f} l/D` spot"
+        coro_cam_note = (
+            f", plus post-Lyot H-band coronagraphic dark-hole camera (`nir_coro`, {_fpm_short})"
+        )
+    else:
+        coro_cam_note = ""
     lines.extend(
         [
             "- **Science Cameras**: Polychromatic Soummer-MFT PSFs in Visible I-band "
@@ -771,13 +780,24 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 f"`{pscale_v:.4f} m/pix`, `{outer_khz:.1f} kHz` outer `x{ov_k}` = "
                 f"`{int_khz:.1f} kHz` / `{int_dt_us:.0f} us` internal)"
             )
-        h_arm_desc = (
-            "H-band science beam (`b_nir_sci`) -> unocculted `nir_final` monitor + "
-            "`3.0 l/D` Lyot coronagraph (`T` -> `nir_coro`; `Lyot R` -> `200 nm` Z4 defocus -> "
-            "`64x64` `wfs_lowfs` @ `500 Hz`)"
-            if coro_m
-            else "`1.65 um` H-band camera"
-        )
+        if coro_m:
+            if str(coro_m.get("coro_type", "")) == "cone_pedestal":
+                _coro_relay_str = (
+                    f"`D={coro_m.get('fpm_diam_um', 170.0):.0f} um` "
+                    f"{coro_m.get('fpm_mat', 'IP-S')} cone-on-pedestal coronagraph "
+                    f"(`{coro_m['spot_radius_ld']:.2f} l/D`)"
+                )
+            else:
+                _coro_relay_str = (
+                    f"`{coro_m.get('spot_radius_ld', 3.0):.1f} l/D` Lyot coronagraph"
+                )
+            h_arm_desc = (
+                f"H-band science beam (`b_nir_sci`) -> unocculted `nir_final` monitor + "
+                f"{_coro_relay_str} (`T` -> `nir_coro`; `Lyot R` -> `200 nm` Z4 defocus -> "
+                "`64x64` `wfs_lowfs` @ `500 Hz`)"
+            )
+        else:
+            h_arm_desc = "`1.65 um` H-band camera"
         _adc_relay = ""
         if chrom and chrom.get("adcs"):
             _a0 = chrom["adcs"][0]
@@ -1064,6 +1084,25 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             else f"**LOOP OPEN (`--no-lowfs`)**, passive `500 Hz` telemetry only "
             f"(`aol3_dmC` = `0.0 nm`, `aol2_wfszpo` = `0.0`)"
         )
+        is_cone_md = str(coro_m.get("coro_type", "")) == "cone_pedestal"
+        if is_cone_md:
+            fpm_desc_md = (
+                f"transparent {coro_m.get('fpm_mat', 'IP-S')} cone-on-pedestal FPM "
+                f"(`D = {coro_m.get('fpm_diam_um', 170.0):.0f} um`, "
+                f"`h = {coro_m.get('fpm_cone_h_um', 7.37):.2f} + "
+                f"{coro_m.get('fpm_ped_h_um', 6.0):.1f} um` @ `f/{coro_m.get('fpm_f_num', 28.33):.2f}`, "
+                f"radius **`{coro_m['spot_radius_ld']:.2f} l/D` (`{coro_m['spot_iwa_mas']:.1f} mas`)**)"
+            )
+            fpm_loss_row = (
+                f"Diffracted Beyond Reflective Lyot Stop (`D_stop = "
+                f"{coro_m.get('lowfs_pup_diam', 2.2222):.2f} D_pup`) + Polymer Loss"
+            )
+        else:
+            fpm_desc_md = (
+                f"circular occulting spot of radius **`{coro_m['spot_radius_ld']:.1f} l/D` "
+                f"(`{coro_m['spot_iwa_mas']:.1f} mas`)**"
+            )
+            fpm_loss_row = f"Absorbed by `{coro_m['spot_radius_ld']:.1f} l/D` Focal Spot"
         lines.extend(
             [
                 "",
@@ -1071,8 +1110,7 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 "",
                 f"- **Coronagraph Masking (`coro_nir`)**: Polychromatic H-band "
                 f"(`{coro_m['lambda_um']:.2f} um`, `{coro_m['bw_frac']*100:.0f}%` BW, "
-                f"`N={coro_m['nlambda']}ch`) circular occulting spot of radius "
-                f"**`{coro_m['spot_radius_ld']:.1f} l/D` (`{coro_m['spot_iwa_mas']:.1f} mas`)** "
+                f"`N={coro_m['nlambda']}ch`) {fpm_desc_md} "
                 f"paired with an undersized Subaru V-spider Lyot stop (`outer = "
                 f"{ly_s['outer']:.2f}`, `obs = {ly_s['obs']:.2f}`, `spider_w = "
                 f"{ly_s['spider_w']:.3f}`): clear-pupil intensity throughput "
@@ -1134,7 +1172,7 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                     ph_ci / lo_hz,
                 ),
                 (
-                    "Absorbed by `3.0 l/D` Focal Spot",
+                    fpm_loss_row,
                     bdl_md["frac_coro_in_fpm_absorbed"],
                     bcl_md["frac_coro_in_fpm_absorbed"],
                     "`ph/fr`",

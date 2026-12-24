@@ -88,13 +88,31 @@ extern "C" {
  */
 typedef enum
 {
-    CACAOSIM_CORO_LYOT_SPOT    = 0, /**< Subpixel Babinet MFT circular Lyot occulting spot */
-    CACAOSIM_CORO_PHASE_DIMPLE = 1, /**< Subpixel Babinet MFT Roddier phase disk */
-    CACAOSIM_CORO_VORTEX       = 2, /**< Padded 2D FFT optical vortex mask (charge 2 or 4) */
-    CACAOSIM_CORO_4QPM         = 3, /**< Padded 2D FFT four-quadrant phase mask */
-    CACAOSIM_CORO_CUSTOM_MFT   = 4, /**< User custom focal/pupil mask via Babinet Matrix-DFT */
-    CACAOSIM_CORO_CUSTOM_FFT   = 5  /**< User custom full-plane focal mask via padded 2D FFT */
+    CACAOSIM_CORO_LYOT_SPOT     = 0, /**< Subpixel Babinet MFT circular Lyot occulting spot */
+    CACAOSIM_CORO_PHASE_DIMPLE  = 1, /**< Subpixel Babinet MFT Roddier phase disk */
+    CACAOSIM_CORO_VORTEX        = 2, /**< Padded 2D FFT optical vortex mask (charge 2 or 4) */
+    CACAOSIM_CORO_4QPM          = 3, /**< Padded 2D FFT four-quadrant phase mask */
+    CACAOSIM_CORO_CUSTOM_MFT    = 4, /**< User custom focal/pupil mask via Babinet Matrix-DFT */
+    CACAOSIM_CORO_CUSTOM_FFT    = 5, /**< User custom full-plane focal mask via padded 2D FFT */
+    CACAOSIM_CORO_CONE_PEDESTAL = 6  /**< Subpixel Babinet MFT transparent cone on pedestal */
 } cacaosim_coro_mode_t;
+
+/**
+ * enum cacaosim_coro_fpm_preset_t - Built-in SCExAO Nanoscribe IP-S cone-on-pedestal FPM presets
+ * @CACAOSIM_CORO_FPM_CUSTOM:         Custom focal-plane mask geometry (no preset override).
+ * @CACAOSIM_CORO_FPM_SCEXAO_IPS_170: D = 170 um, h_cone = 7.37 um, h_ped = 6.0 um (default).
+ * @CACAOSIM_CORO_FPM_SCEXAO_IPS_200: D = 200 um, h_cone = 8.14 um, h_ped = 6.0 um.
+ * @CACAOSIM_CORO_FPM_SCEXAO_IPS_240: D = 240 um, h_cone = 10.14 um, h_ped = 6.0 um.
+ * @CACAOSIM_CORO_FPM_SCEXAO_IPS_290: D = 290 um, h_cone = 12.06 um, h_ped = 6.0 um.
+ */
+typedef enum
+{
+    CACAOSIM_CORO_FPM_CUSTOM         = 0,
+    CACAOSIM_CORO_FPM_SCEXAO_IPS_170 = 1,
+    CACAOSIM_CORO_FPM_SCEXAO_IPS_200 = 2,
+    CACAOSIM_CORO_FPM_SCEXAO_IPS_240 = 3,
+    CACAOSIM_CORO_FPM_SCEXAO_IPS_290 = 4
+} cacaosim_coro_fpm_preset_t;
 
 /**
  * enum cacaosim_lowfs_mode_t - Coronagraphic Low-Order Wavefront Sensor (LOWFS) pickoff physics
@@ -197,8 +215,17 @@ typedef struct
     float    bw_frac;         /**< Fractional bandpass dlambda/lambda0 (def: 0.20 for 3D masks) */
     int32_t  nlambda;         /**< Spectral channels (0/1 = auto from 3D masks, >1 = explicit) */
     int32_t  mask_pha_unit;   /**< Custom *_pha mask unit: 0 = phase [rad], 1 = OPD [um] */
-    int32_t  lowfs_mode;      /**< cacaosim_lowfs_mode_t: 0 = fpm_refl, 1 = lyot_refl */
-    float    lowfs_pup_diam;  /**< Pupil stop size on FPM->LOWFS path [D_pup] (<=0 -> 1.0) */
+    int32_t  lowfs_mode;         /**< cacaosim_lowfs_mode_t: 0 = fpm_refl, 1 = lyot_refl */
+    float    lowfs_pup_diam;     /**< LOWFS pupil stop diameter [D_pup] (<=0 -> 1.0; >1 wide) */
+    int32_t  fpm_preset;         /**< cacaosim_coro_fpm_preset_t (0=custom, 1..4=SCExAO IP-S) */
+    float    fpm_f_num;          /**< Focal-plane beam f-number F/# (def: 28.33 for SCExAO) */
+    float    fpm_diam_um;        /**< Cone-pedestal outer diameter D [um] (def: 170.0) */
+    float    fpm_cone_h_um;      /**< Cone height h_cone [um] above pedestal (def: 7.37) */
+    float    fpm_ped_h_um;       /**< Cylinder pedestal height h_ped [um] (def: 6.0) */
+    float    fpm_apex_rad_um;    /**< Rounded apex tip radius [um] (def: 1.0) */
+    float    fpm_rough_nm;       /**< Surface height roughness [nm RMS] (def: 7.5, 0=ideal) */
+    uint64_t fpm_rough_seed;     /**< PRNG seed for cone surface roughness (0 -> default) */
+    char     fpm_mat[32];        /**< Transparent FPM material name (def: "IP-S") */
 } cacaosim_coro_cfg_t;
 
 /**
@@ -266,6 +293,9 @@ typedef struct
     int32_t             is_babinet;
     int32_t             skip_fpm;
     int32_t             has_pup_mask;
+    int32_t             lowfs_wide_lyot;
+    float               lowfs_fov_scale;
+    float               lowfs_out_pup_diam;
     int32_t             use_cuda;
 
     /* Per-channel wavelengths [eff_nlam] in microns */
@@ -287,6 +317,8 @@ typedef struct
     /* 2D slice-0 Lyot amplitude [npix_wf] + full complex pupil/Lyot cubes [eff_nlam * npix_wf] */
     float              *lyot_mask;
     float              *lowfs_pup_mask;
+    float              *lyot_lo_aper;
+    float              *lyot_lo_refl_w;
     float              *pup_mask_cplx;
     float              *lyot_cplx;
 
@@ -295,6 +327,8 @@ typedef struct
     float              *fwd_V_cplx;
     float              *inv_U_cplx;
     float              *inv_V_cplx;
+    float              *inv_U_lo_cplx;
+    float              *inv_V_lo_cplx;
     float              *fpm_delta_cplx; /**< Complex (T(u,v,lam) - 1) [eff_nlam * npix_mft * 2] */
     float              *fpm_refl_w;     /**< Real reflected core weight [eff_nlam * npix_mft] */
 
@@ -306,6 +340,8 @@ typedef struct
     /* CPU work buffers */
     float              *cpu_epup_cplx;
     float              *cpu_ecore_cplx;
+    float              *cpu_ebox_tmp_cplx;
+    float              *cpu_ebox_cplx;
     float              *cpu_tmp_cplx;
     float              *cpu_efoc_cplx;
     float              *cpu_efoc_r_cplx;
@@ -337,6 +373,31 @@ typedef struct
     /* Opaque CUDA state allocated by cacaosim_coro_cuda.cu */
     void               *cuda_priv;
 } cacaosim_coro_ctx_t;
+
+/**
+ * cacaosim_coro_parse_fpm_preset() - Parse SCExAO IP-S cone-on-pedestal FPM preset token
+ * @s: Preset string (e.g., "scexao_ips_170", "170", "200", "240", "290", "custom").
+ *
+ * Return: `cacaosim_coro_fpm_preset_t` enum, or -1 if unrecognized.
+ */
+int32_t cacaosim_coro_parse_fpm_preset(const char *s);
+
+/**
+ * cacaosim_coro_fpm_preset_name() - Return canonical string name for an FPM preset enum
+ * @preset: `cacaosim_coro_fpm_preset_t` value.
+ *
+ * Return: Static canonical preset name ("custom", "scexao_ips_170", ...).
+ */
+const char *cacaosim_coro_fpm_preset_name(int32_t preset);
+
+/**
+ * cacaosim_coro_apply_fpm_preset() - Populate Nanoscribe IP-S cone-on-pedestal specs in `@cfg`
+ * @cfg:    Coronagraph configuration struct to update (non-NULL).
+ * @preset: `cacaosim_coro_fpm_preset_t` preset identifier (`1..4` for SCExAO IP-S masks).
+ */
+void cacaosim_coro_apply_fpm_preset(
+    cacaosim_coro_cfg_t *cfg,
+    int32_t              preset);
 
 /**
  * cacaosim_coro_init_masks() - Initialize coronagraph with custom 2D/3D pupil, FPM, & Lyot masks

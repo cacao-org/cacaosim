@@ -1096,6 +1096,8 @@ const char *coro_mode_label(int mode)
         return "CUSTOM MFT";
     case 5:
         return "CUSTOM FFT";
+    case 6:
+        return "CONE PEDESTAL";
     default:
         return "CORO";
     }

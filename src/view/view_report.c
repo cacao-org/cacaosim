@@ -226,7 +226,9 @@ static void compute_bench_scales(
                     float px = (nd->coro.fpm_pixscale_ld > 0.05f) ? nd->coro.fpm_pixscale_ld : 8.0f;
                     *out_foc_ld_pix = 1.0f / px;
                 }
-                else if (nd->coro.mode >= CACAOSIM_CORO_VORTEX)
+                else if (nd->coro.mode == CACAOSIM_CORO_VORTEX ||
+                         nd->coro.mode == CACAOSIM_CORO_4QPM ||
+                         nd->coro.mode == CACAOSIM_CORO_CUSTOM_FFT)
                 {
                     float pad = (nd->coro.pad_factor >= 2u) ? (float) nd->coro.pad_factor : 4.0f;
                     *out_foc_ld_pix = 1.0f / (pdia * pad);

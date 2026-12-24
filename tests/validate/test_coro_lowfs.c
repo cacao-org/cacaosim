@@ -767,3 +767,409 @@ void test_subaru_lyot_coro_and_llowfs(void)
 }
 
 
+/**
+ * @brief Section 17b: Validate Nanoscribe IP-S dispersion, SCExAO cone-on-pedestal FPM & LOWFS.
+ *
+ * Role:
+ *   Verifies four physical and numerical contracts for the transparent refractive cone-on-pedestal
+ *   SCExAO focal-plane mask architecture:
+ *     - IP-S optical constants (`n_hybrid`, `k_PMMA`, 18 um Beer-Lambert transmission at 2.3 um,
+ *       and smooth Cauchy extension below 1.0 um).
+ *     - All 4 SCExAO mask presets (`170`, `200`, `240`, `290` um) parse/apply/round-trip `.bench`
+ *       cleanly and deliver `> 45%` pre-Lyot and `> 40%` LOWFS flux capture with `< 3%` Lyot
+ *       leakage on Subaru H-band (`f/28.33`, `20 mm` reflective Lyot stop = `2.2222 D_pup`).
+ *     - Full wide-FOV reflective Lyot LOWFS (`lowfs_wide_lyot = 1`, propagated `pup_diam`),
+ *       energy conservation `f_tr + f_lo / R^2 == f_pre`, `+/-10 nm` Tip & Z4 Defocus linearity,
+ *       and CPU vs CUDA parity (`rel_L2 < 5e-5`).
+ *     - Deterministic seeded surface roughness (`fpm_rough_nm`, `fpm_rough_seed`).
+ *
+ * Rationale:
+ *   The cone deflects on-axis starlight to `~2.3-2.4 R_pup` at the Lyot stop; validating both
+ *   wide-FOV resampling and CPU/GPU parity locks down the coronagraphic LOWFS radiometry and
+ *   interaction-matrix fidelity across all four SCExAO masks.
+ */
+void test_scexao_ips_cone_pedestal_coro(void)
+{
+    printf("\n[17b] SCExAO Nanoscribe IP-S Cone-on-Pedestal FPM & Wide-FOV Reflective LOWFS\n");
+
+    char err[256] = { 0 };
+    char det[256] = { 0 };
+
+    /* 1. Nanoscribe IP-S optical constants (n_hybrid & k_PMMA) */
+    const double lam_ref[6] = { 1.0, 1.65, 1.7, 2.0, 2.3, 2.4 };
+    const double n_ref[6]   = { 1.50172, 1.49256, 1.49214, 1.49096, 1.48613, 1.48806 };
+    const double k_ref[6]   = { 1.21e-7, 1.82e-5, 6.74e-5, 2.34e-5, 5.01e-3, 5.18e-3 };
+
+    double max_n_err = 0.0;
+    double max_k_err = 0.0;
+    for (int i = 0; i < 6; i++)
+    {
+        double nv = cacaosim_optic_glass_n("IP-S", lam_ref[i]);
+        double kv = cacaosim_optic_glass_k("IP-S", lam_ref[i]);
+        max_n_err = fmax(max_n_err, fabs(nv - n_ref[i]));
+        max_k_err = fmax(max_k_err, fabs(kv - k_ref[i]));
+    }
+    double n_alias  = cacaosim_optic_glass_n("Nanoscribe_IP-S", 1.65);
+    double k_alias  = cacaosim_optic_glass_k("IPS", 2.30);
+    double n_080    = cacaosim_optic_glass_n("IP-S", 0.80);
+    double k_080    = cacaosim_optic_glass_k("IP-S", 0.80);
+    double t18_230  = exp(-4.0 * M_PI * k_alias * 18.0 / 2.30);
+    int    ips_ok   = (max_n_err < 1e-6 && max_k_err < 1e-8 && fabs(n_alias - 1.49256) < 1e-6 &&
+                       n_080 > 1.50172 && fabs(k_080 - 1.21e-7) < 1e-9 &&
+                       fabs(t18_230 - 0.6111) < 1e-3);
+    snprintf(det, sizeof(det), "max_dn=%.1e, max_dk=%.1e, n(0.8)=%.5f, T18um(2.3)=%.2f%%",
+             max_n_err, max_k_err, n_080, 100.0 * t18_230);
+    check_cond(ips_ok, "Nanoscribe IP-S n_hybrid & k_PMMA dispersion", det);
+
+    /* 2. All 4 SCExAO mask presets: parse/apply + Subaru H-band flux & rejection sweep */
+    static const int    k_presets[4] = { CACAOSIM_CORO_FPM_SCEXAO_IPS_170,
+                                         CACAOSIM_CORO_FPM_SCEXAO_IPS_200,
+                                         CACAOSIM_CORO_FPM_SCEXAO_IPS_240,
+                                         CACAOSIM_CORO_FPM_SCEXAO_IPS_290 };
+    static const char  *k_tokens[4]  = { "170", "scexao_ips_200", "240", "scexao_ips_290" };
+    static const float  k_diams[4]   = { 170.0f, 200.0f, 240.0f, 290.0f };
+    static const float  k_hcones[4]  = { 7.37f, 8.14f, 10.14f, 12.06f };
+
+    int   preset_ok  = 1;
+    float min_f_lo   = 1.0f;
+    float max_f_tr   = 0.0f;
+    float max_corosr = 0.0f;
+
+    const char *bench_tpl =
+        "[bench]\n"
+        "name          = \"scexao_ips_cone_test\"\n"
+        "nwf           = 128\n"
+        "pup_diam      = 0.9375\n"
+        "pupil_geom    = \"subaru\"\n"
+        "tput_tel      = 0.20\n"
+        "star_mag      = 5.0\n"
+        "master_hz     = 2000.0\n"
+        "backend       = \"cpu\"\n"
+        "\n"
+        "[coro.coro_nir]\n"
+        "in                 = \"b_pup\"\n"
+        "out                = \"b_coro\"\n"
+        "out_lowfs          = \"b_lowfs\"\n"
+        "out_pre_lyot       = \"coro_pre_lyot\"\n"
+        "out_pre_lyot_long  = \"coro_pre_lyot_long\"\n"
+        "mode               = \"cone_pedestal\"\n"
+        "fpm_preset         = \"%s\"\n"
+        "fpm_rough_seed     = 12345\n"
+        "lambda_um          = 1.65\n"
+        "bw_frac            = 0.18\n"
+        "nlambda            = 5\n"
+        "n_mft              = 96\n"
+        "lowfs_mode         = \"lyot_refl\"\n"
+        "lowfs_pup_diam     = 2.2222\n"
+        "lowfs_refl         = 0.95\n"
+        "tput               = 0.92\n"
+        "lyot_outer         = 0.85\n"
+        "lyot_obs           = 0.38\n"
+        "lyot_nspider       = 4\n"
+        "lyot_spider_w      = 0.040\n"
+        "lyot_spider_deg    = 51.75\n"
+        "lyot_spider_offset = 0.08289\n"
+        "\n"
+        "[fpcam.nir_coro]\n"
+        "in            = \"b_coro\"\n"
+        "out_cam       = \"psf_nir_coro\"\n"
+        "ncam          = 64\n"
+        "prop_mode     = \"mft\"\n"
+        "lambda_um     = 1.65\n"
+        "bw_frac       = 0.18\n"
+        "nlambda       = 5\n"
+        "pixscale_ld   = 2.5\n"
+        "photon_noise  = 0\n"
+        "ron_e         = 0.0\n"
+        "bias_adu      = 0.0\n"
+        "out_dtype     = \"float32\"\n"
+        "\n"
+        "[wfe.lowfs_defoc]\n"
+        "in         = \"b_lowfs\"\n"
+        "out        = \"b_lowfs_defoc\"\n"
+        "in_wfe     = \"csim_lowfs_defoc\"\n"
+        "rms_nm     = 0.0\n"
+        "defocus_nm = 200.0\n"
+        "wfe_gain   = 1.0\n"
+        "tput       = 0.98\n"
+        "\n"
+        "[fpcam.wfs_lowfs]\n"
+        "in            = \"b_lowfs_defoc\"\n"
+        "out_cam       = \"csim_wfs_lowfs\"\n"
+        "is_wfs        = 1\n"
+        "ncam          = 64\n"
+        "prop_mode     = \"mft\"\n"
+        "lambda_um     = 1.65\n"
+        "bw_frac       = 0.18\n"
+        "nlambda       = 5\n"
+        "pixscale_ld   = 2.0\n"
+        "photon_noise  = 0\n"
+        "ron_e         = 0.0\n"
+        "bias_adu      = 0.0\n"
+        "out_dtype     = \"float32\"\n";
+
+    char bench_buf[4096];
+    char fmt_buf[8192];
+
+    for (int m = 0; m < 4; m++)
+    {
+        int parsed = cacaosim_coro_parse_fpm_preset(k_tokens[m]);
+        cacaosim_coro_cfg_t tcfg = { 0 };
+        cacaosim_coro_apply_fpm_preset(&tcfg, parsed);
+        if (parsed != k_presets[m] || fabsf(tcfg.fpm_diam_um - k_diams[m]) > 1e-4f ||
+            fabsf(tcfg.fpm_cone_h_um - k_hcones[m]) > 1e-4f ||
+            fabsf(tcfg.fpm_ped_h_um - 6.0f) > 1e-4f ||
+            fabsf(tcfg.fpm_apex_rad_um - 1.0f) > 1e-4f ||
+            fabsf(tcfg.fpm_rough_nm - 7.5f) > 1e-4f ||
+            fabsf(tcfg.fpm_f_num - 28.33f) > 1e-4f || strcmp(tcfg.fpm_mat, "IP-S") != 0)
+        {
+            preset_ok = 0;
+        }
+
+        snprintf(bench_buf, sizeof(bench_buf), bench_tpl,
+                 cacaosim_coro_fpm_preset_name(k_presets[m]));
+        cacaosim_bench_cfg_t c0, c1;
+        if (cacaosim_bench_parse_str(bench_buf, &c0, err, sizeof(err)) != 0 ||
+            cacaosim_bench_format_str(&c0, fmt_buf, sizeof(fmt_buf)) <= 0 ||
+            cacaosim_bench_parse_str(fmt_buf, &c1, err, sizeof(err)) != 0)
+        {
+            preset_ok = 0;
+            continue;
+        }
+        if (c1.nodes[0].coro.mode != CACAOSIM_CORO_CONE_PEDESTAL ||
+            c1.nodes[0].coro.fpm_preset != k_presets[m] ||
+            fabsf(c1.nodes[0].coro.fpm_diam_um - k_diams[m]) > 1e-3f ||
+            fabsf(c1.nodes[0].coro.fpm_cone_h_um - k_hcones[m]) > 1e-3f ||
+            fabsf(c1.nodes[0].coro.lowfs_pup_diam - 2.2222f) > 1e-4f ||
+            c1.nodes[0].coro.fpm_rough_seed != 12345ULL)
+        {
+            preset_ok = 0;
+            continue;
+        }
+
+        cacaosim_bench_ctx_t ctx;
+        if (cacaosim_bench_init(&ctx, &c1, NULL, 0, err, sizeof(err)) != 0)
+        {
+            preset_ok = 0;
+            continue;
+        }
+        cacaosim_bench_step(&ctx, NULL, NULL, 0.0f, NULL);
+        float f_lo = ctx.nodes[0].coro_ctx.last_frac_lowfs;
+        float f_tr = ctx.nodes[0].coro_ctx.last_frac_lyot_trans;
+        float sr   = ctx.last_strehl_inst;
+        if (f_lo < min_f_lo)
+        {
+            min_f_lo = f_lo;
+        }
+        if (f_tr > max_f_tr)
+        {
+            max_f_tr = f_tr;
+        }
+        if (sr > max_corosr)
+        {
+            max_corosr = sr;
+        }
+        if (!ctx.nodes[0].coro_ctx.lowfs_wide_lyot || f_lo < 0.45f || f_tr > 0.025f ||
+            sr > 1.5e-2f)
+        {
+            preset_ok = 0;
+        }
+        cacaosim_bench_free(&ctx);
+    }
+
+    snprintf(det, sizeof(det), "4 masks (170..290um): min_f_lo=%.3f, max_f_tr=%.3f, max_SR=%.2e",
+             min_f_lo, max_f_tr, max_corosr);
+    check_cond(preset_ok, "All 4 SCExAO IP-S presets round-trip & flux budget", det);
+
+    /* 3. Default 170 um mask: wide-FOV LOWFS budget, linearity & CPU/CUDA parity */
+    const uint32_t nwf  = 128u;
+    const uint64_t npix = (uint64_t) nwf * nwf;
+    float         *opd  = (float *) calloc(npix, sizeof(float));
+
+    snprintf(bench_buf, sizeof(bench_buf), bench_tpl, "scexao_ips_170");
+    cacaosim_bench_cfg_t cfg170;
+    cacaosim_bench_ctx_t ctx;
+    int ok_init = (cacaosim_bench_parse_str(bench_buf, &cfg170, err, sizeof(err)) == 0 &&
+                   cacaosim_bench_init(&ctx, &cfg170, NULL, 0, err, sizeof(err)) == 0);
+    if (ok_init)
+    {
+        cacaosim_bench_step(&ctx, NULL, NULL, 0.0f, NULL);
+
+        float  f_pre      = ctx.nodes[0].coro_ctx.last_frac_pre_lyot;
+        float  f_tr       = ctx.nodes[0].coro_ctx.last_frac_lyot_trans;
+        float  f_lo       = ctx.nodes[0].coro_ctx.last_frac_lowfs;
+        float  coro_sr    = ctx.last_strehl_inst;
+        double e_part_err = fabs((double) f_tr + (double) f_lo / (0.95 * 0.95) - (double) f_pre);
+        float  lo_pd_exp  = 0.9375f / 2.2222f;
+        float  lo_pd_got  = ctx.beams[ctx.nodes[0].lowfs_idx].pup_diam;
+        float  fp_pd_got  = ctx.nodes[3].fpcam_ctx.cfg.pup_diam;
+
+        int    s_coro  = cacaosim_bench_find_sensor(&ctx, "nir_coro");
+        int    s_lowfs = cacaosim_bench_find_sensor(&ctx, "wfs_lowfs");
+        float *i0      = (float *) calloc(64u * 64u, sizeof(float));
+        float *ip      = (float *) calloc(64u * 64u, sizeof(float));
+        float *im      = (float *) calloc(64u * 64u, sizeof(float));
+        memcpy(i0, cacaosim_bench_sensor_f32(&ctx, s_lowfs), 64u * 64u * sizeof(float));
+
+        ctx.calib_fast = 1;
+        snprintf(ctx.calib_wfs_out, sizeof(ctx.calib_wfs_out), "csim_wfs_lowfs");
+        ctx.cfg.wf_unit = CACAOSIM_WFUNIT_OPD_UM;
+        const float ctr  = 0.5f * (float) (nwf - 1u);
+        const float d_px = 0.9375f * (float) nwf;
+
+        for (uint32_t y = 0; y < nwf; y++)
+        {
+            for (uint32_t x = 0; x < nwf; x++)
+            {
+                float xn         = ((float) x - ctr) / (0.5f * d_px);
+                opd[y * nwf + x] = 0.010f * 2.0f * xn; /* +10 nm RMS Tip */
+            }
+        }
+        cacaosim_bench_step(&ctx, opd, NULL, 1.0f, NULL);
+        memcpy(ip, cacaosim_bench_sensor_f32(&ctx, s_lowfs), 64u * 64u * sizeof(float));
+        cacaosim_bench_step(&ctx, opd, NULL, -1.0f, NULL);
+        memcpy(im, cacaosim_bench_sensor_f32(&ctx, s_lowfs), 64u * 64u * sizeof(float));
+
+        double tip_dot = 0.0, tip_np = 0.0, tip_nm = 0.0;
+        for (size_t k = 0; k < 64u * 64u; k++)
+        {
+            double dp = (double) ip[k] - (double) i0[k];
+            double dm = (double) im[k] - (double) i0[k];
+            tip_dot += dp * dm;
+            tip_np += dp * dp;
+            tip_nm += dm * dm;
+        }
+        double tip_cos = tip_dot / (sqrt(tip_np * tip_nm) + 1e-30);
+
+        for (uint32_t y = 0; y < nwf; y++)
+        {
+            float yn = ((float) y - ctr) / (0.5f * d_px);
+            for (uint32_t x = 0; x < nwf; x++)
+            {
+                float xn         = ((float) x - ctr) / (0.5f * d_px);
+                float r2         = xn * xn + yn * yn;
+                opd[y * nwf + x] = 0.010f * 1.7320508f * (2.0f * r2 - 1.0f); /* +10 nm Z4 */
+            }
+        }
+        cacaosim_bench_step(&ctx, opd, NULL, 1.0f, NULL);
+        memcpy(ip, cacaosim_bench_sensor_f32(&ctx, s_lowfs), 64u * 64u * sizeof(float));
+        cacaosim_bench_step(&ctx, opd, NULL, -1.0f, NULL);
+        memcpy(im, cacaosim_bench_sensor_f32(&ctx, s_lowfs), 64u * 64u * sizeof(float));
+
+        double foc_dot = 0.0, foc_np = 0.0, foc_nm = 0.0;
+        for (size_t k = 0; k < 64u * 64u; k++)
+        {
+            double dp = (double) ip[k] - (double) i0[k];
+            double dm = (double) im[k] - (double) i0[k];
+            foc_dot += dp * dm;
+            foc_np += dp * dp;
+            foc_nm += dm * dm;
+        }
+        double foc_cos = foc_dot / (sqrt(foc_np * foc_nm) + 1e-30);
+
+        /* CPU vs CUDA parity under 10 nm Z4 aberration */
+        double gpu_err = 0.0;
+        if (cacaosim_cuda_available())
+        {
+            ctx.calib_fast       = 0;
+            ctx.calib_wfs_out[0] = '\0';
+            cacaosim_bench_step(&ctx, opd, NULL, 1.0f, NULL);
+
+            cacaosim_bench_cfg_t bg = cfg170;
+            bg.backend              = CACAOSIM_BACKEND_CUDA;
+            bg.wf_unit              = CACAOSIM_WFUNIT_OPD_UM;
+            cacaosim_bench_ctx_t cg;
+            if (cacaosim_bench_init(&cg, &bg, NULL, 0, err, sizeof(err)) == 0)
+            {
+                cacaosim_bench_step(&cg, opd, NULL, 1.0f, NULL);
+                gpu_err = fmax(rel_l2_f32(cacaosim_bench_sensor_f32(&ctx, s_coro),
+                                          cacaosim_bench_sensor_f32(&cg, s_coro), 64u * 64u),
+                               rel_l2_f32(cacaosim_bench_sensor_f32(&ctx, s_lowfs),
+                                          cacaosim_bench_sensor_f32(&cg, s_lowfs), 64u * 64u));
+                gpu_err = fmax(gpu_err,
+                               rel_l2_f32(ctx.nodes[0].coro_ctx.cpu_pre_lyot_int,
+                                          cg.nodes[0].coro_ctx.cpu_pre_lyot_int, nwf * nwf));
+                gpu_err = fmax(gpu_err,
+                               fabs((double) ctx.nodes[0].coro_ctx.last_frac_lowfs -
+                                    (double) cg.nodes[0].coro_ctx.last_frac_lowfs));
+                cacaosim_bench_free(&cg);
+            }
+            else
+            {
+                gpu_err = 1.0;
+            }
+        }
+
+        snprintf(det, sizeof(det),
+                 "f_pre=%.3f, f_lo=%.3f, f_tr=%.3f, sr=%.2e, tip=%.3f, foc=%.3f, gpu=%.2e", f_pre,
+                 f_lo, f_tr, coro_sr, tip_cos, foc_cos, gpu_err);
+        /* Fine science Lyot grid vs wide 2.2222x LOWFS Lyot grid differ by < 1e-3 in Lyot edge */
+        check_cond(f_pre > 0.48f && f_lo > 0.45f && coro_sr < 1.5e-2f && e_part_err < 2e-3 &&
+                       fabsf(lo_pd_got - lo_pd_exp) < 1e-4f &&
+                       fabsf(fp_pd_got - lo_pd_exp) < 1e-4f && tip_np > 1.0 && tip_cos < -0.97 &&
+                       foc_np > 1.0 && foc_cos < -0.95 && gpu_err < 5e-5,
+                   "SCExAO 170um cone FPM wide-FOV LOWFS & GPU parity", det);
+
+        free(im);
+        free(ip);
+        free(i0);
+        cacaosim_bench_free(&ctx);
+    }
+    else
+    {
+        check_cond(0, "SCExAO 170um cone FPM .bench init", err);
+    }
+
+    /* 4. Deterministic surface roughness & zero-roughness invariance */
+    cacaosim_bench_cfg_t rcfg_a = cfg170;
+    cacaosim_bench_cfg_t rcfg_b = cfg170;
+    cacaosim_bench_cfg_t rcfg_z = cfg170;
+    rcfg_a.nodes[0].coro.fpm_rough_seed = 777ULL;
+    rcfg_b.nodes[0].coro.fpm_rough_seed = 888ULL;
+    rcfg_z.nodes[0].coro.fpm_rough_nm   = 0.0f;
+    rcfg_z.nodes[0].coro.fpm_rough_seed = 777ULL;
+
+    cacaosim_bench_ctx_t ra1, ra2, rb, rz1, rz2;
+    cacaosim_bench_cfg_t rcfg_z2 = rcfg_z;
+    rcfg_z2.nodes[0].coro.fpm_rough_seed = 999ULL;
+
+    int r_ok = (cacaosim_bench_init(&ra1, &rcfg_a, NULL, 0, err, sizeof(err)) == 0 &&
+                cacaosim_bench_init(&ra2, &rcfg_a, NULL, 0, err, sizeof(err)) == 0 &&
+                cacaosim_bench_init(&rb, &rcfg_b, NULL, 0, err, sizeof(err)) == 0 &&
+                cacaosim_bench_init(&rz1, &rcfg_z, NULL, 0, err, sizeof(err)) == 0 &&
+                cacaosim_bench_init(&rz2, &rcfg_z2, NULL, 0, err, sizeof(err)) == 0);
+    if (r_ok)
+    {
+        cacaosim_bench_step(&ra1, NULL, NULL, 0.0f, NULL);
+        cacaosim_bench_step(&ra2, NULL, NULL, 0.0f, NULL);
+        cacaosim_bench_step(&rb, NULL, NULL, 0.0f, NULL);
+        cacaosim_bench_step(&rz1, NULL, NULL, 0.0f, NULL);
+        cacaosim_bench_step(&rz2, NULL, NULL, 0.0f, NULL);
+
+        int    sc       = cacaosim_bench_find_sensor(&ra1, "nir_coro");
+        double err_same = rel_l2_f32(cacaosim_bench_sensor_f32(&ra1, sc),
+                                     cacaosim_bench_sensor_f32(&ra2, sc), 64u * 64u);
+        double err_diff = rel_l2_f32(cacaosim_bench_sensor_f32(&ra1, sc),
+                                     cacaosim_bench_sensor_f32(&rb, sc), 64u * 64u);
+        double err_zero = rel_l2_f32(cacaosim_bench_sensor_f32(&rz1, sc),
+                                     cacaosim_bench_sensor_f32(&rz2, sc), 64u * 64u);
+        snprintf(det, sizeof(det), "same_seed=%.1e, diff_seed=%.2e, zero_rough=%.1e", err_same,
+                 err_diff, err_zero);
+        check_cond(err_same < 1e-7 && err_diff > 1e-4 && err_zero < 1e-7,
+                   "Cone FPM surface roughness seed determinism", det);
+
+        cacaosim_bench_free(&rz2);
+        cacaosim_bench_free(&rz1);
+        cacaosim_bench_free(&rb);
+        cacaosim_bench_free(&ra2);
+        cacaosim_bench_free(&ra1);
+    }
+    else
+    {
+        check_cond(0, "Cone FPM roughness init", err);
+    }
+
+    free(opd);
+}
+
+

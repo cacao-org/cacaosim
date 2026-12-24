@@ -80,6 +80,15 @@ static float    param_fpm_phase                                = 3.14159265f;
 static float    param_fpm_pixscale                             = 8.0f;
 static int32_t  param_pha_unit                                 = 0;
 static int32_t  param_vortex_l                                 = 2;
+static char     param_fpm_preset[FUNCTION_PARAMETER_STRMAXLEN] = "custom";
+static char     param_fpm_mat[FUNCTION_PARAMETER_STRMAXLEN]    = "IP-S";
+static float    param_fpm_f_num                                = 28.33f;
+static float    param_fpm_diam_um                              = 170.0f;
+static float    param_fpm_cone_h_um                            = 7.37f;
+static float    param_fpm_ped_h_um                             = 6.0f;
+static float    param_fpm_apex_rad_um                          = 1.0f;
+static float    param_fpm_rough_nm                             = 7.5f;
+static uint64_t param_fpm_rough_seed                           = 0ULL;
 static int32_t  param_lowfs_mode                               = 0;
 static float    param_lowfs_pup_diam                           = 1.0f;
 static float    param_lowfs_refl                               = 0.95f;
@@ -129,9 +138,9 @@ static int32_t  param_backend                                  = 0;
     X(".nwf", &param_nwf, FPTYPE_UINT32, 0, FPFLAG_DEFAULT_INPUT,                       \
       "Fallback pupil grid size [pixels] (default: 128)")                               \
     X(".coro_mode", &param_coro_mode, FPTYPE_INT32, 0, FPFLAG_DEFAULT_INPUT,            \
-      "0=Lyot, 1=dimple, 2=vortex, 3=4QPM, 4=custom MFT, 5=custom FFT")                 \
+      "0=Lyot, 1=dimple, 2=vortex, 3=4QPM, 4=custom MFT, 5=custom FFT, 6=cone_pedestal") \
     X(".n_mft", &param_n_mft, FPTYPE_UINT32, 0, FPFLAG_DEFAULT_INPUT,                   \
-      "Babinet MFT core resolution for modes 0..1 (default: 48)")                       \
+      "Babinet MFT core resolution for modes 0, 1, 6 (default: 48; 96 for cone)")       \
     X(".pad_factor", &param_pad_factor, FPTYPE_UINT32, 0, FPFLAG_DEFAULT_INPUT,         \
       "2D FFT padding factor for modes 2, 3, 5 (>=2, default: 4)")                      \
     X(".pup_diam", &param_pup_diam, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,            \
@@ -154,11 +163,30 @@ static int32_t  param_backend                                  = 0;
       "Custom *_pha mask unit: 0 = radians, 1 = OPD [um] (default: 0)")                 \
     X(".vortex_charge", &param_vortex_l, FPTYPE_INT32, 0, FPFLAG_DEFAULT_INPUT,         \
       "Optical vortex topological charge (2 or 4, default: 2)")                         \
+    X(".fpm_preset", param_fpm_preset, FPTYPE_STRING, 0, FPFLAG_DEFAULT_INPUT,          \
+      "Cone FPM preset: custom, scexao_ips_170, scexao_ips_200, scexao_ips_240, 290")   \
+    X(".fpm_mat", param_fpm_mat, FPTYPE_STRING, 0, FPFLAG_DEFAULT_INPUT,                \
+      "Transparent cone FPM optical material (default: IP-S)")                          \
+    X(".fpm_f_num", &param_fpm_f_num, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,          \
+      "Focal-plane beam f-number F/# for cone_pedestal (default: 28.33)")               \
+    X(".fpm_diam_um", &param_fpm_diam_um, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,      \
+      "Cone-on-pedestal FPM physical diameter D [um] (default: 170.0)")                 \
+    X(".fpm_cone_h_um", &param_fpm_cone_h_um, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,  \
+      "Cone height h_cone [um] above pedestal (default: 7.37)")                         \
+    X(".fpm_ped_h_um", &param_fpm_ped_h_um, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,    \
+      "Cylinder pedestal height h_ped [um] (default: 6.0)")                             \
+    X(".fpm_apex_rad_um", &param_fpm_apex_rad_um, FPTYPE_FLOAT32, 0,                    \
+      FPFLAG_DEFAULT_INPUT,                                                             \
+      "Rounded cone apex tip radius [um] (default: 1.0)")                               \
+    X(".fpm_rough_nm", &param_fpm_rough_nm, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,    \
+      "Cone-pedestal surface roughness [nm RMS] (default: 7.5)")                        \
+    X(".fpm_rough_seed", &param_fpm_rough_seed, FPTYPE_UINT64, 0, FPFLAG_DEFAULT_INPUT, \
+      "Deterministic PRNG seed for FPM surface roughness (0 = default)")                \
     X(".lowfs_mode", &param_lowfs_mode, FPTYPE_INT32, 0,                                \
       FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,                                           \
       "LOWFS pickoff: 0=fpm_refl (FPM absorbed), 1=lyot_refl (Lyot stop reflected)")    \
     X(".lowfs_pup_diam", &param_lowfs_pup_diam, FPTYPE_FLOAT32, 0, FPFLAG_DEFAULT_INPUT,\
-      "Pupil aperture size on FPM->LOWFS path [D_pup] (default: 1.0)")                  \
+      "LOWFS pupil/Lyot stop diameter [D_pup] (default: 1.0; >1 widens lyot_refl FOV)") \
     X(".lowfs_refl", &param_lowfs_refl, FPTYPE_FLOAT32, 0,                              \
       FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,                                           \
       "Amplitude reflectivity into out_lowfs port (default: 0.95)")                     \
@@ -318,32 +346,48 @@ static MILK_HOT errno_t coro_compute(const MILK_RUNNABLE *self)
         return RETURN_FAILURE;
     }
 
+    int32_t fpm_preset_id = cacaosim_coro_parse_fpm_preset(param_fpm_preset);
+    if (fpm_preset_id < 0)
+    {
+        fpm_preset_id = CACAOSIM_CORO_FPM_CUSTOM;
+    }
+
     cacaosim_coro_cfg_t cfg = {
-        .nwf             = nwf,
-        .mode            = param_coro_mode,
-        .n_mft           = param_n_mft,
-        .pad_factor      = param_pad_factor,
-        .pup_diam        = param_pup_diam,
-        .lambda_um       = param_lambda_um,
-        .fpm_rad_ld      = param_fpm_rad_ld,
-        .fpm_amp         = param_fpm_amp,
-        .fpm_phase_rad   = param_fpm_phase,
-        .vortex_charge   = param_vortex_l,
-        .lowfs_refl      = param_lowfs_refl,
-        .lyot_outer      = param_lyot_outer,
-        .lyot_obs        = param_lyot_obs,
+        .nwf                = nwf,
+        .mode               = param_coro_mode,
+        .n_mft              = param_n_mft,
+        .pad_factor         = param_pad_factor,
+        .pup_diam           = param_pup_diam,
+        .lambda_um          = param_lambda_um,
+        .fpm_rad_ld         = param_fpm_rad_ld,
+        .fpm_amp            = param_fpm_amp,
+        .fpm_phase_rad      = param_fpm_phase,
+        .vortex_charge      = param_vortex_l,
+        .lowfs_refl         = param_lowfs_refl,
+        .lyot_outer         = param_lyot_outer,
+        .lyot_obs           = param_lyot_obs,
         .lyot_nspider       = param_lyot_nspider,
         .lyot_spider_w      = param_lyot_spid_w,
         .lyot_spider_deg    = param_lyot_spid_deg,
         .lyot_spider_offset = param_lyot_spid_off,
         .backend            = param_backend,
-        .fpm_pixscale_ld = param_fpm_pixscale,
-        .bw_frac         = param_bw_frac,
-        .nlambda         = param_nlambda,
-        .mask_pha_unit   = param_pha_unit,
-        .lowfs_mode      = param_lowfs_mode,
-        .lowfs_pup_diam  = param_lowfs_pup_diam,
+        .fpm_pixscale_ld    = param_fpm_pixscale,
+        .bw_frac            = param_bw_frac,
+        .nlambda            = param_nlambda,
+        .mask_pha_unit      = param_pha_unit,
+        .lowfs_mode         = param_lowfs_mode,
+        .lowfs_pup_diam     = param_lowfs_pup_diam,
+        .fpm_preset         = fpm_preset_id,
+        .fpm_f_num          = param_fpm_f_num,
+        .fpm_diam_um        = param_fpm_diam_um,
+        .fpm_cone_h_um      = param_fpm_cone_h_um,
+        .fpm_ped_h_um       = param_fpm_ped_h_um,
+        .fpm_apex_rad_um    = param_fpm_apex_rad_um,
+        .fpm_rough_nm       = param_fpm_rough_nm,
+        .fpm_rough_seed     = param_fpm_rough_seed,
     };
+    snprintf(cfg.fpm_mat, sizeof(cfg.fpm_mat), "%.31s",
+             (param_fpm_mat[0] != '\0') ? param_fpm_mat : "IP-S");
 
     cacaosim_coro_ctx_t coro_ctx;
     int                 init_rc = cacaosim_coro_init_masks(&coro_ctx, &cfg, &masks, NULL);

@@ -43,6 +43,7 @@ void test_zwfs_and_coro_physics(void);
 void test_custom_coro_masks_and_poly_cube(void);
 void test_coro_lowfs_wfe_and_scales(void);
 void test_subaru_lyot_coro_and_llowfs(void);
+void test_scexao_ips_cone_pedestal_coro(void);
 void test_multistage_bench_dag(void);
 void test_bench_configurator_and_tui(void);
 void test_options_schema_and_tui_coverage(void);

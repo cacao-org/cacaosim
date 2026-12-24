@@ -10,8 +10,8 @@
  *   Implements the host cold-path initialization, precomputation of polychromatic Fourier optical
  *   operators, hot-path CPU diffraction kernels (OpenBLAS `cblas_cgemm` Matrix-DFT and FFTW3f
  *   padded 2D FFTs), and unified CPU/CUDA backend dispatchers for `cacaosim.coro`. Supports all
- *   six coronagraph modes (`lyot_spot`, `phase_dimple`, `vortex`, `fqpm`, `custom_mft`,
- *   `custom_fft`), arbitrary 2D/3D `[Nx, Ny, Nlambda]` pupil/focal/Lyot amplitude and phase/OPD
+ *   seven coronagraph modes (`lyot_spot`, `phase_dimple`, `vortex`, `fqpm`, `custom_mft`,
+ *   `custom_fft`, `cone_pedestal`), arbitrary 2D/3D `[Nx, Ny, Nlambda]` pupil/focal/Lyot amplitude and phase/OPD
  *   mask cubes, complex post-Lyot `[OPD_um, Amplitude]` extraction, and dual `out_lowfs` pickoff
  *   physics (`fpm_refl` with relay pupil stop `lowfs_pup_diam` vs `lyot_refl` reflective Lyot).
  *
@@ -40,9 +40,11 @@
 
 #define _GNU_SOURCE
 #include <cblas.h>
+#include <ctype.h>
 #include <fftw3.h>
 #include <math.h>
 #include <omp.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -50,7 +52,9 @@
 #include "milk_compiler.h"
 #include "common/cacaosim_beam.h"
 #include "common/cacaosim_cuda.h"
+#include "common/cacaosim_rng.h"
 #include "coro/cacaosim_coro.h"
+#include "optic/cacaosim_optic.h"
 #include "pupil/cacaosim_pupil.h"
 
 /*
@@ -58,6 +62,227 @@
  * evaluates to NULL safely when linked against MKL, BLIS, or Netlib CBLAS.
  */
 extern void openblas_set_num_threads(int num_threads) __attribute__((weak));
+
+static int coro_str_eq_ci(const char *a, const char *b)
+{
+    if (a == NULL || b == NULL)
+    {
+        return 0;
+    }
+    while (*a && *b)
+    {
+        if (tolower((unsigned char) *a) != tolower((unsigned char) *b))
+        {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+int32_t cacaosim_coro_parse_fpm_preset(const char *s)
+{
+    if (s == NULL || s[0] == '\0')
+    {
+        return CACAOSIM_CORO_FPM_CUSTOM;
+    }
+    if (coro_str_eq_ci(s, "custom") || coro_str_eq_ci(s, "none") || coro_str_eq_ci(s, "0"))
+    {
+        return CACAOSIM_CORO_FPM_CUSTOM;
+    }
+    if (coro_str_eq_ci(s, "scexao_ips_170") || coro_str_eq_ci(s, "ips_170") ||
+        coro_str_eq_ci(s, "cone_170") || coro_str_eq_ci(s, "170") ||
+        coro_str_eq_ci(s, "170um") || coro_str_eq_ci(s, "mask1") ||
+        coro_str_eq_ci(s, "smallest") || coro_str_eq_ci(s, "1"))
+    {
+        return CACAOSIM_CORO_FPM_SCEXAO_IPS_170;
+    }
+    if (coro_str_eq_ci(s, "scexao_ips_200") || coro_str_eq_ci(s, "ips_200") ||
+        coro_str_eq_ci(s, "cone_200") || coro_str_eq_ci(s, "200") ||
+        coro_str_eq_ci(s, "200um") || coro_str_eq_ci(s, "mask2") || coro_str_eq_ci(s, "2"))
+    {
+        return CACAOSIM_CORO_FPM_SCEXAO_IPS_200;
+    }
+    if (coro_str_eq_ci(s, "scexao_ips_240") || coro_str_eq_ci(s, "ips_240") ||
+        coro_str_eq_ci(s, "cone_240") || coro_str_eq_ci(s, "240") ||
+        coro_str_eq_ci(s, "240um") || coro_str_eq_ci(s, "mask3") || coro_str_eq_ci(s, "3"))
+    {
+        return CACAOSIM_CORO_FPM_SCEXAO_IPS_240;
+    }
+    if (coro_str_eq_ci(s, "scexao_ips_290") || coro_str_eq_ci(s, "ips_290") ||
+        coro_str_eq_ci(s, "cone_290") || coro_str_eq_ci(s, "290") ||
+        coro_str_eq_ci(s, "290um") || coro_str_eq_ci(s, "mask4") ||
+        coro_str_eq_ci(s, "largest") || coro_str_eq_ci(s, "4"))
+    {
+        return CACAOSIM_CORO_FPM_SCEXAO_IPS_290;
+    }
+    return -1;
+}
+
+const char *cacaosim_coro_fpm_preset_name(int32_t preset)
+{
+    switch (preset)
+    {
+    case CACAOSIM_CORO_FPM_SCEXAO_IPS_170:
+        return "scexao_ips_170";
+    case CACAOSIM_CORO_FPM_SCEXAO_IPS_200:
+        return "scexao_ips_200";
+    case CACAOSIM_CORO_FPM_SCEXAO_IPS_240:
+        return "scexao_ips_240";
+    case CACAOSIM_CORO_FPM_SCEXAO_IPS_290:
+        return "scexao_ips_290";
+    default:
+        return "custom";
+    }
+}
+
+void cacaosim_coro_apply_fpm_preset(
+    cacaosim_coro_cfg_t *cfg,
+    int32_t              preset)
+{
+    if (cfg == NULL)
+    {
+        return;
+    }
+    cfg->fpm_preset = preset;
+    if (preset <= CACAOSIM_CORO_FPM_CUSTOM || preset > CACAOSIM_CORO_FPM_SCEXAO_IPS_290)
+    {
+        return;
+    }
+    cfg->mode            = CACAOSIM_CORO_CONE_PEDESTAL;
+    cfg->fpm_f_num       = 28.33f;
+    cfg->fpm_ped_h_um    = 6.0f;
+    cfg->fpm_apex_rad_um = 1.0f;
+    cfg->fpm_rough_nm    = 7.5f;
+    snprintf(cfg->fpm_mat, sizeof(cfg->fpm_mat), "IP-S");
+    switch (preset)
+    {
+    case CACAOSIM_CORO_FPM_SCEXAO_IPS_170:
+        cfg->fpm_diam_um   = 170.0f;
+        cfg->fpm_cone_h_um = 7.37f;
+        break;
+    case CACAOSIM_CORO_FPM_SCEXAO_IPS_200:
+        cfg->fpm_diam_um   = 200.0f;
+        cfg->fpm_cone_h_um = 8.14f;
+        break;
+    case CACAOSIM_CORO_FPM_SCEXAO_IPS_240:
+        cfg->fpm_diam_um   = 240.0f;
+        cfg->fpm_cone_h_um = 10.14f;
+        break;
+    case CACAOSIM_CORO_FPM_SCEXAO_IPS_290:
+        cfg->fpm_diam_um   = 290.0f;
+        cfg->fpm_cone_h_um = 12.06f;
+        break;
+    default:
+        break;
+    }
+    float lam0      = (cfg->lambda_um > 0.05f) ? cfg->lambda_um : 1.65f;
+    cfg->fpm_rad_ld = (0.5f * cfg->fpm_diam_um) / (cfg->fpm_f_num * lam0);
+    if (cfg->n_mft < 96u)
+    {
+        cfg->n_mft = 96u;
+    }
+}
+
+/**
+ * coro_box_resample_cpu() - Separable 1D box-area resampling of complex pupil onto wider FOV grid
+ * @ep:       Input complex entrance pupil `[nwf * nwf * 2]` (dpix scale).
+ * @tmp:      Scratch complex buffer `[nwf * nwf * 2]`.
+ * @out:      Output complex resampled pupil `[nwf * nwf * 2]` (dpix / scale).
+ * @nwf:      Square pupil grid dimension `[pixels]`.
+ * @lo_scale: Ratio `dpix_in / dpix_lo > 1.0`.
+ *
+ * Preserves exact complex Parseval energy by integrating over each output pixel's `[lo_scale x
+ * lo_scale]` source footprint and weighting each axis by `1 / sqrt(lo_scale)`.
+ */
+static void MILK_HOT coro_box_resample_cpu(
+    const float *__restrict ep,
+    float *__restrict       tmp,
+    float *__restrict       out,
+    uint32_t                nwf,
+    float                   lo_scale)
+{
+    const float p0         = 0.5f * (float) (nwf - 1u);
+    const float half_s     = 0.5f * lo_scale;
+    const float inv_sqrt_s = 1.0f / sqrtf(lo_scale);
+    const int   ni         = (int) nwf;
+
+    /* Pass 1: horizontal 1D box integral across X */
+    for (uint32_t iy = 0; iy < nwf; iy++)
+    {
+        const float *src_row = &ep[(size_t) iy * nwf * 2u];
+        float       *dst_row = &tmp[(size_t) iy * nwf * 2u];
+        for (uint32_t jx = 0; jx < nwf; jx++)
+        {
+            float c  = p0 + ((float) jx - p0) * lo_scale;
+            float lo = c - half_s;
+            float hi = c + half_s;
+            int   i0 = (int) floorf(lo + 0.5f);
+            int   i1 = (int) ceilf(hi - 0.5f);
+            if (i0 < 0)
+            {
+                i0 = 0;
+            }
+            if (i1 >= ni)
+            {
+                i1 = ni - 1;
+            }
+            float sr = 0.0f;
+            float si = 0.0f;
+            for (int ix = i0; ix <= i1; ix++)
+            {
+                float a  = fmaxf(lo, (float) ix - 0.5f);
+                float b  = fminf(hi, (float) ix + 0.5f);
+                float ov = b - a;
+                if (ov > 0.0f)
+                {
+                    float w = ov * inv_sqrt_s;
+                    sr += w * src_row[2u * (uint32_t) ix];
+                    si += w * src_row[2u * (uint32_t) ix + 1u];
+                }
+            }
+            dst_row[2u * jx]      = sr;
+            dst_row[2u * jx + 1u] = si;
+        }
+    }
+
+    /* Pass 2: vertical 1D box integral across Y */
+    for (uint32_t jy = 0; jy < nwf; jy++)
+    {
+        float  c       = p0 + ((float) jy - p0) * lo_scale;
+        float  lo      = c - half_s;
+        float  hi      = c + half_s;
+        int    i0      = (int) floorf(lo + 0.5f);
+        int    i1      = (int) ceilf(hi - 0.5f);
+        float *dst_row = &out[(size_t) jy * nwf * 2u];
+        __builtin_memset(dst_row, 0, (size_t) nwf * 2u * sizeof(float));
+        if (i0 < 0)
+        {
+            i0 = 0;
+        }
+        if (i1 >= ni)
+        {
+            i1 = ni - 1;
+        }
+        for (int iy = i0; iy <= i1; iy++)
+        {
+            float a  = fmaxf(lo, (float) iy - 0.5f);
+            float b  = fminf(hi, (float) iy + 0.5f);
+            float ov = b - a;
+            if (ov > 0.0f)
+            {
+                const float  w       = ov * inv_sqrt_s;
+                const float *src_row = &tmp[(size_t) (uint32_t) iy * nwf * 2u];
+#pragma omp simd
+                for (uint32_t jx = 0; jx < nwf * 2u; jx++)
+                {
+                    dst_row[jx] += w * src_row[jx];
+                }
+            }
+        }
+    }
+}
 
 /**
  * coro_mask_present() - Check whether an optional mask cube descriptor holds valid pixel data
@@ -191,8 +416,17 @@ static void coro_precompute_babinet(
                                                        : ctx->lam_um[ctx->eff_nlam / 2];
 
     /* Focal grid spacing du0 [lambda0/D per focal pixel] at reference wavelength lam0 */
-    float r_ld = (ctx->cfg.fpm_rad_ld > 0.05f) ? ctx->cfg.fpm_rad_ld : 3.0f;
-    float du0  = 0.0f;
+    float f_num_cone = (ctx->cfg.fpm_f_num > 0.5f) ? ctx->cfg.fpm_f_num : 28.33f;
+    float diam_um    = (ctx->cfg.fpm_diam_um > 1.0f) ? ctx->cfg.fpm_diam_um : 170.0f;
+    float r_um_cone  = 0.5f * diam_um;
+    float r_ld       = (ctx->cfg.mode == CACAOSIM_CORO_CONE_PEDESTAL)
+                           ? (r_um_cone / (f_num_cone * lam0))
+                           : ((ctx->cfg.fpm_rad_ld > 0.05f) ? ctx->cfg.fpm_rad_ld : 3.0f);
+    if (ctx->cfg.mode == CACAOSIM_CORO_CONE_PEDESTAL)
+    {
+        ctx->cfg.fpm_rad_ld = r_ld;
+    }
+    float du0 = 0.0f;
     if (ctx->cfg.mode == CACAOSIM_CORO_CUSTOM_MFT)
     {
         float ps0 = (ctx->cfg.fpm_pixscale_ld > 0.05f) ? ctx->cfg.fpm_pixscale_ld : 8.0f;
@@ -200,21 +434,93 @@ static void coro_precompute_babinet(
     }
     else
     {
-        /* Enclose the circular spot diameter (2 * r_ld) with a 20% guard margin */
+        /* Enclose the circular spot/cone diameter (2 * r_ld) with a 20% guard margin */
         float fov = (2.4f * r_ld > 2.0f) ? (2.4f * r_ld) : 2.0f;
         du0       = fov / (float) mx;
     }
 
+    /* Deterministic zero-mean surface roughness height map [um] for CONE_PEDESTAL */
+    float *dh_rough = NULL;
+    if (ctx->cfg.mode == CACAOSIM_CORO_CONE_PEDESTAL && ctx->cfg.fpm_rough_nm > 1e-6f)
+    {
+        dh_rough = (float *) calloc((size_t) ctx->npix_mft, sizeof(float));
+        if (dh_rough != NULL)
+        {
+            cacaosim_rng_t rng;
+            uint64_t       seed = (ctx->cfg.fpm_rough_seed != 0ULL)
+                                      ? ctx->cfg.fpm_rough_seed
+                                      : 0x5CE0A0C0F0170ULL;
+            cacaosim_rng_seed(&rng, seed, 0ULL);
+            double   sum_h = 0.0;
+            uint64_t cnt_h = 0ULL;
+            for (uint32_t ky = 0; ky < my; ky++)
+            {
+                const float vc = ((float) ky - fy0) * du0;
+                for (uint32_t kx = 0; kx < mx; kx++)
+                {
+                    const float uc = ((float) kx - fx0) * du0;
+                    const float rm = hypotf(uc, vc) * (f_num_cone * lam0);
+                    if (rm <= r_um_cone)
+                    {
+                        float    g = cacaosim_rng_gauss_f32(&rng);
+                        uint64_t k = (uint64_t) ky * mx + kx;
+                        dh_rough[k] = g;
+                        sum_h += (double) g;
+                        cnt_h++;
+                    }
+                }
+            }
+            if (cnt_h > 1ULL)
+            {
+                double mean_h = sum_h / (double) cnt_h;
+                double var_h  = 0.0;
+                for (uint32_t ky = 0; ky < my; ky++)
+                {
+                    const float vc = ((float) ky - fy0) * du0;
+                    for (uint32_t kx = 0; kx < mx; kx++)
+                    {
+                        const float uc = ((float) kx - fx0) * du0;
+                        if (hypotf(uc, vc) * (f_num_cone * lam0) <= r_um_cone)
+                        {
+                            uint64_t k = (uint64_t) ky * mx + kx;
+                            double   d = (double) dh_rough[k] - mean_h;
+                            dh_rough[k] = (float) d;
+                            var_h += d * d;
+                        }
+                    }
+                }
+                double rms_raw = sqrt(var_h / (double) cnt_h);
+                if (rms_raw > 1e-12)
+                {
+                    float sc = (float) (((double) ctx->cfg.fpm_rough_nm * 1.0e-3) / rms_raw);
+                    for (uint64_t k = 0; k < ctx->npix_mft; k++)
+                    {
+                        dh_rough[k] *= sc;
+                    }
+                }
+            }
+        }
+    }
+
+    const float dpix_lo = (ctx->lowfs_wide_lyot) ? (ctx->lowfs_out_pup_diam * (float) nwf) : dpix;
+
     for (int32_t c = 0; c < ctx->eff_nlam; c++)
     {
         /* Chromatic focal pitch in [lambda_c / D] and symmetric 1D Fourier norm sqrt(du_c/dpix) */
-        const float du_c = du0 * (lam0 / ctx->lam_um[c]);
-        const float nrm  = sqrtf(du_c / dpix);
+        const float du_c   = du0 * (lam0 / ctx->lam_um[c]);
+        const float nrm    = sqrtf(du_c / dpix);
+        const float nrm_lo = sqrtf(du_c / dpix_lo);
 
-        float *fwd_U = &ctx->fwd_U_cplx[(size_t) c * my * nwf * 2u];
-        float *inv_U = &ctx->inv_U_cplx[(size_t) c * nwf * my * 2u];
-        float *fwd_V = &ctx->fwd_V_cplx[(size_t) c * nwf * mx * 2u];
-        float *inv_V = &ctx->inv_V_cplx[(size_t) c * mx * nwf * 2u];
+        float *fwd_U    = &ctx->fwd_U_cplx[(size_t) c * my * nwf * 2u];
+        float *inv_U    = &ctx->inv_U_cplx[(size_t) c * nwf * my * 2u];
+        float *fwd_V    = &ctx->fwd_V_cplx[(size_t) c * nwf * mx * 2u];
+        float *inv_V    = &ctx->inv_V_cplx[(size_t) c * mx * nwf * 2u];
+        float *inv_U_lo = ctx->lowfs_wide_lyot
+                              ? &ctx->inv_U_lo_cplx[(size_t) c * nwf * my * 2u]
+                              : NULL;
+        float *inv_V_lo = ctx->lowfs_wide_lyot
+                              ? &ctx->inv_V_lo_cplx[(size_t) c * mx * nwf * 2u]
+                              : NULL;
 
         /* Y-axis 1D Fourier kernel fwd_U[my x nwf] and conjugate transpose inv_U[nwf x my] */
         for (uint32_t ky = 0; ky < my; ky++)
@@ -234,6 +540,17 @@ static void coro_precompute_babinet(
                 fwd_U[idx_kp + 1] = nrm * s;
                 inv_U[idx_pk]     = nrm * co;
                 inv_U[idx_pk + 1] = -nrm * s;
+
+                if (inv_U_lo != NULL)
+                {
+                    const float yt_lo  = ((float) yp - p0) / dpix_lo;
+                    const float ang_lo = CACAOSIM_TWO_PI_F * yt_lo * v;
+                    float       sl     = 0.0f;
+                    float       cl     = 1.0f;
+                    sincosf(ang_lo, &sl, &cl);
+                    inv_U_lo[idx_pk]     = nrm_lo * cl;
+                    inv_U_lo[idx_pk + 1] = nrm_lo * sl;
+                }
             }
         }
 
@@ -255,6 +572,17 @@ static void coro_precompute_babinet(
                 fwd_V[idx_pk + 1] = nrm * s;
                 inv_V[idx_kp]     = nrm * co;
                 inv_V[idx_kp + 1] = -nrm * s;
+
+                if (inv_V_lo != NULL)
+                {
+                    const float xt_lo  = ((float) xp - p0) / dpix_lo;
+                    const float ang_lo = CACAOSIM_TWO_PI_F * xt_lo * u;
+                    float       sl     = 0.0f;
+                    float       cl     = 1.0f;
+                    sincosf(ang_lo, &sl, &cl);
+                    inv_V_lo[idx_kp]     = nrm_lo * cl;
+                    inv_V_lo[idx_kp + 1] = nrm_lo * sl;
+                }
             }
         }
 
@@ -277,6 +605,74 @@ static void coro_precompute_babinet(
                 fdel[2u * k + 1u] = ti;
                 float ac          = (ta < 0.0f) ? 0.0f : ((ta > 1.0f) ? 1.0f : ta);
                 frefl[k]          = sqrtf(1.0f - ac * ac);
+            }
+        }
+        else if (ctx->cfg.mode == CACAOSIM_CORO_CONE_PEDESTAL)
+        {
+            /*
+             * Transparent refractive cone on a cylinder pedestal (e.g., Nanoscribe IP-S):
+             * 4x4 sub-pixel complex integration over physical coordinates [um], including
+             * material dispersion n(lam), bulk extinction k(lam), rounded apex tip radius, and
+             * deterministic surface roughness dh_rough.
+             */
+            const int   nsub   = 4;
+            const float invs   = 1.0f / (float) (nsub * nsub);
+            const char *mat    = (ctx->cfg.fpm_mat[0] != '\0') ? ctx->cfg.fpm_mat : "IP-S";
+            const float lam_c  = ctx->lam_um[c];
+            const float n_c    = (float) cacaosim_optic_glass_n(mat, (double) lam_c);
+            const float k_c    = (float) cacaosim_optic_glass_k(mat, (double) lam_c);
+            const float k_pha  = CACAOSIM_TWO_PI_F * (n_c - 1.0f) / lam_c;
+            const float k_ext  = CACAOSIM_TWO_PI_F * k_c / lam_c;
+            const float h_cone = (ctx->cfg.fpm_cone_h_um >= 0.0f) ? ctx->cfg.fpm_cone_h_um : 7.37f;
+            const float h_ped  = (ctx->cfg.fpm_ped_h_um >= 0.0f) ? ctx->cfg.fpm_ped_h_um : 6.0f;
+            const float r_apex = (ctx->cfg.fpm_apex_rad_um >= 0.0f) ? ctx->cfg.fpm_apex_rad_um
+                                                                    : 1.0f;
+            const float slope  = (r_um_cone > 1e-6f) ? (h_cone / r_um_cone) : 0.0f;
+            const float h_edge = hypotf(r_um_cone, r_apex);
+            const float um_ld0 = f_num_cone * lam0;
+
+            for (uint32_t ky = 0; ky < my; ky++)
+            {
+                const float vc = ((float) ky - fy0) * du0;
+                for (uint32_t kx = 0; kx < mx; kx++)
+                {
+                    const float    uc     = ((float) kx - fx0) * du0;
+                    const uint64_t k      = (uint64_t) ky * mx + kx;
+                    const float    dh_pix = (dh_rough != NULL) ? dh_rough[k] : 0.0f;
+                    float          acc_re = 0.0f;
+                    float          acc_im = 0.0f;
+                    float          acc_rf = 0.0f;
+
+                    for (int sy = 0; sy < nsub; sy++)
+                    {
+                        float vs = vc + (((float) sy + 0.5f) / (float) nsub - 0.5f) * du0;
+                        for (int sx = 0; sx < nsub; sx++)
+                        {
+                            float us    = uc + (((float) sx + 0.5f) / (float) nsub - 0.5f) * du0;
+                            float rs_um = hypotf(us, vs) * um_ld0;
+                            if (rs_um <= r_um_cone)
+                            {
+                                float hc_s = slope * (h_edge - hypotf(rs_um, r_apex));
+                                float h_s  = h_ped + hc_s + dh_pix;
+                                if (h_s < 0.0f)
+                                {
+                                    h_s = 0.0f;
+                                }
+                                float phi = k_pha * h_s;
+                                float amp = (k_ext > 0.0f) ? expf(-k_ext * h_s) : 1.0f;
+                                float sn  = 0.0f;
+                                float co  = 1.0f;
+                                sincosf(phi, &sn, &co);
+                                acc_re += amp * co - 1.0f;
+                                acc_im += amp * sn;
+                                acc_rf += sqrtf(fmaxf(0.0f, 1.0f - amp * amp));
+                            }
+                        }
+                    }
+                    fdel[2u * k]      = acc_re * invs;
+                    fdel[2u * k + 1u] = acc_im * invs;
+                    frefl[k]          = acc_rf * invs;
+                }
             }
         }
         else
@@ -326,6 +722,8 @@ static void coro_precompute_babinet(
             }
         }
     }
+
+    free(dh_rough);
 }
 
 /**
@@ -771,21 +1169,62 @@ void MILK_HOT cacaosim_coro_step_poly_cpu(
                 float  amp  = hypotf(lr, li);
                 out_amp_c[p] = amp;
                 out_opd_c[p] = (amp > 1e-12f) ? (atan2f(li, lr) * rad_to_opd) : 0.0f;
-                if (pre_int != NULL)
-                {
-                    pre_int[p] += w_c * (float) u2;
-                }
-                ch_e_pre += u2;
                 ch_e_post += (double) amp * amp;
 
-                if (do_lo && lo_lyot)
+                if (!ctx->lowfs_wide_lyot)
                 {
-                    float lya2  = lyr * lyr + lyi * lyi;
-                    float r_ly  = refl * ((lya2 < 1.0f) ? sqrtf(1.0f - lya2) : 0.0f);
-                    float la    = r_ly * hypotf(ur, ui);
-                    lo_amp_c[p] = la;
-                    lo_opd_c[p] = (la > 1e-12f) ? (atan2f(ui, ur) * rad_to_opd) : 0.0f;
-                    ch_e_lo += (double) la * la;
+                    if (pre_int != NULL)
+                    {
+                        pre_int[p] += w_c * (float) u2;
+                    }
+                    ch_e_pre += u2;
+                    if (do_lo && lo_lyot)
+                    {
+                        float lya2  = lyr * lyr + lyi * lyi;
+                        float r_ly  = refl * ((lya2 < 1.0f) ? sqrtf(1.0f - lya2) : 0.0f);
+                        float la    = r_ly * hypotf(ur, ui);
+                        lo_amp_c[p] = la;
+                        lo_opd_c[p] = (la > 1e-12f) ? (atan2f(ui, ur) * rad_to_opd) : 0.0f;
+                        ch_e_lo += (double) la * la;
+                    }
+                }
+            }
+
+            /* Wide-FOV reflective-Lyot plane (e.g. 20 mm mirror on 9 mm pupil -> 2.222 D_pup) */
+            if (ctx->lowfs_wide_lyot)
+            {
+                const float *inv_U_lo = &ctx->inv_U_lo_cplx[(size_t) c * nwf * my * 2u];
+                const float *inv_V_lo = &ctx->inv_V_lo_cplx[(size_t) c * mx * nwf * 2u];
+                float *__restrict eb  = MILK_ASSUME_ALIGNED(ctx->cpu_ebox_cplx);
+                const float *__restrict ap_lo = MILK_ASSUME_ALIGNED(ctx->lyot_lo_aper);
+                const float *__restrict rw_lo = MILK_ASSUME_ALIGNED(ctx->lyot_lo_refl_w);
+
+                coro_box_resample_cpu(ep, ctx->cpu_ebox_tmp_cplx, eb, nwf, ctx->lowfs_fov_scale);
+                cblas_cgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int) nwf, (int) mx,
+                            (int) my, c_one, inv_U_lo, (int) my, ef, (int) mx, c_zero,
+                            ctx->cpu_tmp_cplx, (int) mx);
+                cblas_cgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int) nwf, (int) nwf,
+                            (int) mx, c_one, ctx->cpu_tmp_cplx, (int) mx, inv_V_lo, (int) nwf,
+                            c_zero, ec, (int) nwf);
+
+                for (uint64_t p = 0; p < npix_wf; p++)
+                {
+                    float  ur    = eb[2u * p] + ec[2u * p];
+                    float  ui    = eb[2u * p + 1u] + ec[2u * p + 1u];
+                    float  ap    = ap_lo[p];
+                    double u2_ap = ((double) ur * ur + (double) ui * ui) * (double) ap * ap;
+                    if (pre_int != NULL)
+                    {
+                        pre_int[p] += w_c * (float) u2_ap;
+                    }
+                    ch_e_pre += u2_ap;
+                    if (do_lo && lo_lyot)
+                    {
+                        float la    = refl * rw_lo[p] * hypotf(ur, ui);
+                        lo_amp_c[p] = la;
+                        lo_opd_c[p] = (la > 1e-12f) ? (atan2f(ui, ur) * rad_to_opd) : 0.0f;
+                        ch_e_lo += (double) la * la;
+                    }
                 }
             }
         }
@@ -1118,22 +1557,60 @@ int MILK_COLD cacaosim_coro_init_masks(
     ctx->cfg     = *cfg;
     ctx->npix_wf = (uint64_t) cfg->nwf * cfg->nwf;
 
+    if (ctx->cfg.fpm_preset > CACAOSIM_CORO_FPM_CUSTOM && ctx->cfg.fpm_diam_um <= 0.0f)
+    {
+        cacaosim_coro_apply_fpm_preset(&ctx->cfg, ctx->cfg.fpm_preset);
+    }
+
     /* Auto-promote analytic mode to CUSTOM_MFT / CUSTOM_FFT when custom FPM cubes are provided */
-    int32_t eff_mode = cfg->mode;
-    if ((fa != NULL || fp != NULL) && eff_mode < CACAOSIM_CORO_CUSTOM_MFT)
+    int32_t eff_mode = ctx->cfg.mode;
+    if ((fa != NULL || fp != NULL) && eff_mode != CACAOSIM_CORO_CUSTOM_MFT &&
+        eff_mode != CACAOSIM_CORO_CUSTOM_FFT)
     {
         eff_mode = (eff_mode == CACAOSIM_CORO_LYOT_SPOT ||
-                    eff_mode == CACAOSIM_CORO_PHASE_DIMPLE)
+                    eff_mode == CACAOSIM_CORO_PHASE_DIMPLE ||
+                    eff_mode == CACAOSIM_CORO_CONE_PEDESTAL)
                        ? CACAOSIM_CORO_CUSTOM_MFT
                        : CACAOSIM_CORO_CUSTOM_FFT;
     }
     ctx->cfg.mode   = eff_mode;
     ctx->is_babinet = (eff_mode == CACAOSIM_CORO_LYOT_SPOT ||
                        eff_mode == CACAOSIM_CORO_PHASE_DIMPLE ||
-                       eff_mode == CACAOSIM_CORO_CUSTOM_MFT)
+                       eff_mode == CACAOSIM_CORO_CUSTOM_MFT ||
+                       eff_mode == CACAOSIM_CORO_CONE_PEDESTAL)
                           ? 1
                           : 0;
     ctx->skip_fpm   = (eff_mode == CACAOSIM_CORO_CUSTOM_MFT && fa == NULL && fp == NULL) ? 1 : 0;
+
+    if (eff_mode == CACAOSIM_CORO_CONE_PEDESTAL)
+    {
+        if (ctx->cfg.fpm_f_num <= 0.5f)
+        {
+            ctx->cfg.fpm_f_num = 28.33f;
+        }
+        if (ctx->cfg.fpm_diam_um <= 1.0f)
+        {
+            ctx->cfg.fpm_diam_um = 170.0f;
+            if (ctx->cfg.fpm_cone_h_um <= 0.0f && ctx->cfg.fpm_ped_h_um <= 0.0f)
+            {
+                ctx->cfg.fpm_cone_h_um = 7.37f;
+                ctx->cfg.fpm_ped_h_um  = 6.0f;
+            }
+        }
+        if (ctx->cfg.fpm_mat[0] == '\0')
+        {
+            snprintf(ctx->cfg.fpm_mat, sizeof(ctx->cfg.fpm_mat), "IP-S");
+        }
+    }
+
+    const float pdim_init = (ctx->cfg.pup_diam > 0.05f) ? ctx->cfg.pup_diam : 0.9375f;
+    ctx->lowfs_wide_lyot  = (ctx->is_babinet && !ctx->skip_fpm &&
+                             ctx->cfg.lowfs_mode == CACAOSIM_LOWFS_LYOT_REFL &&
+                             ctx->cfg.lowfs_pup_diam > 1.001f)
+                                ? 1
+                                : 0;
+    ctx->lowfs_fov_scale    = ctx->lowfs_wide_lyot ? ctx->cfg.lowfs_pup_diam : 1.0f;
+    ctx->lowfs_out_pup_diam = pdim_init / ctx->lowfs_fov_scale;
 
     /* Resolve effective polychromatic channel count from 3D masks or bandpass config */
     int32_t nlam = 1;
@@ -1297,6 +1774,85 @@ int MILK_COLD cacaosim_coro_init_masks(
         }
     }
 
+    /* Build wide-FOV reflective Lyot stop outer aperture & reflection weight mask */
+    if (ctx->lowfs_wide_lyot)
+    {
+        ctx->lyot_lo_aper   = (float *) cacaosim_aligned_calloc(ctx->npix_wf, sizeof(float));
+        ctx->lyot_lo_refl_w = (float *) cacaosim_aligned_calloc(ctx->npix_wf, sizeof(float));
+        float *lyot_lo_amp  = (float *) cacaosim_aligned_calloc(ctx->npix_wf, sizeof(float));
+        if (!ctx->lyot_lo_aper || !ctx->lyot_lo_refl_w || !lyot_lo_amp)
+        {
+            free(lyot_lo_amp);
+            cacaosim_coro_free(ctx);
+            return -1;
+        }
+        /* Outer reflective mirror circle of physical diameter lowfs_pup_diam * D_pup */
+        cacaosim_pupil_cfg_t apcfg = {
+            .nwf      = cfg->nwf,
+            .pup_diam = pdim_init,
+            .cobs     = 0.0f,
+            .nspider  = 0,
+        };
+        cacaosim_make_pupil(&apcfg, ctx->lyot_lo_aper);
+
+        if (la != NULL)
+        {
+            /* Downsample custom slice-0 Lyot amplitude onto wide FOV grid */
+            const float p0 = 0.5f * (float) (cfg->nwf - 1u);
+            const float sc = ctx->lowfs_fov_scale;
+            for (uint32_t jy = 0; jy < cfg->nwf; jy++)
+            {
+                float sy = p0 + ((float) jy - p0) * sc;
+                int   y0 = (int) floorf(sy);
+                float fy = sy - (float) y0;
+                for (uint32_t jx = 0; jx < cfg->nwf; jx++)
+                {
+                    float sx = p0 + ((float) jx - p0) * sc;
+                    int   x0 = (int) floorf(sx);
+                    float fx = sx - (float) x0;
+                    float v  = 0.0f;
+                    if (x0 >= 0 && x0 + 1 < (int) cfg->nwf && y0 >= 0 && y0 + 1 < (int) cfg->nwf)
+                    {
+                        float v00 = la->data[(uint64_t) y0 * cfg->nwf + (uint32_t) x0];
+                        float v10 = la->data[(uint64_t) y0 * cfg->nwf + (uint32_t) (x0 + 1)];
+                        float v01 = la->data[(uint64_t) (y0 + 1) * cfg->nwf + (uint32_t) x0];
+                        float v11 = la->data[(uint64_t) (y0 + 1) * cfg->nwf + (uint32_t) (x0 + 1)];
+                        v         = (1.0f - fy) * ((1.0f - fx) * v00 + fx * v10) +
+                                    fy * ((1.0f - fx) * v01 + fx * v11);
+                    }
+                    lyot_lo_amp[(uint64_t) jy * cfg->nwf + jx] = v;
+                }
+            }
+        }
+        else
+        {
+            float outer = (cfg->lyot_outer > 0.05f) ? cfg->lyot_outer : 0.85f;
+            float obs_p = (cfg->lyot_obs >= 0.0f) ? cfg->lyot_obs : 0.36f;
+            cacaosim_pupil_cfg_t lcfg = {
+                .nwf           = cfg->nwf,
+                .pup_diam      = ctx->lowfs_out_pup_diam * outer,
+                .cobs          = (outer > 1e-4f) ? (obs_p / outer) : 0.0f,
+                .nspider       = cfg->lyot_nspider,
+                .spider_w      = (outer > 1e-4f) ? (cfg->lyot_spider_w / outer) : 0.0f,
+                .spider_deg    = cfg->lyot_spider_deg,
+                .spider_offset = (outer > 1e-4f) ? (cfg->lyot_spider_offset / outer) : 0.0f,
+            };
+            if (lcfg.cobs > 0.95f)
+            {
+                lcfg.cobs = 0.95f;
+            }
+            cacaosim_make_pupil(&lcfg, lyot_lo_amp);
+        }
+
+        for (uint64_t p = 0; p < ctx->npix_wf; p++)
+        {
+            float la2 = lyot_lo_amp[p] * lyot_lo_amp[p];
+            ctx->lyot_lo_refl_w[p] =
+                ctx->lyot_lo_aper[p] * ((la2 < 1.0f) ? sqrtf(1.0f - la2) : 0.0f);
+        }
+        free(lyot_lo_amp);
+    }
+
     if (ctx->is_babinet && !ctx->skip_fpm)
     {
         if (eff_mode == CACAOSIM_CORO_CUSTOM_MFT)
@@ -1311,9 +1867,10 @@ int MILK_COLD cacaosim_coro_init_masks(
         }
         else
         {
-            uint32_t m  = (cfg->n_mft >= 16u) ? cfg->n_mft : 48u;
-            ctx->nx_mft = m;
-            ctx->ny_mft = m;
+            uint32_t def_m = (eff_mode == CACAOSIM_CORO_CONE_PEDESTAL) ? 96u : 48u;
+            uint32_t m     = (ctx->cfg.n_mft >= 16u) ? ctx->cfg.n_mft : def_m;
+            ctx->nx_mft    = m;
+            ctx->ny_mft    = m;
         }
         ctx->n_mft    = ctx->nx_mft;
         ctx->npix_mft = (uint64_t) ctx->nx_mft * ctx->ny_mft;
@@ -1335,6 +1892,22 @@ int MILK_COLD cacaosim_coro_init_masks(
         ctx->cpu_tmp_cplx    = (float *) cacaosim_aligned_calloc(t_elems, sizeof(float));
         ctx->cpu_efoc_cplx   = (float *) cacaosim_aligned_calloc(ctx->npix_mft * 2u, sizeof(float));
         ctx->cpu_efoc_r_cplx = (float *) cacaosim_aligned_calloc(ctx->npix_mft * 2u, sizeof(float));
+
+        if (ctx->lowfs_wide_lyot)
+        {
+            ctx->inv_U_lo_cplx     = (float *) cacaosim_aligned_calloc(u_elems, sizeof(float));
+            ctx->inv_V_lo_cplx     = (float *) cacaosim_aligned_calloc(v_elems, sizeof(float));
+            ctx->cpu_ebox_tmp_cplx = (float *) cacaosim_aligned_calloc(ctx->npix_wf * 2u,
+                                                                       sizeof(float));
+            ctx->cpu_ebox_cplx     = (float *) cacaosim_aligned_calloc(ctx->npix_wf * 2u,
+                                                                       sizeof(float));
+            if (!ctx->inv_U_lo_cplx || !ctx->inv_V_lo_cplx || !ctx->cpu_ebox_tmp_cplx ||
+                !ctx->cpu_ebox_cplx)
+            {
+                cacaosim_coro_free(ctx);
+                return -1;
+            }
+        }
 
         if (!ctx->fwd_U_cplx || !ctx->inv_U_cplx || !ctx->fwd_V_cplx || !ctx->inv_V_cplx ||
             !ctx->fpm_delta_cplx || !ctx->fpm_refl_w || !ctx->cpu_ecore_cplx ||
@@ -1473,12 +2046,16 @@ void MILK_COLD cacaosim_coro_free(cacaosim_coro_ctx_t *ctx)
     }
     free(ctx->lyot_mask);
     free(ctx->lowfs_pup_mask);
+    free(ctx->lyot_lo_aper);
+    free(ctx->lyot_lo_refl_w);
     free(ctx->pup_mask_cplx);
     free(ctx->lyot_cplx);
     free(ctx->fwd_U_cplx);
     free(ctx->fwd_V_cplx);
     free(ctx->inv_U_cplx);
     free(ctx->inv_V_cplx);
+    free(ctx->inv_U_lo_cplx);
+    free(ctx->inv_V_lo_cplx);
     free(ctx->fpm_delta_cplx);
     free(ctx->fpm_refl_w);
     free(ctx->shift_1d_cplx);
@@ -1486,6 +2063,8 @@ void MILK_COLD cacaosim_coro_free(cacaosim_coro_ctx_t *ctx)
     free(ctx->fft_refl_w);
     free(ctx->cpu_epup_cplx);
     free(ctx->cpu_ecore_cplx);
+    free(ctx->cpu_ebox_tmp_cplx);
+    free(ctx->cpu_ebox_cplx);
     free(ctx->cpu_tmp_cplx);
     free(ctx->cpu_efoc_cplx);
     free(ctx->cpu_efoc_r_cplx);

@@ -124,6 +124,11 @@ double cacaosim_optic_glass_n(
     const char *name,
     double      lam_um);
 
+/** Evaluate extinction coefficient k of optical material `@name` at `@lam_um` [um] (0=lossless) */
+double cacaosim_optic_glass_k(
+    const char *name,
+    double      lam_um);
+
 /**
  * cacaosim_optic_eval_at() - Exact 3D vector Snell ray-trace of `@cfg` at a single wavelength
  * @cfg:        Optical element configuration

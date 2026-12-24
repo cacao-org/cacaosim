@@ -365,22 +365,50 @@ def analyze_bench_chromaticity(bench_path):
             if lo_b:
                 beams[lo_b] = [p * tp for p in sp_in]
                 beam_nlam[lo_b] = eff_c
+            coro_mode = str(nd.get("mode", nd.get("type", "lyot_spot"))).strip().lower()
+            lam_c_val = float(nd.get("lambda_um", 1.65))
+            fpm_preset = str(nd.get("fpm_preset", "")).strip().lower()
+            _ips_presets = {
+                "scexao_ips_170": (170.0, 7.37),
+                "scexao_ips_200": (200.0, 8.14),
+                "scexao_ips_240": (240.0, 10.14),
+                "scexao_ips_290": (290.0, 12.06),
+            }
+            def_diam, def_ch = _ips_presets.get(fpm_preset, (170.0, 7.37))
+            fpm_f_num = float(nd.get("fpm_f_num", 28.33))
+            fpm_diam_um = float(nd.get("fpm_diam_um", def_diam))
+            fpm_cone_h_um = float(nd.get("fpm_cone_h_um", def_ch))
+            fpm_ped_h_um = float(nd.get("fpm_ped_h_um", 6.0))
+            fpm_apex_rad_um = float(nd.get("fpm_apex_rad_um", 1.0))
+            fpm_rough_nm = float(nd.get("fpm_rough_nm", 7.5))
+            fpm_mat = str(nd.get("fpm_mat", "IP-S")).strip()
+            if coro_mode in ("cone_pedestal", "cone", "axicon", "6"):
+                coro_mode = "cone_pedestal"
+                spot_r_ld = (0.5 * fpm_diam_um) / max(fpm_f_num * lam_c_val, 1e-6)
+            else:
+                spot_r_ld = float(nd.get("fpm_rad_ld", nd.get("spot_radius_ld", 3.0)))
             coros.append(
                 {
                     "id": nd["id"],
-                    "type": nd.get("mode", nd.get("type", "lyot_spot")),
+                    "type": coro_mode,
                     "in_beam": in_b,
                     "out_beam": out_b,
                     "out_lowfs": lo_b,
                     "out_pre_lyot": nd.get("out_pre_lyot", ""),
                     "out_pre_lyot_long": nd.get("out_pre_lyot_long", ""),
-                    "lambda_um": float(nd.get("lambda_um", 1.65)),
+                    "lambda_um": lam_c_val,
                     "bw_frac": bw_c,
                     "nlambda": eff_c,
-                    "spot_radius_ld": float(
-                        nd.get("fpm_rad_ld", nd.get("spot_radius_ld", 3.0))
-                    ),
+                    "spot_radius_ld": spot_r_ld,
                     "spot_trans": float(nd.get("fpm_amp", nd.get("spot_trans", 0.0))),
+                    "fpm_preset": fpm_preset,
+                    "fpm_mat": fpm_mat,
+                    "fpm_f_num": fpm_f_num,
+                    "fpm_diam_um": fpm_diam_um,
+                    "fpm_cone_h_um": fpm_cone_h_um,
+                    "fpm_ped_h_um": fpm_ped_h_um,
+                    "fpm_apex_rad_um": fpm_apex_rad_um,
+                    "fpm_rough_nm": fpm_rough_nm,
                     "lyot_outer": float(nd.get("lyot_outer", 0.85)),
                     "lyot_obs": float(nd.get("lyot_obs", 0.36)),
                     "lyot_nspider": int(float(nd.get("lyot_nspider", nspider))),
@@ -390,6 +418,7 @@ def analyze_bench_chromaticity(bench_path):
                         nd.get("lyot_spider_offset", spider_offset)
                     ),
                     "lowfs_mode": nd.get("lowfs_mode", "none"),
+                    "lowfs_pup_diam": float(nd.get("lowfs_pup_diam", 1.0)),
                     "lowfs_refl": refl,
                     "tput": tp,
                 }

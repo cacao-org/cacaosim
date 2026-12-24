@@ -151,6 +151,50 @@ static double eval_mat_entry(const optic_mat_entry_t *m, double lam_um)
     return (n2 > 1.0) ? sqrt(n2) : 1.5;
 }
 
+/*
+ * Nanoscribe IP-S two-photon polymerization resin (n_hybrid: IP-S AGF 1.00..1.65 um +
+ * offset-matched PMMA NIR dispersion 1.70..2.40 um; k_PMMA absorption across 1.00..2.40 um).
+ */
+#define OPTIC_IPS_NPTS 14
+static const double k_ips_lam_um[OPTIC_IPS_NPTS] = {
+    1.00, 1.25, 1.40, 1.60, 1.65, 1.70, 1.75, 1.80, 1.90, 2.00, 2.10, 2.20, 2.30, 2.40
+};
+static const double k_ips_n[OPTIC_IPS_NPTS] = {
+    1.50172, 1.49940, 1.49797, 1.49447, 1.49256, 1.49214, 1.49186,
+    1.49161, 1.49168, 1.49096, 1.48720, 1.48743, 1.48613, 1.48806
+};
+static const double k_ips_k[OPTIC_IPS_NPTS] = {
+    1.21e-07, 1.18e-06, 1.11e-05, 5.14e-06, 1.82e-05, 6.74e-05, 4.16e-05,
+    2.56e-05, 6.07e-05, 2.34e-05, 3.75e-05, 8.09e-05, 5.01e-03, 5.18e-03
+};
+
+static int is_ips_material(const char *name)
+{
+    return (str_eq_ci(name, "IP-S") || str_eq_ci(name, "IPS") ||
+            str_eq_ci(name, "Nanoscribe_IP-S") || str_eq_ci(name, "Nanoscribe_IPS"));
+}
+
+static double interp_ips_tbl(const double *vals, double lam_um)
+{
+    if (lam_um <= k_ips_lam_um[0])
+    {
+        return vals[0];
+    }
+    if (lam_um >= k_ips_lam_um[OPTIC_IPS_NPTS - 1])
+    {
+        return vals[OPTIC_IPS_NPTS - 1];
+    }
+    for (size_t i = 0; i + 1 < OPTIC_IPS_NPTS; i++)
+    {
+        if (lam_um <= k_ips_lam_um[i + 1])
+        {
+            double t = (lam_um - k_ips_lam_um[i]) / (k_ips_lam_um[i + 1] - k_ips_lam_um[i]);
+            return vals[i] + t * (vals[i + 1] - vals[i]);
+        }
+    }
+    return vals[OPTIC_IPS_NPTS - 1];
+}
+
 double cacaosim_optic_glass_n(
     const char *name,
     double      lam_um)
@@ -162,6 +206,15 @@ double cacaosim_optic_glass_n(
     if (name == NULL || name[0] == '\0' || str_eq_ci(name, "air") || str_eq_ci(name, "vacuum"))
     {
         return 1.0;
+    }
+    if (is_ips_material(name))
+    {
+        if (lam_um < k_ips_lam_um[0])
+        {
+            double l = (lam_um < 0.35) ? 0.35 : lam_um;
+            return k_ips_n[0] + 0.00426 * (1.0 / (l * l) - 1.0);
+        }
+        return interp_ips_tbl(k_ips_n, lam_um);
     }
     /* Polarization-averaged birefringent crystals */
     if (str_eq_ci(name, "Quartz") || str_eq_ci(name, "SiO2_crystal") ||
@@ -203,6 +256,21 @@ double cacaosim_optic_glass_n(
     }
 #endif
     return 1.5;
+}
+
+double cacaosim_optic_glass_k(
+    const char *name,
+    double      lam_um)
+{
+    if (name == NULL || name[0] == '\0')
+    {
+        return 0.0;
+    }
+    if (is_ips_material(name))
+    {
+        return interp_ips_tbl(k_ips_k, lam_um);
+    }
+    return 0.0;
 }
 
 /* =====================================================================

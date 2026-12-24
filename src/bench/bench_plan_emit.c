@@ -794,6 +794,19 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.fpm_pixscale = %.8g\n", fps, nd->cfg.coro.fpm_pixscale_ld);
                     fprintf(f_bat, "%s.pha_unit = %d\n", fps, nd->cfg.coro.mask_pha_unit);
                     fprintf(f_bat, "%s.vortex_charge = %d\n", fps, nd->cfg.coro.vortex_charge);
+                    fprintf(f_bat, "%s.fpm_preset = %s\n", fps,
+                            cacaosim_coro_fpm_preset_name(nd->cfg.coro.fpm_preset));
+                    fprintf(f_bat, "%s.fpm_mat = %s\n", fps,
+                            nd->cfg.coro.fpm_mat[0] ? nd->cfg.coro.fpm_mat : "IP-S");
+                    fprintf(f_bat, "%s.fpm_f_num = %.8g\n", fps, nd->cfg.coro.fpm_f_num);
+                    fprintf(f_bat, "%s.fpm_diam_um = %.8g\n", fps, nd->cfg.coro.fpm_diam_um);
+                    fprintf(f_bat, "%s.fpm_cone_h_um = %.8g\n", fps, nd->cfg.coro.fpm_cone_h_um);
+                    fprintf(f_bat, "%s.fpm_ped_h_um = %.8g\n", fps, nd->cfg.coro.fpm_ped_h_um);
+                    fprintf(f_bat, "%s.fpm_apex_rad_um = %.8g\n", fps,
+                            nd->cfg.coro.fpm_apex_rad_um);
+                    fprintf(f_bat, "%s.fpm_rough_nm = %.8g\n", fps, nd->cfg.coro.fpm_rough_nm);
+                    fprintf(f_bat, "%s.fpm_rough_seed = %llu\n", fps,
+                            (unsigned long long) nd->cfg.coro.fpm_rough_seed);
                     fprintf(f_bat, "%s.lowfs_mode = %d\n", fps, nd->cfg.coro.lowfs_mode);
                     fprintf(f_bat, "%s.lowfs_pup_diam = %.8g\n", fps, nd->cfg.coro.lowfs_pup_diam);
                     fprintf(f_bat, "%s.lowfs_refl = %.8g\n", fps, nd->cfg.coro.lowfs_refl);
@@ -833,8 +846,11 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.out_beam = %s\n", fps, nd->cfg.out_beam);
                     fprintf(f_bat, "%s.in_wfe = %s\n", fps, wfe_s);
                     bench_plan_emit_str_if_set(f_bat, fps, ".in_pup", cfg.in_pup);
+                    float wfe_pd = (ctx.beams[nd->in_idx].pup_diam > 1e-4f)
+                                       ? ctx.beams[nd->in_idx].pup_diam
+                                       : cfg.pup_diam;
                     fprintf(f_bat, "%s.nwf = %u\n", fps, cfg.nwf);
-                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, cfg.pup_diam);
+                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, wfe_pd);
                     fprintf(f_bat, "%s.rms_nm = %.8g\n", fps, nd->cfg.wfe_rms_nm);
                     fprintf(f_bat, "%s.defocus_nm = %.8g\n", fps, nd->cfg.wfe_defocus_nm);
                     fprintf(f_bat, "%s.psd_alpha = %.8g\n", fps, nd->cfg.wfe_alpha);
@@ -948,7 +964,10 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.nwf = %u\n", fps, cfg.nwf);
                     fprintf(f_bat, "%s.pad_factor = %u\n", fps, nd->cfg.pyrwfs.pad_factor);
                     fprintf(f_bat, "%s.ncam = %u\n", fps, nd->cfg.pyrwfs.ncam);
-                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, cfg.pup_diam);
+                    float pyr_pd = (ctx.beams[nd->in_idx].pup_diam > 1e-4f)
+                                       ? ctx.beams[nd->in_idx].pup_diam
+                                       : cfg.pup_diam;
+                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, pyr_pd);
                     fprintf(f_bat, "%s.lambda_um = %.8g\n", fps, nd->cfg.pyrwfs.lambda_um);
                     fprintf(f_bat, "%s.bw_frac = %.8g\n", fps, nd->cfg.bw_frac);
                     fprintf(f_bat, "%s.nlambda = %d\n", fps, nd->cfg.pyrwfs.nlambda);
@@ -990,7 +1009,10 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.n_sub = %u\n", fps, nd->cfg.shwfs.n_sub);
                     fprintf(f_bat, "%s.pix_per_sub = %u\n", fps, nd->cfg.shwfs.pix_per_sub);
                     fprintf(f_bat, "%s.pad_factor = %u\n", fps, nd->cfg.shwfs.pad_factor);
-                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, cfg.pup_diam);
+                    float sh_pd = (ctx.beams[nd->in_idx].pup_diam > 1e-4f)
+                                      ? ctx.beams[nd->in_idx].pup_diam
+                                      : cfg.pup_diam;
+                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, sh_pd);
                     fprintf(f_bat, "%s.lambda_um = %.8g\n", fps, nd->cfg.shwfs.lambda_um);
                     fprintf(f_bat, "%s.bw_frac = %.8g\n", fps, nd->cfg.bw_frac);
                     fprintf(f_bat, "%s.nlambda = %d\n", fps, nd->cfg.shwfs.nlambda);
@@ -1021,7 +1043,10 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.nwf = %u\n", fps, cfg.nwf);
                     fprintf(f_bat, "%s.ncam = %u\n", fps, nd->cfg.zwfs.ncam);
                     fprintf(f_bat, "%s.n_mft = %u\n", fps, nd->cfg.zwfs.n_mft);
-                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, cfg.pup_diam);
+                    float zw_pd = (ctx.beams[nd->in_idx].pup_diam > 1e-4f)
+                                      ? ctx.beams[nd->in_idx].pup_diam
+                                      : cfg.pup_diam;
+                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, zw_pd);
                     fprintf(f_bat, "%s.lambda_um = %.8g\n", fps, nd->cfg.zwfs.lambda_um);
                     fprintf(f_bat, "%s.dimple_ld = %.8g\n", fps, nd->cfg.zwfs.dimple_ld);
                     fprintf(f_bat, "%s.dimple_rad = %.8g\n", fps, nd->cfg.zwfs.dimple_rad);
@@ -1056,8 +1081,11 @@ int cacaosim_bench_emit_plan(
                     fprintf(f_bat, "%s.nwf = %u\n", fps, cfg.nwf);
                     fprintf(f_bat, "%s.ncam = %u\n", fps, nd->cfg.fpcam.ncam);
                     fprintf(f_bat, "%s.prop_mode = %d\n", fps, nd->cfg.fpcam.prop_mode);
+                    float fp_pd = (ctx.beams[nd->in_idx].pup_diam > 1e-4f)
+                                      ? ctx.beams[nd->in_idx].pup_diam
+                                      : cfg.pup_diam;
                     fprintf(f_bat, "%s.pad_factor = %u\n", fps, nd->cfg.fpcam.pad_factor);
-                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, cfg.pup_diam);
+                    fprintf(f_bat, "%s.pup_diam = %.8g\n", fps, fp_pd);
                     fprintf(f_bat, "%s.lambda_um = %.8g\n", fps, nd->cfg.fpcam.lambda_um);
                     fprintf(f_bat, "%s.bw_frac = %.8g\n", fps, nd->cfg.bw_frac);
                     fprintf(f_bat, "%s.nlambda = %d\n", fps, nd->cfg.fpcam.nlambda);

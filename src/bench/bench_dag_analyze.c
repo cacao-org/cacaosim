@@ -692,6 +692,10 @@ int bench_dag_topo_sort_and_wire_beams(
  */
 void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
 {
+    for (uint32_t b = 0; b < ctx->n_beams; b++)
+    {
+        ctx->beams[b].pup_diam = ctx->cfg.pup_diam;
+    }
     cacaosim_spec_star(&ctx->beams[0].spec, ctx->cfg.tel_diam_m, ctx->cfg.cobs, ctx->cfg.star_mag,
                        ctx->cfg.star_teff, ctx->cfg.tput_tel);
     cacaosim_disp_set_atm(&ctx->beams[0].disp, &ctx->cfg.atm_disp);
@@ -701,11 +705,15 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
         cacaosim_bench_node_t *nd      = &ctx->nodes[i];
         const cacaosim_spec_t *in_spec = &ctx->beams[nd->in_idx].spec;
         const cacaosim_disp_t *in_disp = &ctx->beams[nd->in_idx].disp;
+        float                  in_pdim = (ctx->beams[nd->in_idx].pup_diam > 1e-4f)
+                                             ? ctx->beams[nd->in_idx].pup_diam
+                                             : ctx->cfg.pup_diam;
 
         if (nd->cfg.kind == CACAOSIM_NODE_DM || nd->cfg.kind == CACAOSIM_NODE_WFE)
         {
             cacaosim_spec_scale(in_spec, nd->cfg.tput, &ctx->beams[nd->out_idx].spec);
             bench_dag_prop_disp(in_disp, &nd->cfg.reg, &ctx->beams[nd->out_idx].disp);
+            ctx->beams[nd->out_idx].pup_diam = in_pdim;
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_ADC)
         {
@@ -713,6 +721,7 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
             cacaosim_adc_init(&tmp_adc, &nd->cfg.adc, &ctx->cfg.atm_disp);
             cacaosim_adc_step(&tmp_adc, 0.0, &ctx->cfg.atm_disp, NULL, in_disp, in_spec,
                               &ctx->beams[nd->out_idx].disp, &ctx->beams[nd->out_idx].spec);
+            ctx->beams[nd->out_idx].pup_diam = in_pdim;
             nd->adc_ctx = tmp_adc;
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_OPTIC)
@@ -721,6 +730,7 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
             cacaosim_optic_init(&tmp_opt, &nd->cfg.optic, (double) ctx->cfg.tel_diam_m);
             cacaosim_optic_step(&tmp_opt, (double) ctx->cfg.tel_diam_m, in_disp, in_spec,
                                 &ctx->beams[nd->out_idx].disp, &ctx->beams[nd->out_idx].spec);
+            ctx->beams[nd->out_idx].pup_diam = in_pdim;
             nd->optic_ctx = tmp_opt;
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_SPLITTER)
@@ -731,6 +741,7 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
             if (nd->refl_idx >= 0)
             {
                 bench_dag_prop_disp(in_disp, &nd->cfg.reg_refl, &ctx->beams[nd->refl_idx].disp);
+                ctx->beams[nd->refl_idx].pup_diam = in_pdim;
             }
             if (nd->trans_idx >= 0)
             {
@@ -745,17 +756,27 @@ void bench_dag_propagate_spectra(cacaosim_bench_ctx_t *ctx)
                     nd->optic_ctx = tmp_opt;
                 }
                 bench_dag_prop_disp(&t_disp, &nd->cfg.reg_trans, &ctx->beams[nd->trans_idx].disp);
+                ctx->beams[nd->trans_idx].pup_diam = in_pdim;
             }
         }
         else if (nd->cfg.kind == CACAOSIM_NODE_CORO)
         {
             cacaosim_spec_scale(in_spec, nd->cfg.tput, &ctx->beams[nd->out_idx].spec);
             cacaosim_disp_zero(&ctx->beams[nd->out_idx].disp);
+            ctx->beams[nd->out_idx].pup_diam = in_pdim;
             if (nd->lowfs_idx >= 0)
             {
                 /* lowfs_refl amplitude weight is applied directly inside coro lo_amp */
                 cacaosim_spec_scale(in_spec, nd->cfg.tput, &ctx->beams[nd->lowfs_idx].spec);
                 cacaosim_disp_zero(&ctx->beams[nd->lowfs_idx].disp);
+                int is_bab = (nd->cfg.coro.mode == CACAOSIM_CORO_LYOT_SPOT ||
+                              nd->cfg.coro.mode == CACAOSIM_CORO_PHASE_DIMPLE ||
+                              nd->cfg.coro.mode == CACAOSIM_CORO_CUSTOM_MFT ||
+                              nd->cfg.coro.mode == CACAOSIM_CORO_CONE_PEDESTAL);
+                int is_wide = (is_bab && nd->cfg.coro.lowfs_mode == CACAOSIM_LOWFS_LYOT_REFL &&
+                               nd->cfg.coro.lowfs_pup_diam > 1.001f);
+                ctx->beams[nd->lowfs_idx].pup_diam =
+                    is_wide ? (in_pdim / nd->cfg.coro.lowfs_pup_diam) : in_pdim;
             }
         }
         else

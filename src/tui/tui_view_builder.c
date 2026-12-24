@@ -272,6 +272,10 @@ void cs_tui_node_short_spec(
         {
             snprintf(out, cap, "Dimple %.1fl/D%s", nd->coro.fpm_rad_ld, has_cmask ? "+M" : "");
         }
+        else if (nd->coro.mode == CACAOSIM_CORO_CONE_PEDESTAL)
+        {
+            snprintf(out, cap, "Cone %.0fum%s", nd->coro.fpm_diam_um, has_cmask ? "+M" : "");
+        }
         else
         {
             snprintf(out, cap, "Lyot %.1fl/D%s", nd->coro.fpm_rad_ld, has_cmask ? "+M" : "");

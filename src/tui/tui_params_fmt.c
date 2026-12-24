@@ -431,7 +431,7 @@ void cs_param_format_val(
 
     case PID_CO_MODE:
         snprintf(buf, cap, "%s",
-                 pd->enum_names[(nd->coro.mode >= 0 && nd->coro.mode < 6) ? nd->coro.mode : 0]);
+                 pd->enum_names[(nd->coro.mode >= 0 && nd->coro.mode < 7) ? nd->coro.mode : 0]);
         break;
     case PID_CO_LAMBDA:
         snprintf(buf, cap, "%.3f", nd->coro.lambda_um);
@@ -466,6 +466,33 @@ void cs_param_format_val(
         break;
     case PID_CO_VORTEX_Q:
         snprintf(buf, cap, "%d", nd->coro.vortex_charge);
+        break;
+    case PID_CO_FPM_PRESET:
+        snprintf(buf, cap, "%s", cacaosim_coro_fpm_preset_name(nd->coro.fpm_preset));
+        break;
+    case PID_CO_FPM_MAT:
+        snprintf(buf, cap, "%s", nd->coro.fpm_mat[0] ? nd->coro.fpm_mat : "IP-S");
+        break;
+    case PID_CO_FPM_FNUM:
+        snprintf(buf, cap, "%.2f", nd->coro.fpm_f_num);
+        break;
+    case PID_CO_FPM_DIAM:
+        snprintf(buf, cap, "%.1f", nd->coro.fpm_diam_um);
+        break;
+    case PID_CO_FPM_CONEH:
+        snprintf(buf, cap, "%.2f", nd->coro.fpm_cone_h_um);
+        break;
+    case PID_CO_FPM_PEDH:
+        snprintf(buf, cap, "%.2f", nd->coro.fpm_ped_h_um);
+        break;
+    case PID_CO_FPM_APEX:
+        snprintf(buf, cap, "%.2f", nd->coro.fpm_apex_rad_um);
+        break;
+    case PID_CO_FPM_ROUGH:
+        snprintf(buf, cap, "%.1f", nd->coro.fpm_rough_nm);
+        break;
+    case PID_CO_FPM_ROUGH_SEED:
+        snprintf(buf, cap, "%llu", (unsigned long long) nd->coro.fpm_rough_seed);
         break;
     case PID_CO_LOWFS_MODE:
         snprintf(buf, cap, "%s",

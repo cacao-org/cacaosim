@@ -634,7 +634,18 @@ void render_beam_subtree(
                       nd->cfg.coro.lambda_um, 100.0f * nd->cfg.coro.lyot_outer,
                       100.0f * nd->cfg.coro.lyot_obs);
         }
-        else if (nd->cfg.coro.mode >= CACAOSIM_CORO_VORTEX)
+        else if (nd->cfg.coro.mode == CACAOSIM_CORO_CONE_PEDESTAL)
+        {
+            sb_printf(&hdr, "  %s (D=%.0fum h=%.2f+%.1fum %s F/%.2f @ %.2fum, Lyot %.0f%%/%.0f%%)",
+                      coro_mode_label(nd->cfg.coro.mode), nd->cfg.coro.fpm_diam_um,
+                      nd->cfg.coro.fpm_cone_h_um, nd->cfg.coro.fpm_ped_h_um,
+                      nd->cfg.coro.fpm_mat[0] ? nd->cfg.coro.fpm_mat : "IP-S",
+                      nd->cfg.coro.fpm_f_num, nd->cfg.coro.lambda_um,
+                      100.0f * nd->cfg.coro.lyot_outer, 100.0f * nd->cfg.coro.lyot_obs);
+        }
+        else if (nd->cfg.coro.mode == CACAOSIM_CORO_VORTEX ||
+                 nd->cfg.coro.mode == CACAOSIM_CORO_4QPM ||
+                 nd->cfg.coro.mode == CACAOSIM_CORO_CUSTOM_FFT)
         {
             sb_printf(&hdr, "  %s (pad=%ux @ %.2fum, Lyot %.0f%%/%.0f%%)",
                       coro_mode_label(nd->cfg.coro.mode), nd->cfg.coro.pad_factor,

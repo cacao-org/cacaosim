@@ -898,10 +898,21 @@ void test_options_schema_and_tui_coverage(void)
     snprintf(nd->out_beam, sizeof(nd->out_beam), "b_c3");
     nd->coro.mode = CACAOSIM_CORO_CUSTOM_MFT;
 
+    /* 7b: Coro cone_pedestal (SCExAO IP-S) + wide-FOV lyot_refl + roughness seed */
+    nd = &ecfg.nodes[ecfg.n_nodes++];
+    cacaosim_bench_node_defaults(nd, CACAOSIM_NODE_CORO, "co_cp", 0, 8);
+    snprintf(nd->in_beam, sizeof(nd->in_beam), "b_c3");
+    snprintf(nd->out_beam, sizeof(nd->out_beam), "b_c4");
+    nd->coro.mode           = CACAOSIM_CORO_CONE_PEDESTAL;
+    cacaosim_coro_apply_fpm_preset(&nd->coro, CACAOSIM_CORO_FPM_SCEXAO_IPS_170);
+    nd->coro.fpm_rough_seed = 42ULL;
+    nd->coro.lowfs_mode     = CACAOSIM_LOWFS_LYOT_REFL;
+    nd->coro.lowfs_pup_diam = 2.2222f;
+
     /* 8: WFE */
     nd = &ecfg.nodes[ecfg.n_nodes++];
-    cacaosim_bench_node_defaults(nd, CACAOSIM_NODE_WFE, "wfe0", 0, 8);
-    snprintf(nd->in_beam, sizeof(nd->in_beam), "b_c3");
+    cacaosim_bench_node_defaults(nd, CACAOSIM_NODE_WFE, "wfe0", 0, 9);
+    snprintf(nd->in_beam, sizeof(nd->in_beam), "b_c4");
     snprintf(nd->out_beam, sizeof(nd->out_beam), "b_w1");
     nd->wfe_defocus_nm = 25.0f;
     nd->wfe_alpha      = 2.2f;

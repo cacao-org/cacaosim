@@ -616,6 +616,46 @@ int cs_param_set_str(
         /* Enforce even topological charge (`2, 4, 6, ...`) for on-axis vortex nulling */
         nd->coro.vortex_charge = (iv + 1) & ~1;
         break;
+    case PID_CO_FPM_PRESET:
+        cacaosim_coro_apply_fpm_preset(&nd->coro, iv);
+        break;
+    case PID_CO_FPM_MAT:
+        snprintf(nd->coro.fpm_mat, sizeof(nd->coro.fpm_mat), "%s", val_str);
+        break;
+    case PID_CO_FPM_FNUM:
+        nd->coro.fpm_f_num = (float) dv;
+        if (nd->coro.fpm_f_num > 0.5f && nd->coro.fpm_diam_um > 1.0f)
+        {
+            float l0            = (nd->coro.lambda_um > 0.05f) ? nd->coro.lambda_um : 1.65f;
+            nd->coro.fpm_rad_ld = (0.5f * nd->coro.fpm_diam_um) / (nd->coro.fpm_f_num * l0);
+        }
+        break;
+    case PID_CO_FPM_DIAM:
+        nd->coro.fpm_diam_um = (float) dv;
+        nd->coro.fpm_preset  = CACAOSIM_CORO_FPM_CUSTOM;
+        if (nd->coro.fpm_f_num > 0.5f && nd->coro.fpm_diam_um > 1.0f)
+        {
+            float l0            = (nd->coro.lambda_um > 0.05f) ? nd->coro.lambda_um : 1.65f;
+            nd->coro.fpm_rad_ld = (0.5f * nd->coro.fpm_diam_um) / (nd->coro.fpm_f_num * l0);
+        }
+        break;
+    case PID_CO_FPM_CONEH:
+        nd->coro.fpm_cone_h_um = (float) dv;
+        nd->coro.fpm_preset    = CACAOSIM_CORO_FPM_CUSTOM;
+        break;
+    case PID_CO_FPM_PEDH:
+        nd->coro.fpm_ped_h_um = (float) dv;
+        nd->coro.fpm_preset   = CACAOSIM_CORO_FPM_CUSTOM;
+        break;
+    case PID_CO_FPM_APEX:
+        nd->coro.fpm_apex_rad_um = (float) dv;
+        break;
+    case PID_CO_FPM_ROUGH:
+        nd->coro.fpm_rough_nm = (float) dv;
+        break;
+    case PID_CO_FPM_ROUGH_SEED:
+        nd->coro.fpm_rough_seed = (uint64_t) llround(dv);
+        break;
     case PID_CO_LOWFS_MODE:
         nd->coro.lowfs_mode =
             (iv == 1) ? CACAOSIM_LOWFS_LYOT_REFL : CACAOSIM_LOWFS_FPM_REFL;

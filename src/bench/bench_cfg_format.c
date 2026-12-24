@@ -101,7 +101,7 @@ static const char *split_mode_str(int32_t m)
  *
  * Role:
  *   Maps numeric coronagraph mask architectures back to `"lyot_spot"`, `"phase_dimple"`,
- *   `"vortex"`, `"4qpm"`, `"custom_mft"`, or `"custom_fft"`.
+ *   `"vortex"`, `"4qpm"`, `"custom_mft"`, `"custom_fft"`, or `"cone_pedestal"`.
  *
  * Rationale:
  *   Guarantees round-trip symmetry with `bench_cfg_parse_coro_mode()`.
@@ -124,6 +124,8 @@ static const char *coro_mode_str(int32_t m)
         return "custom_mft";
     case CACAOSIM_CORO_CUSTOM_FFT:
         return "custom_fft";
+    case CACAOSIM_CORO_CONE_PEDESTAL:
+        return "cone_pedestal";
     default:
         return "lyot_spot";
     }
@@ -736,6 +738,29 @@ int cacaosim_bench_format_str(
             {
                 cw_printf(&w, "fpm_pixscale  = %.4g\n", nd->coro.fpm_pixscale_ld);
             }
+            else if (nd->coro.mode == CACAOSIM_CORO_CONE_PEDESTAL)
+            {
+                if (nd->coro.fpm_preset > CACAOSIM_CORO_FPM_CUSTOM)
+                {
+                    cw_printf(&w, "fpm_preset    = \"%s\"\n",
+                              cacaosim_coro_fpm_preset_name(nd->coro.fpm_preset));
+                }
+                cw_printf(&w, "fpm_mat       = \"%s\"\n",
+                          nd->coro.fpm_mat[0] ? nd->coro.fpm_mat : "IP-S");
+                cw_printf(&w, "fpm_f_num     = %.5g\n", nd->coro.fpm_f_num);
+                cw_printf(&w, "fpm_diam_um   = %.5g\n", nd->coro.fpm_diam_um);
+                cw_printf(&w, "fpm_cone_h_um = %.5g\n", nd->coro.fpm_cone_h_um);
+                cw_printf(&w, "fpm_ped_h_um  = %.5g\n", nd->coro.fpm_ped_h_um);
+                cw_printf(&w, "fpm_apex_rad_um = %.4g\n", nd->coro.fpm_apex_rad_um);
+                cw_printf(&w, "fpm_rough_nm  = %.4g\n", nd->coro.fpm_rough_nm);
+                if (nd->coro.fpm_rough_seed != 0ULL)
+                {
+                    cw_printf(&w, "fpm_rough_seed = %llu\n",
+                              (unsigned long long) nd->coro.fpm_rough_seed);
+                }
+                cw_printf(&w, "n_mft         = %u\n",
+                          (nd->coro.n_mft >= 16u) ? nd->coro.n_mft : 96u);
+            }
             else
             {
                 if (nd->coro.mode == CACAOSIM_CORO_VORTEX)
@@ -758,7 +783,7 @@ int cacaosim_bench_format_str(
                 ((nd->coro.lowfs_mode == CACAOSIM_LOWFS_FPM_REFL && nd->out_lowfs[0] != '\0') ||
                  fabsf(nd->coro.lowfs_pup_diam - 1.0f) > 1e-4f))
             {
-                cw_printf(&w, "lowfs_pup_diam = %.4g\n", nd->coro.lowfs_pup_diam);
+                cw_printf(&w, "lowfs_pup_diam = %.5g\n", nd->coro.lowfs_pup_diam);
             }
             cw_printf(&w, "tput          = %.4g\n", nd->tput);
             cw_printf(&w, "lyot_outer    = %.4g\n", nd->coro.lyot_outer);

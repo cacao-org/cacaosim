@@ -9,8 +9,9 @@
  * Architectural Role in cacaosim:
  *   Provides the GPU-accelerated polychromatic optical diffraction backend for `cacaosim.coro`.
  *   Mirrors every optical capability of `cacaosim_coro_engine.c` — custom 2D/3D pupil apodizers,
- *   compact Soummer Babinet Matrix-DFT focal masks (`lyot_spot`, `phase_dimple`, `custom_mft`),
- *   shifted full-plane padded 2D FFT focal masks (`vortex`, `fqpm`, `custom_fft`), complex Lyot
+ *   compact Soummer Babinet Matrix-DFT focal masks (`lyot_spot`, `phase_dimple`, `custom_mft`,
+ *   `cone_pedestal`), shifted full-plane padded 2D FFT focal masks (`vortex`, `fqpm`,
+ *   `custom_fft`), complex Lyot
  *   stops, and dual `out_lowfs` pickoffs (`fpm_refl` and `lyot_refl`) — while keeping all static
  *   optical tables and intermediate complex fields resident in GPU VRAM.
  *
@@ -96,6 +97,8 @@ typedef struct
     float         *d_disp_sy;
     float         *d_disp_z;
     float         *d_lowfs_pup_mask;
+    float         *d_lyot_lo_aper;
+    float         *d_lyot_lo_refl_w;
     cuComplex     *d_pup_mask;
     cuComplex     *d_lyot_cplx;
     float         *d_in_opd;
@@ -111,9 +114,13 @@ typedef struct
     cuComplex     *d_fwd_V;
     cuComplex     *d_inv_U;
     cuComplex     *d_inv_V;
+    cuComplex     *d_inv_U_lo;
+    cuComplex     *d_inv_V_lo;
     cuComplex     *d_fpm_delta;
     float         *d_fpm_refl_w;
     cuComplex     *d_ecore;
+    cuComplex     *d_ebox_tmp;
+    cuComplex     *d_ebox;
     cuComplex     *d_tmp;
     cuComplex     *d_efoc;
     cuComplex     *d_efoc_r;
@@ -500,6 +507,142 @@ __global__ static void k_coro_babinet_finalize_batch(
         float    la      = r_ly * hypotf(ur, ui);
         lowfs_amp[loidx] = la;
         lowfs_opd[loidx] = (la > 1e-12f) ? (atan2f(ui, ur) * rad_to_opd) : 0.0f;
+    }
+}
+
+__global__ static void k_coro_box_resample_x_batch(
+    const cuComplex *__restrict__ epup,
+    cuComplex *__restrict__       tmp,
+    uint32_t                      nwf,
+    int32_t                       eff_nlam,
+    float                         lo_scale)
+{
+    uint64_t npix_wf = (uint64_t) nwf * nwf;
+    uint64_t p       = (uint64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    int32_t  c       = (int32_t) blockIdx.y;
+    if (p >= npix_wf || c >= eff_nlam)
+    {
+        return;
+    }
+    uint32_t jx         = (uint32_t) (p % nwf);
+    uint32_t iy         = (uint32_t) (p / nwf);
+    float    p0         = 0.5f * (float) (nwf - 1u);
+    float    half_s     = 0.5f * lo_scale;
+    float    inv_sqrt_s = rsqrtf(lo_scale);
+    float    ctr        = p0 + ((float) jx - p0) * lo_scale;
+    float    lo         = ctr - half_s;
+    float    hi         = ctr + half_s;
+    int      i0         = (int) floorf(lo + 0.5f);
+    int      i1         = (int) ceilf(hi - 0.5f);
+    if (i0 < 0)
+    {
+        i0 = 0;
+    }
+    if (i1 >= (int) nwf)
+    {
+        i1 = (int) nwf - 1;
+    }
+    uint64_t row_off = (uint64_t) c * npix_wf + (uint64_t) iy * nwf;
+    float    sr      = 0.0f;
+    float    si      = 0.0f;
+    for (int ix = i0; ix <= i1; ix++)
+    {
+        float ov = fminf(hi, (float) ix + 0.5f) - fmaxf(lo, (float) ix - 0.5f);
+        if (ov > 0.0f)
+        {
+            float     w = ov * inv_sqrt_s;
+            cuComplex v = epup[row_off + (uint32_t) ix];
+            sr += w * v.x;
+            si += w * v.y;
+        }
+    }
+    tmp[row_off + jx] = make_cuComplex(sr, si);
+}
+
+__global__ static void k_coro_box_resample_y_batch(
+    const cuComplex *__restrict__ tmp,
+    cuComplex *__restrict__       ebox,
+    uint32_t                      nwf,
+    int32_t                       eff_nlam,
+    float                         lo_scale)
+{
+    uint64_t npix_wf = (uint64_t) nwf * nwf;
+    uint64_t p       = (uint64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    int32_t  c       = (int32_t) blockIdx.y;
+    if (p >= npix_wf || c >= eff_nlam)
+    {
+        return;
+    }
+    uint32_t jx         = (uint32_t) (p % nwf);
+    uint32_t jy         = (uint32_t) (p / nwf);
+    float    p0         = 0.5f * (float) (nwf - 1u);
+    float    half_s     = 0.5f * lo_scale;
+    float    inv_sqrt_s = rsqrtf(lo_scale);
+    float    ctr        = p0 + ((float) jy - p0) * lo_scale;
+    float    lo         = ctr - half_s;
+    float    hi         = ctr + half_s;
+    int      i0         = (int) floorf(lo + 0.5f);
+    int      i1         = (int) ceilf(hi - 0.5f);
+    if (i0 < 0)
+    {
+        i0 = 0;
+    }
+    if (i1 >= (int) nwf)
+    {
+        i1 = (int) nwf - 1;
+    }
+    uint64_t c_off = (uint64_t) c * npix_wf;
+    float    sr    = 0.0f;
+    float    si    = 0.0f;
+    for (int iy = i0; iy <= i1; iy++)
+    {
+        float ov = fminf(hi, (float) iy + 0.5f) - fmaxf(lo, (float) iy - 0.5f);
+        if (ov > 0.0f)
+        {
+            float     w = ov * inv_sqrt_s;
+            cuComplex v = tmp[c_off + (uint64_t) (uint32_t) iy * nwf + jx];
+            sr += w * v.x;
+            si += w * v.y;
+        }
+    }
+    ebox[c_off + p] = make_cuComplex(sr, si);
+}
+
+__global__ static void k_coro_babinet_wide_lowfs_batch(
+    const cuComplex *__restrict__ ebox,
+    const cuComplex *__restrict__ ecore_lo,
+    const float *__restrict__     lyot_lo_aper,
+    const float *__restrict__     lyot_lo_refl_w,
+    const float *__restrict__     lam_um,
+    float                         refl,
+    uint64_t                      npix_wf,
+    int32_t                       eff_nlam,
+    uint64_t                      lo_stride,
+    float *__restrict__           pre_u2,
+    float *__restrict__           lowfs_opd,
+    float *__restrict__           lowfs_amp)
+{
+    uint64_t p = (uint64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    int32_t  c = (int32_t) blockIdx.y;
+    if (p >= npix_wf || c >= eff_nlam)
+    {
+        return;
+    }
+    uint64_t  cidx = (uint64_t) c * npix_wf + p;
+    cuComplex eb   = ebox[cidx];
+    cuComplex ec   = ecore_lo[cidx];
+    float     ur   = eb.x + ec.x;
+    float     ui   = eb.y + ec.y;
+    float     ap   = lyot_lo_aper[p];
+    pre_u2[cidx]   = (ur * ur + ui * ui) * ap * ap;
+
+    if (lowfs_opd != NULL && lowfs_amp != NULL)
+    {
+        uint64_t loidx      = (uint64_t) c * lo_stride + p;
+        float    rad_to_opd = lam_um[c] / CACAOSIM_TWO_PI_F;
+        float    la         = refl * lyot_lo_refl_w[p] * hypotf(ur, ui);
+        lowfs_amp[loidx]    = la;
+        lowfs_opd[loidx]    = (la > 1e-12f) ? (atan2f(ui, ur) * rad_to_opd) : 0.0f;
     }
 }
 
@@ -953,6 +1096,28 @@ extern "C" int cacaosim_coro_cuda_init(cacaosim_coro_ctx_t *ctx, void *ext_strea
                         cs->stream);
         cudaMemcpyAsync(cs->d_fpm_refl_w, ctx->fpm_refl_w, mft_f, cudaMemcpyHostToDevice,
                         cs->stream);
+
+        if (ctx->lowfs_wide_lyot)
+        {
+            if (cudaMalloc((void **) &cs->d_lyot_lo_aper, wf_bytes) != cudaSuccess ||
+                cudaMalloc((void **) &cs->d_lyot_lo_refl_w, wf_bytes) != cudaSuccess ||
+                cudaMalloc((void **) &cs->d_inv_U_lo, u_bytes) != cudaSuccess ||
+                cudaMalloc((void **) &cs->d_inv_V_lo, v_bytes) != cudaSuccess ||
+                cudaMalloc((void **) &cs->d_ebox_tmp, poly_c) != cudaSuccess ||
+                cudaMalloc((void **) &cs->d_ebox, poly_c) != cudaSuccess)
+            {
+                cacaosim_coro_cuda_free(ctx);
+                return -1;
+            }
+            cudaMemcpyAsync(cs->d_lyot_lo_aper, ctx->lyot_lo_aper, wf_bytes,
+                            cudaMemcpyHostToDevice, cs->stream);
+            cudaMemcpyAsync(cs->d_lyot_lo_refl_w, ctx->lyot_lo_refl_w, wf_bytes,
+                            cudaMemcpyHostToDevice, cs->stream);
+            cudaMemcpyAsync(cs->d_inv_U_lo, ctx->inv_U_lo_cplx, u_bytes, cudaMemcpyHostToDevice,
+                            cs->stream);
+            cudaMemcpyAsync(cs->d_inv_V_lo, ctx->inv_V_lo_cplx, v_bytes, cudaMemcpyHostToDevice,
+                            cs->stream);
+        }
     }
     else if (!ctx->is_babinet)
     {
@@ -1021,6 +1186,8 @@ extern "C" void cacaosim_coro_cuda_free(cacaosim_coro_ctx_t *ctx)
     cudaFree(cs->d_disp_sy);
     cudaFree(cs->d_disp_z);
     cudaFree(cs->d_lowfs_pup_mask);
+    cudaFree(cs->d_lyot_lo_aper);
+    cudaFree(cs->d_lyot_lo_refl_w);
     cudaFree(cs->d_pup_mask);
     cudaFree(cs->d_lyot_cplx);
     cudaFree(cs->d_in_opd);
@@ -1034,9 +1201,13 @@ extern "C" void cacaosim_coro_cuda_free(cacaosim_coro_ctx_t *ctx)
     cudaFree(cs->d_fwd_V);
     cudaFree(cs->d_inv_U);
     cudaFree(cs->d_inv_V);
+    cudaFree(cs->d_inv_U_lo);
+    cudaFree(cs->d_inv_V_lo);
     cudaFree(cs->d_fpm_delta);
     cudaFree(cs->d_fpm_refl_w);
     cudaFree(cs->d_ecore);
+    cudaFree(cs->d_ebox_tmp);
+    cudaFree(cs->d_ebox);
     cudaFree(cs->d_tmp);
     cudaFree(cs->d_efoc);
     cudaFree(cs->d_efoc_r);
@@ -1347,7 +1518,26 @@ extern "C" void cacaosim_coro_cuda_step_poly(
         k_coro_babinet_finalize_batch<<<grd_wf, 256, 0, cs->stream>>>(
             cs->d_epup, cs->d_ecore, cs->d_lyot_cplx, cs->d_lam_um, refl, npix_wf, eff_nlam,
             dev_out_str, dev_lo_str, cs->d_pre_u2, dout_o, dout_a,
-            (want_lo && lo_lyot) ? dlo_o : NULL, (want_lo && lo_lyot) ? dlo_a : NULL);
+            (want_lo && lo_lyot && !ctx->lowfs_wide_lyot) ? dlo_o : NULL,
+            (want_lo && lo_lyot && !ctx->lowfs_wide_lyot) ? dlo_a : NULL);
+
+        if (ctx->lowfs_wide_lyot)
+        {
+            k_coro_box_resample_x_batch<<<grd_wf, 256, 0, cs->stream>>>(
+                cs->d_epup, cs->d_ebox_tmp, ctx->cfg.nwf, eff_nlam, ctx->lowfs_fov_scale);
+            k_coro_box_resample_y_batch<<<grd_wf, 256, 0, cs->stream>>>(
+                cs->d_ebox_tmp, cs->d_ebox, ctx->cfg.nwf, eff_nlam, ctx->lowfs_fov_scale);
+            cublasCgemmStridedBatched(cs->cublas, CUBLAS_OP_N, CUBLAS_OP_N, mx, nwf, my, &one,
+                                      cs->d_efoc, mx, str_ef, cs->d_inv_U_lo, my, str_u, &zero,
+                                      cs->d_tmp, mx, str_t, eff_nlam);
+            cublasCgemmStridedBatched(cs->cublas, CUBLAS_OP_N, CUBLAS_OP_N, nwf, nwf, mx, &one,
+                                      cs->d_inv_V_lo, nwf, str_v, cs->d_tmp, mx, str_t, &zero,
+                                      cs->d_ecore, nwf, str_ep, eff_nlam);
+            k_coro_babinet_wide_lowfs_batch<<<grd_wf, 256, 0, cs->stream>>>(
+                cs->d_ebox, cs->d_ecore, cs->d_lyot_lo_aper, cs->d_lyot_lo_refl_w, cs->d_lam_um,
+                refl, npix_wf, eff_nlam, dev_lo_str, cs->d_pre_u2,
+                (want_lo && lo_lyot) ? dlo_o : NULL, (want_lo && lo_lyot) ? dlo_a : NULL);
+        }
     }
     else
     {

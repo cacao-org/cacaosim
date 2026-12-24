@@ -355,6 +355,7 @@ typedef struct
     char            name[CACAOSIM_BENCH_NAME_LEN];
     cacaosim_spec_t spec;
     cacaosim_disp_t disp;
+    float           pup_diam;
     int32_t         poly_mode;
     uint32_t        nlam;
     float           lam_um[CACAOSIM_CORO_MAX_LAMBDA];

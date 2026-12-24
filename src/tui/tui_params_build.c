@@ -129,53 +129,6 @@ static void add_enum_pd(
     p->enum_names[3] = e3;
 }
 
-/**
- * add_enum6_pd() - Append a 6-option enumerated parameter descriptor to @arr
- * @arr:   Destination descriptor array
- * @n:     In/out active count within @arr
- * @max_n: Maximum capacity of @arr
- * @id:    Internal `PID_*` dispatch tag
- * @key:   `.bench` INI property name
- * @label: Human-readable UI row title
- * @e0:    Option 0 canonical string
- * @e1:    Option 1 canonical string
- * @e2:    Option 2 canonical string
- * @e3:    Option 3 canonical string
- * @e4:    Option 4 canonical string
- * @e5:    Option 5 canonical string
- * @tip:   Contextual help tooltip string
- *
- * Role:
- *   Registers 6-way enums such as coronagraph FPM architecture (`lyot_spot`, `phase_dimple`,
- *   `vortex`, `4qpm`, `custom_mft`, `custom_fft`).
- *
- * Rationale:
- *   Keeps the common `<= 4`-option `add_enum_pd()` call signature concise while accommodating wider
- *   enums via `enum_names[4..5]`.
- */
-static void add_enum6_pd(
-    cs_param_desc_t *arr,
-    int             *n,
-    int              max_n,
-    int              id,
-    const char      *key,
-    const char      *label,
-    const char      *e0,
-    const char      *e1,
-    const char      *e2,
-    const char      *e3,
-    const char      *e4,
-    const char      *e5,
-    const char      *tip)
-{
-    add_enum_pd(arr, n, max_n, id, key, label, 6, e0, e1, e2, e3, tip);
-    if (*n > 0)
-    {
-        arr[*n - 1].enum_names[4] = e4;
-        arr[*n - 1].enum_names[5] = e5;
-    }
-}
-
 static void add_enum_list_pd(
     cs_param_desc_t  *arr,
     int              *n,
@@ -616,9 +569,13 @@ int cs_params_build(
     {
         if (subtab == 0)
         {
-            add_enum6_pd(out, &n, max_out, PID_CO_MODE, "mode", "FPM Architecture", "lyot_spot",
-                         "phase_dimple", "vortex", "4qpm", "custom_mft", "custom_fft",
-                         "Analytic or custom FITS/SHM focal/pupil mask propagation");
+            static const char *const k_coro_modes[7] = {
+                "lyot_spot", "phase_dimple", "vortex", "4qpm", "custom_mft", "custom_fft",
+                "cone_pedestal"
+            };
+            add_enum_list_pd(out, &n, max_out, PID_CO_MODE, "mode", "FPM Architecture", 7,
+                             k_coro_modes,
+                             "Analytic or custom FITS/SHM focal/pupil mask propagation");
             add_pd(out, &n, max_out, PID_CO_LAMBDA, "lambda_um", "Design Lambda", "um",
                    CS_PTYPE_FLOAT, 0.40, 2.40, 0.05, "Coronagraph reference wavelength [um]");
             add_pd(out, &n, max_out, PID_CO_BW_FRAC, "bw_frac", "Bandwidth dL/L", "",
@@ -660,6 +617,43 @@ int cs_params_build(
                        "px/(l/D)", CS_PTYPE_FLOAT, 0.5, 64.0, 0.5,
                        "Custom MFT focal mask pixels per lambda_0/D");
             }
+            else if (nd->coro.mode == CACAOSIM_CORO_CONE_PEDESTAL)
+            {
+                static const char *const k_fpm_presets[5] = {
+                    "custom", "scexao_ips_170", "scexao_ips_200", "scexao_ips_240",
+                    "scexao_ips_290"
+                };
+                add_enum_list_pd(out, &n, max_out, PID_CO_FPM_PRESET, "fpm_preset",
+                                 "SCExAO FPM Preset", 5, k_fpm_presets,
+                                 "SCExAO Nanoscribe IP-S cone-on-pedestal mask preset");
+                add_pd(out, &n, max_out, PID_CO_FPM_MAT, "fpm_mat", "FPM Material", "",
+                       CS_PTYPE_STR, 0, 0, 0,
+                       "Transparent polymer/glass material (default: IP-S)");
+                add_pd(out, &n, max_out, PID_CO_FPM_FNUM, "fpm_f_num", "Focal F/#", "",
+                       CS_PTYPE_FLOAT, 4.0, 100.0, 0.5,
+                       "Focal-plane beam f-number (28.33 for SCExAO)");
+                add_pd(out, &n, max_out, PID_CO_FPM_DIAM, "fpm_diam_um", "Mask Diameter", "um",
+                       CS_PTYPE_FLOAT, 10.0, 2000.0, 10.0,
+                       "Cone-on-pedestal physical diameter D [um]");
+                add_pd(out, &n, max_out, PID_CO_FPM_CONEH, "fpm_cone_h_um", "Cone Height", "um",
+                       CS_PTYPE_FLOAT, 0.0, 100.0, 0.25, "Cone height h_cone [um] above pedestal");
+                add_pd(out, &n, max_out, PID_CO_FPM_PEDH, "fpm_ped_h_um", "Pedestal Height", "um",
+                       CS_PTYPE_FLOAT, 0.0, 100.0, 0.5, "Cylinder pedestal height h_ped [um]");
+                if (show_advanced)
+                {
+                    add_pd(out, &n, max_out, PID_CO_FPM_APEX, "fpm_apex_rad_um", "Apex Radius",
+                           "um", CS_PTYPE_FLOAT, 0.0, 20.0, 0.25, "Rounded apex tip radius [um]");
+                    add_pd(out, &n, max_out, PID_CO_FPM_ROUGH, "fpm_rough_nm", "Roughness RMS",
+                           "nm", CS_PTYPE_FLOAT, 0.0, 100.0, 0.5,
+                           "Surface height roughness [nm RMS]");
+                    add_pd(out, &n, max_out, PID_CO_FPM_ROUGH_SEED, "fpm_rough_seed",
+                           "Roughness Seed", "", CS_PTYPE_UINT, 0, 9999999, 1,
+                           "Deterministic PRNG seed for FPM roughness (0 = default)");
+                    add_pd(out, &n, max_out, PID_CO_NMFT, "n_mft", "FPM MFT Grid", "px",
+                           CS_PTYPE_UINT, 16, 256, 8,
+                           "Babinet Matrix-DFT sampling points across cone FPM");
+                }
+            }
             else
             {
                 add_pd(out, &n, max_out, PID_CO_PAD_FACTOR, "pad_factor", "FFT Pad Factor", "x",
@@ -684,13 +678,9 @@ int cs_params_build(
             add_enum_pd(out, &n, max_out, PID_CO_LOWFS_MODE, "lowfs_mode", "LOWFS Pickoff", 2,
                         "fpm_refl", "lyot_refl", NULL, NULL,
                         "0 = FPM-absorbed light reflected, 1 = Reflective Lyot stop");
-            /* Pupil-plane stop diameter on LOWFS arm applies only to FPM-reflection pickoff */
-            if (nd->coro.lowfs_mode == CACAOSIM_LOWFS_FPM_REFL)
-            {
-                add_pd(out, &n, max_out, PID_CO_LOWFS_PUP, "lowfs_pup_diam", "LOWFS Pupil Ap",
-                       "D_pup", CS_PTYPE_FLOAT, 0.05, 2.0, 0.05,
-                       "Pupil-plane aperture diameter on FPM->LOWFS path [D_pup]");
-            }
+            add_pd(out, &n, max_out, PID_CO_LOWFS_PUP, "lowfs_pup_diam", "LOWFS Stop Ap",
+                   "D_pup", CS_PTYPE_FLOAT, 0.05, 6.0, 0.05,
+                   "LOWFS stop outer diameter [D_pup] (2.222 = 20mm mirror on 9mm pupil)");
             add_pd(out, &n, max_out, PID_CO_LOWFS_REFL, "lowfs_refl", "LOWFS Pickoff R", "",
                    CS_PTYPE_FLOAT, 0.0, 1.0, 0.05,
                    "Amplitude reflectivity into LOWFS pickoff arm");

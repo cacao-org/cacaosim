@@ -618,11 +618,23 @@ def render_subsystem_slots(out_dir, data, _want_plot):
             spot_ld = float(coro_m["spot_radius_ld"])
             refl_r = float(coro_m["lowfs_refl"])
             up_h = float(bud_ly.get("upstream_ao_h_tput", 0.867))
+            is_cone = str(coro_m.get("coro_type", "")) == "cone_pedestal"
+            w_sc = float(coro_m.get("wide_lyot_scale", 1.0))
+            if is_cone:
+                fpm_hdr = (
+                    f"Cone FPM D = {coro_m.get('fpm_diam_um', 170.0):.0f} µm "
+                    f"(R = {spot_ld:.2f} λ/D, h = {coro_m.get('fpm_cone_h_um', 7.37):.2f}+"
+                    f"{coro_m.get('fpm_ped_h_um', 6.0):.1f} µm {coro_m.get('fpm_mat', 'IP-S')})"
+                )
+                loss_lbl = "Outside Lyot"
+            else:
+                fpm_hdr = f"Spot R = {spot_ld:.1f} λ/D"
+                loss_lbl = "FPM Absorb  "
 
             figly.suptitle(
                 f"Subaru {tel_d:.2f} m AO3k + SCExAO — Light Incident on Lyot Stop & "
                 f"Reflective-Lyot LOWFS Power Budget\n"
-                f"(H-Band 1.65 µm, 18% BW; Spot R = {spot_ld:.1f} λ/D; "
+                f"(H-Band 1.65 µm, 18% BW; {fpm_hdr}; "
                 f"Lyot Outer/Obs = {ly['outer']:.2f}/{ly['obs']:.2f}, r = {refl_r:.2f} → "
                 f"+{lo['defocus_nm']:.0f} nm Z4 Defocused 64×64 LOWFS @ {lo['rate_hz']:.0f} Hz)",
                 fontsize=12.0,
@@ -631,12 +643,18 @@ def render_subsystem_slots(out_dir, data, _want_plot):
 
             pup_ly = np.load(os.path.join(out_dir, "coro_pup_lyot.npy"))
             p_amp, l_amp = pup_ly[0], pup_ly[1]
+            wide_ly_p = os.path.join(out_dir, "coro_lyot_wide.npy")
+            l_pre_amp = (
+                np.load(wide_ly_p) if (w_sc > 1.001 and os.path.exists(wide_ly_p)) else l_amp
+            )
             p_int = p_amp**2
-            l_int = l_amp**2
+            l_pre_int = l_pre_amp**2
             pup_sum = max(float(np.sum(p_int)), 1.0)
             nwf_c = p_amp.shape[0]
             hm_c = 0.5 * nwf_c * (tel_d / (0.9375 * nwf_c))
             ext_c = [-hm_c, hm_c, -hm_c, hm_c]
+            hm_lo = hm_c * w_sc
+            ext_lo = [-hm_lo, hm_lo, -hm_lo, hm_lo]
 
             pre_dl_raw = np.load(os.path.join(out_dir, "coro_pre_lyot_dl.npy")).astype(np.float64)
             pre_cl_raw = np.load(os.path.join(out_dir, "coro_pre_lyot.npy")).astype(np.float64)
@@ -644,13 +662,15 @@ def render_subsystem_slots(out_dir, data, _want_plot):
             f_pre_cl = float(bcl_ly["frac_coro_in_incident_on_lyot"])
             pre_dl_n = pre_dl_raw * (f_pre_dl * pup_sum / max(float(np.sum(pre_dl_raw)), 1e-30))
             pre_cl_n = pre_cl_raw * (f_pre_cl * pup_sum / max(float(np.sum(pre_cl_raw)), 1e-30))
-            refl_cl_n = (refl_r**2) * np.maximum(0.0, 1.0 - l_int) * pre_cl_n
+            refl_cl_n = (refl_r**2) * np.maximum(0.0, 1.0 - l_pre_int) * pre_cl_n
 
             pup_panels = [
                 (
                     axesly[0, 0],
                     p_int,
-                    "Coronagraph Input Pupil |E_in|²\n(b_nir_sci, Before 3.0 λ/D Focal Spot)",
+                    l_amp,
+                    ext_c,
+                    f"Coronagraph Input Pupil |E_in|²\n(b_nir_sci, Before {fpm_hdr})",
                     f"Coro-In H-Band = 100.00%\n"
                     f"= {up_h*100:.1f}% of b_pup H-Band\n"
                     f"= {up_h*float(bud_ly.get('tput_tel', 0.20))*100:.2f}% of Sky H-Band",
@@ -658,26 +678,32 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                 (
                     axesly[0, 1],
                     pre_dl_n,
+                    l_pre_amp,
+                    ext_lo,
                     "Light Incident on Lyot Stop — DL (turb = 0)\n"
                     "(coro_pre_lyot_dl, Cyan = Lyot Stop Edge)",
                     f"Inc on Lyot = {f_pre_dl*100:.2f}% coro-in\n"
-                    f"FPM Absorb  = {bdl_ly['frac_coro_in_fpm_absorbed']*100:.2f}%\n"
+                    f"{loss_lbl} = {bdl_ly['frac_coro_in_fpm_absorbed']*100:.2f}%\n"
                     f"Lyot T / R  = {bdl_ly['frac_coro_in_lyot_transmitted_raw']*100:.2f}% / "
                     f"{bdl_ly['frac_coro_in_reflected_to_lowfs_beam']*100:.2f}%",
                 ),
                 (
                     axesly[0, 2],
                     pre_cl_n,
+                    l_pre_amp,
+                    ext_lo,
                     f"Light Incident on Lyot Stop — CL ({seeing_top:.2f}\" @ 0.50 µm)\n"
                     "(coro_pre_lyot, Cyan = Lyot Stop Edge)",
                     f"Inc on Lyot = {f_pre_cl*100:.2f}% coro-in\n"
-                    f"FPM Absorb  = {bcl_ly['frac_coro_in_fpm_absorbed']*100:.2f}%\n"
+                    f"{loss_lbl} = {bcl_ly['frac_coro_in_fpm_absorbed']*100:.2f}%\n"
                     f"Lyot T / R  = {bcl_ly['frac_coro_in_lyot_transmitted_raw']*100:.2f}% / "
                     f"{bcl_ly['frac_coro_in_reflected_to_lowfs_beam']*100:.2f}%",
                 ),
                 (
                     axesly[1, 0],
                     refl_cl_n,
+                    l_pre_amp,
+                    ext_lo,
                     "Light Reflected by Lyot Stop → b_lowfs (CL)\n"
                     f"(r²(1 - |L|²)|E_pre_Lyot|², R = {refl_r**2*100:.2f}%)",
                     f"Refl b_lowfs = "
@@ -688,19 +714,19 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                 ),
             ]
 
-            for idx_p, (axp, arr_p, ttl_p, ptxt) in enumerate(pup_panels):
+            for idx_p, (axp, arr_p, cont_p, ext_p, ttl_p, ptxt) in enumerate(pup_panels):
                 im_p = axp.imshow(
                     np.clip(arr_p, 3e-4, 1.5),
                     origin="lower",
-                    extent=ext_c,
+                    extent=ext_p,
                     cmap="inferno",
                     norm=LogNorm(vmin=3e-4, vmax=1.5),
                     interpolation="nearest",
                 )
                 axp.contour(
-                    l_amp,
+                    cont_p,
                     levels=[0.5],
-                    extent=ext_c,
+                    extent=ext_p,
                     origin="lower",
                     colors=["#22d3ee"],
                     linewidths=0.95,

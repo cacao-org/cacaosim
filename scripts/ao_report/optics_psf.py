@@ -664,10 +664,33 @@ def analyze_coronagraph_and_lowfs(
     t_lyot_int = float(np.sum(eff_lyot**2)) / pup_power
     eta_planet_peak = (float(np.sum(eff_lyot)) / pup_sum_amp) ** 2
 
-    # Save [2, nwf, nwf] pupil + Lyot mask array for plotting
+    # Save [2, nwf, nwf] pupil + Lyot mask array for plotting (plus wide-FOV Lyot if active)
     pup_lyot_npy = os.path.join(out_dir, "coro_pup_lyot.npy")
     np.save(pup_lyot_npy, np.stack([pup_amp, lyot_amp], axis=0).astype(np.float32))
     tmp_npys.append(pup_lyot_npy)
+
+    lowfs_pup_diam = float(cnode.get("lowfs_pup_diam", 1.0))
+    wide_lyot_scale = (
+        lowfs_pup_diam
+        if (str(cnode.get("lowfs_mode", "")) == "lyot_refl" and lowfs_pup_diam > 1.001)
+        else 1.0
+    )
+    if wide_lyot_scale > 1.001:
+        lyot_wide_amp = build_aperture_mask_2d(
+            nwf,
+            pup_diam / wide_lyot_scale,
+            lyot_outer,
+            lyot_obs,
+            lyot_nsp,
+            lyot_sw,
+            lyot_sdeg,
+            lyot_soff,
+        )
+        lyot_wide_npy = os.path.join(out_dir, "coro_lyot_wide.npy")
+        np.save(lyot_wide_npy, lyot_wide_amp.astype(np.float32))
+        tmp_npys.append(lyot_wide_npy)
+    else:
+        lyot_wide_amp = lyot_amp
 
     lam_um = float(s_coro.get("lambda0_um", cnode.get("lambda_um", 1.65)))
     bw_frac = float(s_coro.get("bw_frac", cnode.get("bw_frac", 0.18)))
@@ -843,7 +866,7 @@ def analyze_coronagraph_and_lowfs(
         np.save(os.path.join(out_dir, f"{npy_stem}.npy"), arr_pre.astype(np.float32))
         tmp_npys.append(os.path.join(out_dir, f"{npy_stem}.npy"))
 
-        l2 = lyot_amp**2
+        l2 = lyot_wide_amp**2
         e_in_pow = max(pup_power, 1.0e-12)
         f_pre_map = float(np.sum(arr_pre)) / e_in_pow
         f_tr_map = float(np.sum(l2 * arr_pre)) / e_in_pow
@@ -978,7 +1001,17 @@ def analyze_coronagraph_and_lowfs(
         "ld_mas": ld_mas,
         "spot_radius_ld": spot_ld,
         "spot_iwa_mas": spot_ld * ld_mas,
+        "fpm_preset": cnode.get("fpm_preset", ""),
+        "fpm_mat": cnode.get("fpm_mat", "IP-S"),
+        "fpm_f_num": float(cnode.get("fpm_f_num", 28.33)),
+        "fpm_diam_um": float(cnode.get("fpm_diam_um", 170.0)),
+        "fpm_cone_h_um": float(cnode.get("fpm_cone_h_um", 7.37)),
+        "fpm_ped_h_um": float(cnode.get("fpm_ped_h_um", 6.0)),
+        "fpm_apex_rad_um": float(cnode.get("fpm_apex_rad_um", 1.0)),
+        "fpm_rough_nm": float(cnode.get("fpm_rough_nm", 7.5)),
         "lowfs_mode": cnode.get("lowfs_mode", "lyot_refl"),
+        "lowfs_pup_diam": lowfs_pup_diam,
+        "wide_lyot_scale": wide_lyot_scale,
         "lowfs_refl": float(cnode.get("lowfs_refl", 0.95)),
         "lyot_stop": {
             "outer": lyot_outer,

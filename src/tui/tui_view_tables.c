@@ -374,10 +374,11 @@ void cs_render_view_tables(cs_tui_app_t *app, int x, int y, int w, int h)
             }
             else if (nd->kind == CACAOSIM_NODE_CORO)
             {
-                static const char *const cm_names[6] = {
-                    "lyot_spot", "dimple", "vortex", "4qpm", "custom_mft", "custom_fft"
+                static const char *const cm_names[7] = {
+                    "lyot_spot", "dimple", "vortex", "4qpm", "custom_mft", "custom_fft",
+                    "cone_ped"
                 };
-                const char *cm = (nd->coro.mode >= 0 && nd->coro.mode < 6) ? cm_names[nd->coro.mode]
+                const char *cm = (nd->coro.mode >= 0 && nd->coro.mode < 7) ? cm_names[nd->coro.mode]
                                                                            : "coro";
                 if (nd->coro.nlambda > 1)
                 {
@@ -394,14 +395,20 @@ void cs_render_view_tables(cs_tui_app_t *app, int x, int y, int w, int h)
                 char ldesc[40] = "";
                 if (nd->out_lowfs[0] != '\0')
                 {
+                    float ap = (nd->coro.lowfs_pup_diam > 0.0f) ? nd->coro.lowfs_pup_diam : 1.0f;
                     if (nd->coro.lowfs_mode == CACAOSIM_LOWFS_LYOT_REFL)
                     {
-                        snprintf(ldesc, sizeof(ldesc), "lyot_refl");
+                        if (ap > 1.001f)
+                        {
+                            snprintf(ldesc, sizeof(ldesc), "lyot_refl %.2fD", ap);
+                        }
+                        else
+                        {
+                            snprintf(ldesc, sizeof(ldesc), "lyot_refl");
+                        }
                     }
                     else
                     {
-                        float ap = (nd->coro.lowfs_pup_diam > 0.0f) ? nd->coro.lowfs_pup_diam
-                                                                    : 1.0f;
                         snprintf(ldesc, sizeof(ldesc), "fpm_refl ap=%.2fD", ap);
                     }
                 }
