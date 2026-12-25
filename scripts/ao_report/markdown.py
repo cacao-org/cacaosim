@@ -661,15 +661,26 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
         )
     fft_md = s.get("pywfsfft")
     if isinstance(fft_md, dict) and fft_md.get("enabled"):
-        _hs_names = {0: "Cold TURBO", 1: "PSOL-DM RTI", 2: "EOF-Guided RTI"}
+        _hs_names = {0: "Cold TURBO", 1: "PSOL-DM RTI", 2: "EOF-Guided RTI", 3: "Temporal RTI"}
         _hs_lbl = _hs_names.get(int(fft_md.get("fft_hotstart", 0)), str(fft_md.get("fft_hotstart")))
+        _reg_mode = int(fft_md.get("fft_reg_mode", 0))
+        _reg_lbl = (
+            f"R_null `lam_null={fft_md.get('fft_lam_null', 0.35)}`"
+            if _reg_mode == 1
+            else f"`lam_lap={fft_md.get('fft_lap1')}/{fft_md.get('fft_lap2')}`"
+        )
         _f_parts = []
         for _sk, _tag in (("stage1", "Stg1"), ("stage2", "Stg2")):
             _fs = fft_md.get(_sk)
             if isinstance(_fs, dict) and int(_fs.get("nframes", 0)) > 0:
+                _rg_str = (
+                    f", `recgain={float(_fs['recgain_med']):.3f}`"
+                    if _reg_mode == 1 and "recgain_med" in _fs
+                    else ""
+                )
                 _f_parts.append(
                     f"{_tag}: `chi2={float(_fs.get('chi2', 0.0)):.2f}`, "
-                    f"`cohSR={float(_fs.get('coh_sr', 1.0)):.3f}`, "
+                    f"`cohSR={float(_fs.get('coh_sr', 1.0)):.3f}`{_rg_str}, "
                     f"`cold={float(_fs.get('sci_cold_pct', 0.0)):.1f}%`, "
                     f"`dt={float(_fs.get('dt_us', 0.0)):.0f} us`"
                 )
@@ -677,7 +688,7 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             lines.append(
                 f"- **Nonlinear Fourier PyWFS Reconstructor (`Cal-FFT-GN`, `cacao-fpsexec-pywfsfft`)**: "
                 f"{_hs_lbl} (`{int(fft_md.get('fft_threads', 6))}` AVX-512 threads, "
-                f"`lam_lap={fft_md.get('fft_lap1')}/{fft_md.get('fft_lap2')}`, "
+                f"{_reg_lbl}, "
                 f"joint coherent+incoherent halo `alpha_ema={fft_md.get('fft_alpha_ema', 0.04)}`): "
                 f"{' | '.join(_f_parts)} ([pywfsfft_stats.json](pywfsfft_stats.json))"
             )
@@ -1511,8 +1522,22 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             0: "Cold TURBO (2x2 coarse -> fine)",
             1: "PSOL-DM Hot-Start RTI + chi2 rescue",
             2: "EOF-Guided Hot-Start RTI + chi2 rescue",
+            3: "Temporal Hot-Start RTI + chi2 rescue",
         }
         _hs_desc = _hs_map.get(int(fft_sec.get("fft_hotstart", 0)), str(fft_sec.get("fft_hotstart")))
+        _reg_mode = int(fft_sec.get("fft_reg_mode", 0))
+        if _reg_mode == 1:
+            _reg_alg_desc = (
+                "null-space-projected Laplacian regularization (`R_null = P_perp^T L_sp P_perp`, "
+                "zero in-band bias across all controlled modes with explicit `wfsRecGain`/`wfsRecVar` telemetry)"
+            )
+            _reg_exec_desc = (
+                f"`reg_mode = 1 (R_null)`, `lam_null = {fft_sec.get('fft_lam_null', 0.35)}`, "
+                f"`flux_conserve = {fft_sec.get('fft_flux_conserve', 1)}`"
+            )
+        else:
+            _reg_alg_desc = "spider-bridged symmetric 2D Laplacian regularization"
+            _reg_exec_desc = f"`lam_lap = {fft_sec.get('fft_lap1')} / {fft_sec.get('fft_lap2')}`"
         lines.extend(
             [
                 "",
@@ -1520,16 +1545,20 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 "",
                 f"- **Algorithm**: Allocation-free C11 + AVX-512 2D-FFT Gauss-Newton phase retrieval "
                 f"replacing the linear modal MVM (`wfs2cmodeval-{{1,2}}`) with exact Poisson+RON Fisher "
-                f"weighting, spider-bridged symmetric 2D Laplacian regularization, and a closed-form "
+                f"weighting, {_reg_alg_desc}, and a closed-form "
                 f"joint coherent + incoherent super-Nyquist halo model (`I_hat = flux * [(1-alpha)*I_coh(phi) + alpha*I_inc]`, "
                 f"causal EMA `alpha_ema = {float(fft_sec.get('fft_alpha_ema', 0.04)):.2f}`).",
                 f"- **Execution Mode**: **{_hs_desc}** (`{int(fft_sec.get('fft_threads', 6))}` worker threads/stage, "
-                f"`lam_lap = {fft_sec.get('fft_lap1')} / {fft_sec.get('fft_lap2')}`, "
+                f"{_reg_exec_desc}, "
                 f"`lam_l2 = {fft_sec.get('fft_l2')}`, `RTI = {fft_sec.get('fft_ngn_rti')}x{fft_sec.get('fft_ncg_rti')}`, "
                 f"`chi2_thr = {fft_sec.get('fft_chi2_thr')}`, `eof_beta = {fft_sec.get('fft_eof_beta')}`)",
                 "",
-                "| Loop Stage | Grid (`N_f / N_c`) | Calib `flat_corr` | `chi2_pred` / `chi2` | Halo `coh_sr (1-a)` | Phase RMS [rad] | Cold Rescue (`%`) | Mean `dt` [us] |",
-                "| :--- | :---: | ---: | :---: | ---: | ---: | ---: | ---: |",
+                "| Loop Stage | Grid (`N_f / N_c`) | Calib `flat_corr` | `chi2_pred` / `chi2` | Halo `coh_sr (1-a)` | `recgain_med` | Phase RMS [rad] | Cold Rescue (`%`) | Mean `dt` [us] |"
+                if _reg_mode == 1
+                else "| Loop Stage | Grid (`N_f / N_c`) | Calib `flat_corr` | `chi2_pred` / `chi2` | Halo `coh_sr (1-a)` | Phase RMS [rad] | Cold Rescue (`%`) | Mean `dt` [us] |",
+                "| :--- | :---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |"
+                if _reg_mode == 1
+                else "| :--- | :---: | ---: | :---: | ---: | ---: | ---: | ---: |",
             ]
         )
         for _flbl, _fk in (("Stage 1 (`AO3k`, J-band 1.22 um)", "stage1"), ("Stage 2 (`SCExAO`, Vis 0.75 um)", "stage2")):
@@ -1543,10 +1572,11 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 else "—"
             )
             _fcorr = f"`{float(_fc['corr_flat_f']):.5f}`" if "corr_flat_f" in _fc else "—"
+            _rg_col = f" **`{float(_fs.get('recgain_med', 1.0)):.4f}`** |" if _reg_mode == 1 else ""
             lines.append(
                 f"| {_flbl} | {_grid} | {_fcorr} | "
                 f"`{float(_fs.get('chi2_pred', 0.0)):.2f}` / **`{float(_fs.get('chi2', 0.0)):.2f}`** | "
-                f"**`{float(_fs.get('coh_sr', 1.0)):.3f}`** | "
+                f"**`{float(_fs.get('coh_sr', 1.0)):.3f}`** |{_rg_col} "
                 f"`{float(_fs.get('rms_rad', 0.0)):.3f}` | "
                 f"`{int(_fs.get('sci_cold_frames', 0))}/{int(_fs.get('sci_frames', 0))}` (`{float(_fs.get('sci_cold_pct', 0.0)):.1f}%`) | "
                 f"**`{float(_fs.get('dt_us', 0.0)):.0f}`** |"
