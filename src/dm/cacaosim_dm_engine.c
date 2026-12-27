@@ -63,6 +63,20 @@
  *     yields zero spatial ripple, while zeroing out-of-bounds taps `(ax, ay)`
  *     outside `[0, nx) x [0, ny)` preserves smooth free-edge mechanical roll-off.
  */
+static inline float dm_catmull_rom_w(float d)
+{
+    const float t = fabsf(d);
+    if (t < 1.0f)
+    {
+        return ((1.5f * t - 2.5f) * t) * t + 1.0f;
+    }
+    if (t < 2.0f)
+    {
+        return (((-0.5f * t + 2.5f) * t) - 4.0f) * t + 2.0f;
+    }
+    return 0.0f;
+}
+
 static void MILK_COLD dm_build_gather_stencil(cacaosim_dm_ctx_t *ctx)
 {
     const uint32_t nx    = ctx->cfg.nact_x;
@@ -119,6 +133,15 @@ static void MILK_COLD dm_build_gather_stencil(cacaosim_dm_ctx_t *ctx)
     const float x0 = ctr - 0.5f * (float) (nx - 1u) * px;
     const float y0 = ctr - 0.5f * (float) (ny - 1u) * py;
 
+    /*
+     * Coupled force-driven continuous facesheet PDE (dyn_mode==3, plate_drive==1)
+     * already embeds physical inter-actuator coupling directly in `act_pos`.
+     * Render with exact-interpolating 4x4 Catmull-Rom bicubic weights (a = -0.5)
+     * to avoid double-smoothing the facesheet with a redundant Gaussian blur while
+     * maintaining C1 smoothness, exact partition of unity, and linear precision.
+     */
+    const int use_bicubic = (ctx->cfg.dyn_mode == 3 && ctx->cfg.plate_drive == 1) ? 1 : 0;
+
     float coupl = ctx->cfg.if_coupling;
     if (coupl < 0.005f)
     {
@@ -147,6 +170,38 @@ static void MILK_COLD dm_build_gather_stencil(cacaosim_dm_ctx_t *ctx)
             int      ax0  = (int) floorf(fx) - 1;
             int      ay0  = (int) floorf(fy) - 1;
             uint64_t base = ((uint64_t) jy * nwf + ix) * CACAOSIM_DM_STENCIL;
+
+            if (use_bicubic)
+            {
+                float wy[4];
+                float wx[4];
+                for (int d = 0; d < 4; d++)
+                {
+                    wy[d] = dm_catmull_rom_w(fy - (float) (ay0 + d));
+                    wx[d] = dm_catmull_rom_w(fx - (float) (ax0 + d));
+                }
+                int tap = 0;
+                for (int dy = 0; dy < 4; dy++)
+                {
+                    int ay = ay0 + dy;
+                    for (int dx = 0; dx < 4; dx++)
+                    {
+                        int ax = ax0 + dx;
+                        if (ax >= 0 && ax < (int) nx && ay >= 0 && ay < (int) ny)
+                        {
+                            ctx->stencil_idx[base + tap] = ay * (int) nx + ax;
+                            ctx->stencil_w[base + tap]   = ctx->cfg.refl_scale * wy[dy] * wx[dx];
+                        }
+                        else
+                        {
+                            ctx->stencil_idx[base + tap] = 0;
+                            ctx->stencil_w[base + tap]   = 0.0f;
+                        }
+                        tap++;
+                    }
+                }
+                continue;
+            }
 
             /*
              * Unclipped 4x4 lattice partition-of-unity denominator for flat piston response:

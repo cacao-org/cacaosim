@@ -500,9 +500,10 @@ void cacaosim_perturb_cfg_defaults(cacaosim_perturb_cfg_t *cfg)
         return;
     }
     memset(cfg, 0, sizeof(*cfg));
-    cfg->vib_enable   = 0;
-    cfg->vib_rms_nm   = 45.0f;
-    cfg->vib_seed     = 101ULL;
+    cfg->vib_enable     = 0;
+    cfg->vib_rms_nm     = 45.0f;
+    cfg->vib_freq_scale = 1.0f;
+    cfg->vib_seed       = 101ULL;
     cfg->petal_enable = 0;
     cfg->petal_rms_nm = 1000.0f;
     cfg->petal_tau_s  = 3.0f;
@@ -589,13 +590,15 @@ static void step_vibrations(
     cacaosim_perturb_ctx_t *ctx,
     double                  dt_s,
     double                  rms_um,
+    double                  freq_scale,
     float                  *out_z_um)
 {
     double z_acc[CACAOSIM_PERTURB_NVIB_ZERN] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+    double fsc = (freq_scale > 1.0e-3) ? freq_scale : 1.0;
 
     for (int j = 0; j < CACAOSIM_PERTURB_NVIB_LINES; j++)
     {
-        double w0   = PERTURB_TWO_PI * k_vib_modes[j].f0_hz;
+        double w0   = PERTURB_TWO_PI * k_vib_modes[j].f0_hz * fsc;
         double zeta = k_vib_modes[j].zeta;
         double wd   = w0 * sqrt(1.0 - zeta * zeta);
         double r    = exp(-zeta * w0 * dt_s);
@@ -799,7 +802,8 @@ void cacaosim_perturb_step_apply(
     int any = 0;
     if (cfg->vib_enable && cfg->vib_rms_nm > 0.0f)
     {
-        step_vibrations(ctx, dt_s, (double) cfg->vib_rms_nm * 1.0e-3 * (double) scale,
+        double fsc = (cfg->vib_freq_scale > 1.0e-3f) ? (double) cfg->vib_freq_scale : 1.0;
+        step_vibrations(ctx, dt_s, (double) cfg->vib_rms_nm * 1.0e-3 * (double) scale, fsc,
                         ctx->coeff_um);
         any = 1;
     }

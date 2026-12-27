@@ -383,6 +383,10 @@ int cacaosim_bench_format_str(
     {
         cw_printf(&w, "vib_rms_nm   = %.4g\n", cfg->perturb.vib_rms_nm);
     }
+    if (fabsf(cfg->perturb.vib_freq_scale - 1.0f) > 1e-4f)
+    {
+        cw_printf(&w, "vib_freq_scale = %.4g\n", cfg->perturb.vib_freq_scale);
+    }
     if (cfg->perturb.vib_seed != 101ULL)
     {
         cw_printf(&w, "vib_seed     = %llu\n", (unsigned long long) cfg->perturb.vib_seed);

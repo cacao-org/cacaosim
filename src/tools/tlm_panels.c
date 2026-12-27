@@ -430,6 +430,55 @@ typedef struct
     float *ws;   /* [nwf*nwf * 16] */
 } tlm_dm_stencil_t;
 
+static double tlm_catmull_rom_w(double d)
+{
+    double a = fabs(d);
+    if (a < 1.0)
+    {
+        return (1.5 * a - 2.5) * a * a + 1.0;
+    }
+    if (a < 2.0)
+    {
+        return ((-0.5 * a + 2.5) * a - 4.0) * a + 2.0;
+    }
+    return 0.0;
+}
+
+static int tlm_detect_dm1_has_sstat(const char *report_dir)
+{
+    if (report_dir == NULL || report_dir[0] == '\0')
+    {
+        return 0;
+    }
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/multirate_preshaper_stats.json", report_dir);
+    FILE *fp = fopen(path, "r");
+    if (fp == NULL)
+    {
+        return 0;
+    }
+    char   buf[4096];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[n] = '\0';
+    const char *p = strstr(buf, "\"has_sstat\"");
+    if (p == NULL)
+    {
+        return 0;
+    }
+    p = strchr(p, ':');
+    if (p == NULL)
+    {
+        return 0;
+    }
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
+    {
+        p++;
+    }
+    return (strncmp(p, "true", 4) == 0 || *p == '1') ? 1 : 0;
+}
+
 static void tlm_build_dm_stencil(
     tlm_dm_stencil_t *st,
     int               nwf,
@@ -454,6 +503,7 @@ static void tlm_build_dm_stencil(
     double py    = (nact_y > 1) ? (span / (double) (nact_y - 1)) : span;
     double x0    = ctr - 0.5 * (double) (nact_x - 1) * px;
     double y0    = ctr - 0.5 * (double) (nact_y - 1) * py;
+    int    use_bicubic = (if_coupling <= 0.0) ? 1 : 0;
     double coupl = (if_coupling < 0.005) ? 0.005 : ((if_coupling > 0.45) ? 0.45 : if_coupling);
     double alpha = -log(coupl);
 
@@ -466,22 +516,27 @@ static void tlm_build_dm_stencil(
             double fx  = ((double) x - x0) / px;
             int    ax0 = (int) floor(fx) - 1;
             double lsum = 0.0;
-            for (int dy = 0; dy < 4; dy++)
+            if (!use_bicubic)
             {
-                double ry = fy - (double) (ay0 + dy);
-                for (int dx = 0; dx < 4; dx++)
+                for (int dy = 0; dy < 4; dy++)
                 {
-                    double rx = fx - (double) (ax0 + dx);
-                    lsum += exp(-alpha * (rx * rx + ry * ry));
+                    double ry = fy - (double) (ay0 + dy);
+                    for (int dx = 0; dx < 4; dx++)
+                    {
+                        double rx = fx - (double) (ax0 + dx);
+                        lsum += exp(-alpha * (rx * rx + ry * ry));
+                    }
                 }
             }
-            double wsc = (lsum > 1e-8) ? (refl_scale / lsum) : refl_scale;
+            double wsc =
+                use_bicubic ? refl_scale : ((lsum > 1e-8) ? (refl_scale / lsum) : refl_scale);
             size_t base = ((size_t) y * (size_t) nwf + (size_t) x) * 16u;
             int    t    = 0;
             for (int dy = 0; dy < 4; dy++)
             {
                 int    ay = ay0 + dy;
                 double ry = fy - (double) ay;
+                double wy = use_bicubic ? tlm_catmull_rom_w(ry) : 1.0;
                 for (int dx = 0; dx < 4; dx++)
                 {
                     int    ax = ax0 + dx;
@@ -489,7 +544,9 @@ static void tlm_build_dm_stencil(
                     if (ax >= 0 && ax < nact_x && ay >= 0 && ay < nact_y)
                     {
                         st->idxs[base + (size_t) t] = ay * nact_x + ax;
-                        double gval = wsc * exp(-alpha * (rx * rx + ry * ry));
+                        double gval = use_bicubic
+                                          ? (wsc * wy * tlm_catmull_rom_w(rx))
+                                          : (wsc * exp(-alpha * (rx * rx + ry * ry)));
                         st->ws[base + (size_t) t] = (float) gval;
                     }
                     else
@@ -1327,6 +1384,9 @@ void tlm_load_wf_and_dm_panels(
     tlm_dm_stencil_t   st1 = { 0 }, st2 = { 0 };
     tlm_plate_solver_t pl1 = { 0 }, pl2 = { 0 };
     int                st1_ok = 0, pl1_ok = 0, pl2_ok = 0;
+    const int          dm1_has_sstat = tlm_detect_dm1_has_sstat(report_dir);
+    const double       dm1_if_eff =
+        (dm1_cfg.dyn_mode == 3 && dm1_cfg.plate_drive == 1) ? 0.0 : (double) dm1_cfg.if_coupling;
 
     tlm_wf_panel_t p_dm1 = { 0 }, p_dm2 = { 0 }, p_in = { 0 }, p_psol = { 0 }, p_res = { 0 };
     int            has_dm1 = 0, has_dm2 = 0, has_in = 0, has_psol = 0, has_res = 0;
@@ -1390,13 +1450,15 @@ void tlm_load_wf_and_dm_panels(
                 if (tlm_discover_and_slice(telem_dir, cands[ci], phys_time_s, noms[ci], tq, n_clip,
                                            &c1, &m1, &r1) == 0)
                 {
-                    tlm_build_dm_stencil(&st1, nwf, c1.nx, c1.ny, dm1_cfg.dm_diam,
-                                         dm1_cfg.if_coupling,
+                    tlm_build_dm_stencil(&st1, nwf, c1.nx, c1.ny, dm1_cfg.dm_diam, dm1_if_eff,
                                          dm1_cfg.refl_scale > 0.1f ? dm1_cfg.refl_scale : 2.0);
                     st1_ok = 1;
                     pl1_ok = (tlm_plate_init(&pl1, &dm1_cfg, c1.nx, c1.ny) == 0);
+                    const int apply_plate1 =
+                        (pl1_ok && (!dm1_has_sstat || strcmp(cands[ci], "dm01shaped") == 0)) ? 1
+                                                                                             : 0;
                     tlm_cube_t surf = c1;
-                    if (pl1_ok)
+                    if (apply_plate1)
                     {
                         tlm_plate_solve_cube(&pl1, &c1, &surf);
                         tlm_cube_free(&c1);
@@ -1409,7 +1471,7 @@ void tlm_load_wf_and_dm_panels(
                     tlm_cube_free(&opd1);
                     p_dm1.map_idx = m1;
                     snprintf(p_dm1.source, sizeof(p_dm1.source), "%s_%s", cands[ci],
-                             pl1_ok ? "plate" : "stencil");
+                             apply_plate1 ? "plate" : "stencil");
                     tlm_fmt_rate_hz(r1, rbuf, sizeof(rbuf));
                     snprintf(p_dm1.title, sizeof(p_dm1.title),
                              "Stg 1 AO3k DM1 Shape (%dx%d)\n(%s \xE2\x86\x92 Pupil OPD, %s)",
@@ -1768,13 +1830,13 @@ void tlm_load_wf_and_dm_panels(
             {
                 tlm_dm_stencil_free(&st1);
                 tlm_plate_free(&pl1);
-                tlm_build_dm_stencil(&st1, nwf, nx_c, ny_c, dm1_cfg.dm_diam, dm1_cfg.if_coupling,
+                tlm_build_dm_stencil(&st1, nwf, nx_c, ny_c, dm1_cfg.dm_diam, dm1_if_eff,
                                      dm1_cfg.refl_scale > 0.1f ? dm1_cfg.refl_scale : 2.0);
                 st1_ok = 1;
                 pl1_ok = (tlm_plate_init(&pl1, &dm1_cfg, nx_c, ny_c) == 0);
             }
             tlm_cube_t psurf = pcmd;
-            if (pl1_ok)
+            if (pl1_ok && !dm1_has_sstat)
             {
                 tlm_plate_solve_cube(&pl1, &pcmd, &psurf);
                 tlm_cube_free(&pcmd);

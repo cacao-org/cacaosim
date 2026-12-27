@@ -46,8 +46,9 @@ extern "C" {
 /**
  * struct cacaosim_perturb_cfg_t - Configuration for entrance-pupil vibrations & thermal petaling
  * @vib_enable:   Enable multi-mode stochastic telescope/bench vibrations (0=off, 1=on).
- * @vib_rms_nm:   Target total pupil-plane vibration OPD RMS [nm] (default: 45.0).
- * @vib_seed:     Deterministic PRNG seed for vibration resonators.
+ * @vib_rms_nm:     Target total pupil-plane vibration OPD RMS [nm] (default: 45.0).
+ * @vib_freq_scale: Frequency multiplier for all vibration lines (default: 1.0).
+ * @vib_seed:       Deterministic PRNG seed for vibration resonators.
  * @petal_enable: Enable thermally induced slow-varying island petaling / LWE (0=off, 1=on).
  * @petal_rms_nm: Target total pupil-plane LWE OPD RMS [nm] (default: 1000.0).
  * @petal_tau_s:  Thermal LWE correlation timescale [s] (default: 3.0).
@@ -58,6 +59,7 @@ typedef struct
 {
     int32_t  vib_enable;
     float    vib_rms_nm;
+    float    vib_freq_scale;
     uint64_t vib_seed;
     int32_t  petal_enable;
     float    petal_rms_nm;

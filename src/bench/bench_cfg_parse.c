@@ -240,6 +240,10 @@ static int apply_bench_kv(cacaosim_bench_cfg_t *cfg, const char *k, const char *
     {
         cfg->perturb.vib_rms_nm = strtof(v, NULL);
     }
+    else if (strcmp(k, "vib_freq_scale") == 0)
+    {
+        cfg->perturb.vib_freq_scale = strtof(v, NULL);
+    }
     else if (strcmp(k, "vib_seed") == 0)
     {
         cfg->perturb.vib_seed = (uint64_t) strtoull(v, NULL, 10);

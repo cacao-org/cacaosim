@@ -275,13 +275,50 @@ void test_dm_physics(void)
         }
         float piston_dc = pctx.act_pos[32u * pnact + 32u];
 
+        /* Verify Catmull-Rom bicubic plate render: zero double-smoothing & flat piston */
+        double      opd_piston_err = 0.0;
+        const float pctr           = 0.5f * (float) (pnwf - 1u);
+        const float r_in_px        = 0.40f * (float) pnwf;
+        for (uint32_t jy = 0u; jy < pnwf; jy++)
+        {
+            for (uint32_t ix = 0u; ix < pnwf; ix++)
+            {
+                if (hypotf((float) ix - pctr, (float) jy - pctr) <= r_in_px)
+                {
+                    double e = fabs((double) popd[jy * pnwf + ix] - 2.0);
+                    if (e > opd_piston_err)
+                    {
+                        opd_piston_err = e;
+                    }
+                }
+            }
+        }
+        memset(pcmd, 0, pnact * pnact * sizeof(float));
+        pcmd[py * pnact + px] = 5.0f;
+        cacaosim_dm_step_static_plate(&pctx, pcmd, NULL, 8.0f, popd);
+        float opd_peak = 0.0f;
+        for (uint32_t p = 0; p < pnwf * pnwf; p++)
+        {
+            if (popd[p] > opd_peak)
+            {
+                opd_peak = popd[p];
+            }
+        }
+        /* At 2 px/act with half-pixel grid offset (dx=dy=0.25 act), Catmull-Rom peak is ~0.87*2w
+         * vs ~0.72*2w with Gaussian double-smoothing (if_coupling=0.20). */
+        float exp_peak = 2.0f * poke_dc;
+        float pk_ratio = opd_peak / fmaxf(exp_peak, 1e-6f);
+
         snprintf(buf, sizeof(buf),
-                 "5ms=%.2fnm, 18ms=%.2fnm, nb/ctr=%.3f, piston=%.5f, cg_err=%.2e, nsub=%u",
-                 peak_5ms_nm, peak_18ms_nm, nb_ratio, piston_dc, max_stat_err, pctx.plate_nsub);
+                 "5ms=%.2fnm, 18ms=%.2fnm, nb/ctr=%.3f, piston=%.5f, cg_err=%.2e, "
+                 "opd_pk/2w=%.3f, pis_err=%.1e, nsub=%u",
+                 peak_5ms_nm, peak_18ms_nm, nb_ratio, piston_dc, max_stat_err, pk_ratio,
+                 opd_piston_err, pctx.plate_nsub);
         check_cond(init_ok && peak_5ms_nm >= 2.0 && peak_5ms_nm <= 15.0 && peak_18ms_nm < 1.2 &&
                        peak_18ms_nm < 0.30 * peak_5ms_nm && nb_ratio >= 0.25f &&
                        nb_ratio <= 0.50f && fabsf(piston_dc - 1.0f) < 1e-3f &&
-                       fabsf(piston_stat - 1.0f) < 1e-5f && max_stat_err < 2.0e-4f,
+                       fabsf(piston_stat - 1.0f) < 1e-5f && max_stat_err < 2.0e-4f &&
+                       pk_ratio >= 0.85f && pk_ratio <= 1.02f && opd_piston_err < 1e-5,
                    "DM plate PDE 64x64 ripples, decay & static DC", buf);
 
         /* Verify CPU vs CUDA parity for coupled 64x64 plate PDE + 16-tap gather */

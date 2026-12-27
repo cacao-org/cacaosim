@@ -426,6 +426,7 @@ int cacaosim_bench_emit_plan(
             fprintf(f_bat, "csim_htsim.turb_gain = %.6g\n", cfg.turb_gain);
             fprintf(f_bat, "csim_htsim.vib_enable = %s\n", cfg.perturb.vib_enable ? "ON" : "OFF");
             fprintf(f_bat, "csim_htsim.vib_rms_nm = %.6g\n", cfg.perturb.vib_rms_nm);
+            fprintf(f_bat, "csim_htsim.vib_freq_scale = %.6g\n", cfg.perturb.vib_freq_scale);
             fprintf(f_bat, "csim_htsim.petal_enable = %s\n",
                     cfg.perturb.petal_enable ? "ON" : "OFF");
             fprintf(f_bat, "csim_htsim.petal_rms_nm = %.6g\n", cfg.perturb.petal_rms_nm);
@@ -601,6 +602,7 @@ int cacaosim_bench_emit_plan(
             fprintf(f_bat, "csim_mkbeam.turb_gain = %.8g\n", cfg.turb_gain);
             fprintf(f_bat, "csim_mkbeam.vib_enable = %s\n", cfg.perturb.vib_enable ? "ON" : "OFF");
             fprintf(f_bat, "csim_mkbeam.vib_rms_nm = %.6g\n", cfg.perturb.vib_rms_nm);
+            fprintf(f_bat, "csim_mkbeam.vib_freq_scale = %.6g\n", cfg.perturb.vib_freq_scale);
             fprintf(f_bat, "csim_mkbeam.petal_enable = %s\n",
                     cfg.perturb.petal_enable ? "ON" : "OFF");
             fprintf(f_bat, "csim_mkbeam.petal_rms_nm = %.6g\n", cfg.perturb.petal_rms_nm);

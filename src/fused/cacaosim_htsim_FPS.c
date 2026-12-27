@@ -137,6 +137,7 @@ static float    param_ref_lambda                               = 0.50f;
 static float    param_turb_gain                                = 1.0f;
 static int64_t  param_vib_enable                               = 0;
 static float    param_vib_rms_nm                               = 45.0f;
+static float    param_vib_freq_scale                           = 1.0f;
 static int64_t  param_petal_enable                             = 0;
 static float    param_petal_rms_nm                             = 1000.0f;
 static float    param_petal_tau_s                              = 3.0f;
@@ -328,6 +329,9 @@ static float    param_strehl_ave                               = 0.0f;
     X(".vib_rms_nm", &param_vib_rms_nm, FPTYPE_FLOAT32, 0,                              \
       FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,                                           \
       "Total telescope/bench vibration OPD RMS [nm] (default: 45.0)")                   \
+    X(".vib_freq_scale", &param_vib_freq_scale, FPTYPE_FLOAT32, 0,                      \
+      FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,                                           \
+      "Vibration mode frequency multiplier (default: 1.0; 0.25 = 4x slower)")           \
     X(".petal_enable", &param_petal_enable, FPTYPE_ONOFF, 0,                            \
       FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,                                           \
       "Enable thermally induced slow-varying pupil petaling (LWE)")                     \
@@ -414,7 +418,7 @@ static MILK_COLD errno_t htsim_confcheck(void)
             ".wfstat_clip_len", ".wfstat_full_fps", ".calib_fast",
             ".calib_temporal", ".calib_poke_offset",
             ".calib_trig",    ".calib_wfs",     ".vib_enable",     ".vib_rms_nm",
-            ".petal_enable",  ".petal_rms_nm",  ".petal_tau_s",
+            ".vib_freq_scale", ".petal_enable", ".petal_rms_nm",   ".petal_tau_s",
             ".petal_off0_nm", ".petal_off1_nm", ".petal_off2_nm", ".petal_off3_nm",
             ".atm_disp_enable", ".zenith_deg",  ".disp_pa_deg",    ".adc_mode",
             ".adc_opt_band",  ".adc_lut_scale_err", ".adc_lut_pa_err_deg"
@@ -744,7 +748,8 @@ static MILK_HOT errno_t htsim_run_bench(const MILK_RUNNABLE *self)
     {
         bcfg.turb_gain            = param_turb_gain;
         bcfg.perturb.vib_enable   = param_vib_enable ? 1 : 0;
-        bcfg.perturb.vib_rms_nm   = param_vib_rms_nm;
+        bcfg.perturb.vib_rms_nm     = param_vib_rms_nm;
+        bcfg.perturb.vib_freq_scale = param_vib_freq_scale;
         bcfg.perturb.petal_enable = param_petal_enable ? 1 : 0;
         bcfg.perturb.petal_rms_nm = param_petal_rms_nm;
         bcfg.perturb.petal_tau_s  = param_petal_tau_s;
@@ -1092,7 +1097,8 @@ static MILK_HOT errno_t htsim_run_bench(const MILK_RUNNABLE *self)
                 if (dcfpsptr != NULL)
                 {
                     bctx.cfg.perturb.vib_enable   = param_vib_enable ? 1 : 0;
-                    bctx.cfg.perturb.vib_rms_nm   = param_vib_rms_nm;
+                    bctx.cfg.perturb.vib_rms_nm     = param_vib_rms_nm;
+                    bctx.cfg.perturb.vib_freq_scale = param_vib_freq_scale;
                     bctx.cfg.perturb.petal_enable = param_petal_enable ? 1 : 0;
                     bctx.cfg.perturb.petal_rms_nm = param_petal_rms_nm;
                     bctx.cfg.perturb.petal_tau_s  = param_petal_tau_s;

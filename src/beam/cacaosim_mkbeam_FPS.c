@@ -71,6 +71,7 @@ static float    param_ref_lambda                             = 0.50f;
 static float    param_turb_gain                              = 1.0f;
 static int64_t  param_vib_enable                             = 0;
 static float    param_vib_rms_nm                             = 45.0f;
+static float    param_vib_freq_scale                         = 1.0f;
 static int64_t  param_petal_enable                           = 0;
 static float    param_petal_rms_nm                           = 1000.0f;
 static float    param_petal_tau_s                            = 3.0f;
@@ -167,6 +168,9 @@ static float    param_frame_rate                             = 0.0f;
     X(".vib_rms_nm", &param_vib_rms_nm, FPTYPE_FLOAT32, 0,                              \
       FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,                                           \
       "Total telescope/bench vibration OPD RMS [nm] (default: 45.0)")                   \
+    X(".vib_freq_scale", &param_vib_freq_scale, FPTYPE_FLOAT32, 0,                      \
+      FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,                                           \
+      "Vibration mode frequency multiplier (default: 1.0; 0.25 = 4x slower)")           \
     X(".petal_enable", &param_petal_enable, FPTYPE_ONOFF, 0,                            \
       FPFLAG_DEFAULT_INPUT | FPFLAG_WRITERUN,                                           \
       "Enable thermally induced slow-varying pupil petaling (LWE)")                     \
@@ -234,7 +238,8 @@ static MILK_COLD errno_t mkbeam_confcheck(void)
     {
         const char *live_keys[] = {
             ".star_mag",     ".star_teff",       ".tel_tput",      ".turb_gain",
-            ".frame_rate",   ".vib_enable",      ".vib_rms_nm",    ".petal_enable",
+            ".frame_rate",   ".vib_enable",      ".vib_rms_nm",    ".vib_freq_scale",
+            ".petal_enable",
             ".petal_rms_nm", ".petal_tau_s",     ".petal_off0_nm", ".petal_off1_nm",
             ".petal_off2_nm", ".petal_off3_nm",  ".atm_disp_enable", ".zenith_deg",
             ".disp_pa_deg"
@@ -416,7 +421,8 @@ static MILK_HOT errno_t mkbeam_compute(const MILK_RUNNABLE *self)
         /* Write slice(s) [OPD_um, Amp], optional chromatic metadata, and O(1) spectral keywords */
         img_beam.md->write = 1;
         pcfg.vib_enable   = param_vib_enable ? 1 : 0;
-        pcfg.vib_rms_nm   = param_vib_rms_nm;
+        pcfg.vib_rms_nm     = param_vib_rms_nm;
+        pcfg.vib_freq_scale = param_vib_freq_scale;
         pcfg.petal_enable = param_petal_enable ? 1 : 0;
         pcfg.petal_rms_nm = param_petal_rms_nm;
         pcfg.petal_tau_s  = param_petal_tau_s;

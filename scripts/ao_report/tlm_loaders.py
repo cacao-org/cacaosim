@@ -755,6 +755,14 @@ def _eval_wl_gt_window(
                     if "burst_env" in pert_cols:
                         be_eff = float(np.sum(wt * pert_cols["burst_env"][mask]) / wsum)
 
+    d_spd = 1.0
+    if isinstance(reg_sched, dict):
+        _ds = reg_sched.get("disturb_speed_scale")
+        if isinstance(_ds, (int, float)) and float(_ds) > 1e-4:
+            d_spd = float(_ds)
+    if ws_eff is not None:
+        ws_eff *= d_spd
+
     gt_real = _transform_wl_gt_layers(
         base_gt,
         reg_spd_eff,

@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Matplotlib renderers for AO report core slots (0..12, 20)."""
 
+import json
+import math
 import os
 
+from astropy.io import fits
 import matplotlib
 matplotlib.use("Agg")
 matplotlib.rcParams["image.interpolation"] = "nearest"
@@ -853,26 +856,40 @@ def render_core_slots(out_dir, data, _want_plot):
         figg, axesg = plt.subplots(
             1, nc_g, figsize=(6.7 * nc_g + 0.3, 4.9), constrained_layout=True
         )
-        figg.suptitle(
-            f"Subaru {tel_d:.2f} m AO3k + SCExAO — Applied Per-Mode Integrator Gains "
-            "(mgain = loopgain × mgainfact)\n"
-            f"(Power-Law Rolloff α = {lp1.get('mgain_alpha', 0.8):.2f}, "
-            f"Floor = {lp1.get('mgain_floor', 0.10):.2f}, "
-            f"Tip/Tilt Factor = {lp1.get('mgain_tt_factor', 1.0):.2f}, "
-            f"Leak Mult = {lp1.get('mult', 0.98):.2f})",
-            fontsize=12.2,
-            fontweight="bold",
-        )
+        mopt_on = bool((lp1.get("modalopt") or {}).get("enabled"))
+        if mopt_on:
+            m_bm = (lp1.get("modalopt") or {}).get("pf_blend_mode", "parallel")
+            figg.suptitle(
+                f"Subaru {tel_d:.2f} m AO3k + SCExAO — Coordinated Online ModalOpt "
+                f"(PF.mode={m_bm})\n"
+                "(Jointly Autotuned Integrator Gain mgain[m], Leak mmult[m], "
+                "& Predictive Mix mPFmix[m])",
+                fontsize=12.0,
+                fontweight="bold",
+            )
+        else:
+            figg.suptitle(
+                f"Subaru {tel_d:.2f} m AO3k + SCExAO — Applied Per-Mode Integrator Gains "
+                "(mgain = loopgain × mgainfact)\n"
+                f"(Power-Law Rolloff α = {lp1.get('mgain_alpha', 0.8):.2f}, "
+                f"Floor = {lp1.get('mgain_floor', 0.10):.2f}, "
+                f"Tip/Tilt Factor = {lp1.get('mgain_tt_factor', 1.0):.2f}, "
+                f"Leak Mult = {lp1.get('mult', 0.98):.2f})",
+                fontsize=12.2,
+                fontweight="bold",
+            )
         for col, (lp, title, col_g) in enumerate(loop_specs):
             ax = axesg[col]
             mg = np.asarray(lp["mgain_curve"])
             m_idx = np.arange(len(mg))
+            lp_mopt = bool((lp.get("modalopt") or {}).get("enabled"))
             l1 = ax.plot(
                 m_idx,
                 mg,
                 color=col_g,
-                lw=2.3,
-                label=f"Modal Gain mgain[m] (N={len(mg)} modes)",
+                lw=1.8 if lp_mopt else 2.2,
+                zorder=4,
+                label=f"Modal Gain mgain[m] (N={len(mg)})",
             )
             if len(mg) >= 2:
                 ax.scatter(
@@ -883,24 +900,54 @@ def render_core_slots(out_dir, data, _want_plot):
                     zorder=5,
                     label=f"Tip/Tilt (m=0,1): g={mg[0]:.3f}",
                 )
+            lines = list(l1)
+            mm_c = lp.get("mmult_curve")
+            mpf_c = lp.get("mpfmix_curve")
+            if lp_mopt and mpf_c and len(mpf_c) == len(mg):
+                l_mu = ax.plot(
+                    m_idx,
+                    np.asarray(mpf_c),
+                    color="#7c3aed",
+                    lw=1.35,
+                    alpha=0.80,
+                    zorder=3,
+                    label=f"PF Mix mPFmix[m] (med={np.median(mpf_c):.2f})",
+                )
+                lines.extend(l_mu)
+            if lp_mopt and mm_c and len(mm_c) == len(mg):
+                l_a = ax.plot(
+                    m_idx,
+                    np.asarray(mm_c),
+                    color="#059669",
+                    ls=":",
+                    lw=1.8,
+                    alpha=0.90,
+                    label=f"Leak Mult mmult[m] (med={np.median(mm_c):.3f})",
+                )
+                lines.extend(l_a)
             ax.set_title(title, fontsize=10.6, fontweight="bold")
             ax.set_xlabel("Controlled Mode Index m (Low → High Spatial Frequency)")
-            ax.set_ylabel("Effective Integrator Gain mgain[m]", color=col_g)
-            ax.set_ylim(0.0, max(0.48, float(np.max(mg)) * 1.35))
+            if lp_mopt:
+                ax.set_ylabel("mgain[m] / mPFmix[m] / mmult[m]", color=col_g)
+                ax.set_ylim(0.0, 1.06)
+            else:
+                ax.set_ylabel("Effective Integrator Gain mgain[m]", color=col_g)
+                ax.set_ylim(0.0, max(0.48, float(np.max(mg)) * 1.35))
             ax.set_xlim(-1, len(mg) + 1)
             ax.grid(True, alpha=0.30)
 
-            lines = list(l1)
             rgrad = lp.get("mode_rel_grad")
+            _txt_ax = ax
             if rgrad and len(rgrad) == len(mg):
                 ax_r = ax.twinx()
+                _txt_ax = ax_r
                 l2 = ax_r.plot(
                     m_idx,
                     rgrad,
                     color="#4d5666",
                     ls="--",
-                    lw=1.4,
-                    alpha=0.80,
+                    lw=1.3,
+                    alpha=0.65,
                     label="DM Spatial Gradient ‖∇φ_m‖/‖φ_m‖",
                 )
                 ax_r.set_ylabel("Relative DM Spatial Gradient", color="#4d5666")
@@ -909,30 +956,282 @@ def render_core_slots(out_dir, data, _want_plot):
 
             g_med = float(np.median(mg))
             g_min = float(np.min(mg))
-            txt_g = (
-                f"Modes 0..1 (TT) : {mg[0]:.3f}\n"
-                f"Median Gain     : {g_med:.3f}\n"
-                f"Highest Mode    : {g_min:.3f}"
-            )
-            ax.text(
-                0.04,
-                0.08,
-                txt_g,
-                transform=ax.transAxes,
-                fontsize=8.6,
-                family="monospace",
-                bbox=dict(
-                    boxstyle="round,pad=0.3",
-                    fc="white",
-                    ec="#ccd2dc",
-                    alpha=0.90,
-                ),
-            )
+            if lp_mopt and mm_c and mpf_c:
+                txt_lines = [
+                    f"TT Gain (m=0,1) : {mg[0]:.3f}",
+                    f"Median Gain g   : {g_med:.3f}",
+                    f"Median Leak α   : {float(np.median(mm_c)):.4f}",
+                    f"Median PF Mix μ : {float(np.median(mpf_c)):.3f}",
+                ]
+                if lp.get("mopt_geff_median") is not None:
+                    txt_lines.append(
+                        f"Eff Gain g_eff  : {float(lp['mopt_geff_median']):.3f}"
+                    )
+                if lp.get("mopt_bw_median_hz") is not None:
+                    txt_lines.append(
+                        f"0-dB BW f_0dB   : {float(lp['mopt_bw_median_hz']):.1f} Hz"
+                    )
+                if lp.get("mopt_dcuncorr_median") is not None:
+                    txt_lines.append(
+                        f"DC Uncorr |S(0)|: {float(lp['mopt_dcuncorr_median'])*100:.1f}%"
+                    )
+                txt_g = "\n".join(txt_lines)
+            else:
+                txt_g = (
+                    f"Modes 0..1 (TT) : {mg[0]:.3f}\n"
+                    f"Median Gain     : {g_med:.3f}\n"
+                    f"Highest Mode    : {g_min:.3f}"
+                )
+            if lp_mopt and mm_c and mpf_c:
+                _txt_ax.text(
+                    0.975,
+                    0.74,
+                    txt_g,
+                    transform=_txt_ax.transAxes,
+                    ha="right",
+                    va="top",
+                    fontsize=8.0,
+                    family="monospace",
+                    zorder=12,
+                    bbox=dict(
+                        boxstyle="round,pad=0.3",
+                        fc="white",
+                        ec="#ccd2dc",
+                        alpha=0.95,
+                    ),
+                )
+            else:
+                _txt_ax.text(
+                    0.04,
+                    0.06,
+                    txt_g,
+                    transform=_txt_ax.transAxes,
+                    fontsize=8.5,
+                    family="monospace",
+                    zorder=12,
+                    bbox=dict(
+                        boxstyle="round,pad=0.3",
+                        fc="white",
+                        ec="#ccd2dc",
+                        alpha=0.95,
+                    ),
+                )
             labs = [ln.get_label() for ln in lines]
-            ax.legend(lines, labs, loc="upper right", fontsize=8.2)
+            _txt_ax.legend(lines, labs, loc="upper right", fontsize=8.0)
 
         figg.savefig(os.path.join(out_dir, "modal_gains_1x2.png"), dpi=180)
         plt.close(figg)
+
+    if _want_plot(8):
+        _diag_stages = []
+        _cd_meta = {}
+        _cdm_path = os.path.join(out_dir, "mopt_ctrl_diag_meta.json")
+        if os.path.isfile(_cdm_path):
+            try:
+                with open(_cdm_path, "r", encoding="utf-8") as _fh:
+                    _cd_meta = json.load(_fh)
+            except Exception:
+                _cd_meta = {}
+        for _sn, _slbl, _sfs in (
+            (1, "Stage 1 — AO3k (1.0 kHz NIR PyWFS)", 1000.0),
+            (2, "Stage 2 — SCExAO (2.0 kHz Vis PyWFS)", 2000.0),
+        ):
+            _p_ge = os.path.join(out_dir, f"aol{_sn}_mopt_geff_hist.fits")
+            _p_bw = os.path.join(out_dir, f"aol{_sn}_mopt_bw_hist.fits")
+            _p_dc = os.path.join(out_dir, f"aol{_sn}_mopt_dcuncorr_hist.fits")
+            if os.path.isfile(_p_ge) and os.path.isfile(_p_bw) and os.path.isfile(_p_dc):
+                try:
+                    _c_ge = np.asarray(fits.getdata(_p_ge), dtype=np.float64)
+                    _c_bw = np.asarray(fits.getdata(_p_bw), dtype=np.float64)
+                    _c_dc = np.asarray(fits.getdata(_p_dc), dtype=np.float64)
+                    if _c_ge.ndim == 2 and _c_ge.shape[0] >= 1 and _c_ge.shape[1] >= 1:
+                        _sm = (_cd_meta.get("stages") or {}).get(f"stage{_sn}", {})
+                        _diag_stages.append(
+                            (_sn, _slbl, float(_sm.get("fs_hz", _sfs)), _c_ge, _c_bw, _c_dc, _sm)
+                        )
+                except Exception:
+                    pass
+        if _diag_stages:
+            _reg_segs = []
+            _rs_path = os.path.join(out_dir, "regime_schedule.json")
+            if os.path.isfile(_rs_path):
+                try:
+                    with open(_rs_path, "r", encoding="utf-8") as _fh:
+                        _rs_d = json.load(_fh)
+                    _reg_segs = [
+                        sg for sg in (_rs_d.get("science_segments") or [])
+                        if isinstance(sg, dict)
+                    ]
+                except Exception:
+                    _reg_segs = []
+            _nc_d = len(_diag_stages)
+            _figd, _axesd = plt.subplots(
+                3,
+                _nc_d,
+                figsize=(7.2 * _nc_d + 0.6, 10.6),
+                constrained_layout=True,
+                squeeze=False,
+            )
+            _m_bm = (lp1.get("modalopt") or {}).get("pf_blend_mode", "parallel")
+            _t_end_d = float(_cd_meta.get("phys_time_s") or phys_t_top)
+            _figd.suptitle(
+                f"Subaru {tel_d:.2f} m AO3k + SCExAO — Combined Control Loop Dynamics "
+                f"(Integrator + Predictive Filter, PF.mode={_m_bm})\n"
+                "(Time × Mode Maps of Effective Gain g_eff, 0-dB Temporal Bandwidth f_0dB, "
+                "& Asymptotic Leak DC Uncorrected Fraction |S(0)|)",
+                fontsize=11.6,
+                fontweight="bold",
+            )
+
+            def _resample_time_map(cube_2d, t_vec, t_max):
+                n_fr, n_m = cube_2d.shape
+                if n_fr <= 1:
+                    return np.repeat(cube_2d.T, 2, axis=1)
+                if t_vec is not None and len(t_vec) == n_fr:
+                    tv = np.asarray(t_vec, dtype=np.float64)
+                    if np.all(np.isfinite(tv)) and tv[-1] > tv[0] + 1e-6:
+                        n_grid = max(n_fr, 240)
+                        tg = np.linspace(0.0, max(t_max, float(tv[-1])), n_grid)
+                        idx = np.clip(np.searchsorted(tv, tg, side="right") - 1, 0, n_fr - 1)
+                        return cube_2d[idx, :].T
+                return cube_2d.T
+
+            for _col, (_sn, _slbl, _sfs, _c_ge, _c_bw, _c_dc, _sm) in enumerate(_diag_stages):
+                _tv = _sm.get("t_phys_s")
+                _nm = _c_ge.shape[1]
+                _nfr = _c_ge.shape[0]
+                _nlo = min(20, _nm)
+                _m_ge = _resample_time_map(_c_ge, _tv, _t_end_d)
+                _m_bw = _resample_time_map(_c_bw, _tv, _t_end_d)
+                _m_dc = _resample_time_map(_c_dc * 100.0, _tv, _t_end_d)
+
+                _vge_hi = float(np.nanpercentile(_c_ge, 99.5))
+                _vge_max = max(0.8, min(2.0, math.ceil(_vge_hi * 10.0) / 10.0))
+                _vbw_hi = float(np.nanpercentile(_c_bw, 99.5))
+                _vbw_max = max(50.0, math.ceil((_vbw_hi * 1.05) / 10.0) * 10.0)
+                _vdc_hi = float(np.nanpercentile(_c_dc * 100.0, 99.0))
+                _vdc_max = min(100.0, max(30.0, math.ceil((_vdc_hi * 1.08) / 5.0) * 5.0))
+
+                _rows_spec = [
+                    (
+                        _m_ge,
+                        _c_ge,
+                        "viridis",
+                        0.0,
+                        _vge_max,
+                        "g_eff [unitless]",
+                        "Effective Loop Gain g_eff (Int + PF lag-0)",
+                        lambda v: f"{v:.2f}",
+                    ),
+                    (
+                        _m_bw,
+                        _c_bw,
+                        "magma",
+                        0.0,
+                        _vbw_max,
+                        "f_0dB [Hz]",
+                        "0-dB Rejection Bandwidth f_0dB [Hz] (|S|=1)",
+                        lambda v: f"{v:.1f} Hz",
+                    ),
+                    (
+                        _m_dc,
+                        _c_dc * 100.0,
+                        "inferno",
+                        0.0,
+                        _vdc_max,
+                        "DC Uncorr. |S(0)| [%]",
+                        "Asymptotic Leak DC Uncorrected Fraction |S(0)| [%]",
+                        lambda v: f"{v:.1f}%",
+                    ),
+                ]
+                for _r, (_mat, _raw_c, _cmap, _vmin, _vmax, _cblbl, _rtit, _fmt) in enumerate(
+                    _rows_spec
+                ):
+                    _ax = _axesd[_r, _col]
+                    _im = _ax.imshow(
+                        _mat,
+                        origin="lower",
+                        aspect="auto",
+                        extent=[0.0, _t_end_d, -0.5, _nm - 0.5],
+                        cmap=_cmap,
+                        vmin=_vmin,
+                        vmax=_vmax,
+                        interpolation="nearest",
+                    )
+                    for _sg in _reg_segs:
+                        _ts0 = float(_sg.get("t_start_s", 0.0))
+                        _ts1 = float(_sg.get("t_end_s", _t_end_d))
+                        if 0.1 < _ts0 < _t_end_d - 0.1:
+                            _ax.axvline(
+                                _ts0,
+                                color="cyan",
+                                ls="--",
+                                lw=1.05,
+                                alpha=0.82,
+                            )
+                        if _r == 0 and _ts1 > _ts0 + 0.5:
+                            _xm = 0.5 * (max(_ts0, 0.0) + min(_ts1, _t_end_d))
+                            _ax.text(
+                                _xm,
+                                _nm * 0.96,
+                                str(_sg.get("id", "")),
+                                ha="center",
+                                va="top",
+                                fontsize=8.0,
+                                fontweight="bold",
+                                color="white",
+                                bbox=dict(
+                                    boxstyle="round,pad=0.16",
+                                    fc="#0f172a",
+                                    ec="cyan",
+                                    alpha=0.72,
+                                ),
+                            )
+                    if _r == 0:
+                        _ax.set_title(
+                            f"{_slbl} (N={_nm} modes, {_nfr} updates)\n{_rtit}",
+                            fontsize=10.0,
+                            fontweight="bold",
+                        )
+                    else:
+                        _ax.set_title(_rtit, fontsize=9.8, fontweight="bold")
+                    if _col == 0:
+                        _ax.set_ylabel("Controlled Mode Index m", fontsize=9.4)
+                    else:
+                        _ax.set_ylabel("Mode Index m", fontsize=9.0)
+                    if _r == 2:
+                        _ax.set_xlabel("Physical Science Time t [s]", fontsize=9.6)
+                    _med_lo = float(np.nanmedian(_raw_c[:, :_nlo]))
+                    _med_all = float(np.nanmedian(_raw_c))
+                    _med_hi = (
+                        float(np.nanmedian(_raw_c[:, _nlo:])) if _nm > _nlo else _med_all
+                    )
+                    _stat_txt = (
+                        f"Lo(0..{_nlo-1}): {_fmt(_med_lo)}\n"
+                        f"Median   : {_fmt(_med_all)}\n"
+                        f"Hi({_nlo}+)  : {_fmt(_med_hi)}"
+                    )
+                    _ax.text(
+                        0.985,
+                        0.79 if (_r == 0 and _reg_segs) else 0.95,
+                        _stat_txt,
+                        transform=_ax.transAxes,
+                        ha="right",
+                        va="top",
+                        fontsize=7.9,
+                        family="monospace",
+                        color="white",
+                        bbox=dict(
+                            boxstyle="round,pad=0.28",
+                            fc="#0f172a",
+                            ec="#94a3b8",
+                            alpha=0.82,
+                        ),
+                    )
+                    _cb = _figd.colorbar(_im, ax=_ax, pad=0.018, aspect=26)
+                    _cb.set_label(_cblbl, fontsize=8.6)
+            _figd.savefig(os.path.join(out_dir, "modal_ctrl_dynamics_3x2.png"), dpi=180)
+            plt.close(_figd)
 
     if _want_plot(9) and lp1.get("mlat") and lp2.get("mlat"):
         mlat_specs = [
@@ -1776,13 +2075,28 @@ def render_core_slots(out_dir, data, _want_plot):
 
             # Panel (1,0): Telescope & bench vibration PSD
             ax10 = axp[1, 0]
+            _vib_fsc = 1.0
+            _ropt_p = os.path.join(out_dir, "run_options.json")
+            if os.path.isfile(_ropt_p):
+                try:
+                    with open(_ropt_p, "r", encoding="utf-8") as _rfh:
+                        _ropts = (json.load(_rfh) or {}).get("options") or {}
+                    _vf = _ropts.get("vib_freq_scale")
+                    if _vf is None:
+                        _vf = _ropts.get("disturb_speed")
+                    if isinstance(_vf, (int, float)) and float(_vf) > 1e-3:
+                        _vib_fsc = float(_vf)
+                except Exception:
+                    _vib_fsc = 1.0
+            _f_lo = max(0.5, 4.0 * _vib_fsc)
+            _f_hi = max(50.0, 200.0 * _vib_fsc)
             dt_p = float(np.median(np.diff(tp))) if tp.size > 2 else 0.0005
             fs_p = 1.0 / max(dt_p, 1e-6)
             n_p = tp.size
             win = np.hanning(n_p)
             wnorm = float(np.sum(win ** 2)) * fs_p
             freqs = np.fft.rfftfreq(n_p, d=dt_p)
-            f_mask = (freqs >= 4.0) & (freqs <= 200.0)
+            f_mask = (freqs >= _f_lo) & (freqs <= _f_hi)
             psd_tip = (np.abs(np.fft.rfft((v_tip - np.mean(v_tip)) * win)) ** 2) * (2.0 / wnorm)
             psd_tlt = (np.abs(np.fft.rfft((v_tlt - np.mean(v_tlt)) * win)) ** 2) * (2.0 / wnorm)
             psd_foc = (np.abs(np.fft.rfft((v_foc - np.mean(v_foc)) * win)) ** 2) * (2.0 / wnorm)
@@ -1812,14 +2126,15 @@ def render_core_slots(out_dir, data, _want_plot):
                 label=f"Focus Z4 (RMS={float(np.std(v_foc)):.1f} nm)",
             )
             for f_line in (14.5, 31.0, 49.5, 99.0, 138.0):
-                ax10.axvline(f_line, color="#6b7280", lw=0.75, ls=":", alpha=0.7)
+                ax10.axvline(f_line * _vib_fsc, color="#6b7280", lw=0.75, ls=":", alpha=0.7)
+            _vf_note = f", freq ×{_vib_fsc:g}" if abs(_vib_fsc - 1.0) > 1e-3 else ""
             ax10.set_title(
-                f"Telescope & Bench Vibration PSD (Total RMS = {v_tot_rms:.1f} nm)",
+                f"Telescope & Bench Vibration PSD (Total RMS = {v_tot_rms:.1f} nm{_vf_note})",
                 fontweight="bold",
             )
             ax10.set_xlabel("Frequency [Hz]")
             ax10.set_ylabel("OPD PSD [nm² / Hz]")
-            ax10.set_xlim(4.0, 200.0)
+            ax10.set_xlim(_f_lo, _f_hi)
             ax10.grid(True, which="both", alpha=0.25)
             ax10.legend(loc="upper right", fontsize=8.2, framealpha=0.92)
 

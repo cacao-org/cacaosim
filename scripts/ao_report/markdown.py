@@ -512,7 +512,24 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 f"max Cn2 `{pert_md['cn2_scale_max']:.2f}x`)"
             )
         if pert_md.get("vib_active"):
-            p_parts.append(f"vibrations `{pert_md['vib_rms_nm_quad']:.1f} nm` RMS (14.5..138 Hz)")
+            _vf_md = 1.0
+            _ropt_md_p = os.path.join(out_dir, "run_options.json")
+            if os.path.isfile(_ropt_md_p):
+                try:
+                    with open(_ropt_md_p, "r", encoding="utf-8") as _rfh:
+                        _ro_md = (json.load(_rfh) or {}).get("options") or {}
+                    _vfm = _ro_md.get("vib_freq_scale")
+                    if _vfm is None:
+                        _vfm = _ro_md.get("disturb_speed")
+                    if isinstance(_vfm, (int, float)) and float(_vfm) > 1e-3:
+                        _vf_md = float(_vfm)
+                except Exception:
+                    _vf_md = 1.0
+            _vlo_s = f"{14.5 * _vf_md:.2g}" if abs(_vf_md - 1.0) > 1e-3 else "14.5"
+            _vhi_s = f"{138.0 * _vf_md:.3g}" if abs(_vf_md - 1.0) > 1e-3 else "138"
+            p_parts.append(
+                f"vibrations `{pert_md['vib_rms_nm_quad']:.1f} nm` RMS ({_vlo_s}..{_vhi_s} Hz)"
+            )
         if pert_md.get("petal_active"):
             p_parts.append(
                 f"thermal petaling `{pert_md['petal_rms_nm_mean']:.0f} nm` RMS "
@@ -2094,6 +2111,11 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             "Loop Calibration, Latency & Modal Control",
             [
                 ("Applied Per-Mode Integrator Gains (1x2)", "modal_gains_1x2.png"),
+                (
+                    "Combined Effective Loop Gain, 0-dB Temporal Bandwidth & "
+                    "Leak DC Uncorrected Fraction vs Time & Mode (3x2)",
+                    "modal_ctrl_dynamics_3x2.png",
+                ),
                 ("Hardware Latency Measurement (mlat, 1x2)", "mlat_latency_1x2.png"),
                 (
                     "Modal Self-Response Matrix Summary (selfRM, 2x4)",
@@ -2110,7 +2132,44 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
             if os.path.isfile(os.path.join(out_dir, fname))
         ]
         if present:
-            fig_lines.extend(["", f"### {sec_title}", "", *present])
+            extra_sec = []
+            if sec_title == "Loop Calibration, Latency & Modal Control":
+                _diag_rows = []
+                for _dlbl, _dlp in (
+                    ("Stage 1 (`AO3k`, 1 kHz)", l1),
+                    ("Stage 2 (`SCExAO`, 2 kHz)", l2),
+                ):
+                    if _dlp.get("mopt_geff_median") is not None:
+                        _dnm = (
+                            _dlp.get("n_cm_modes")
+                            or len(_dlp.get("mopt_geff_curve") or [])
+                        )
+                        _diag_rows.append(
+                            f"| {_dlbl} | `{_dnm}` | "
+                            f"`{float(_dlp['mopt_geff_lo_median']):.2f}` / "
+                            f"**`{float(_dlp['mopt_geff_median']):.2f}`** / "
+                            f"`{float(_dlp['mopt_geff_hi_median']):.2f}` | "
+                            f"`{float(_dlp['mopt_bw_lo_median_hz']):.1f}` / "
+                            f"**`{float(_dlp['mopt_bw_median_hz']):.1f}`** / "
+                            f"`{float(_dlp['mopt_bw_hi_median_hz']):.1f}` | "
+                            f"`{float(_dlp['mopt_dcuncorr_lo_median'])*100:.1f}%` / "
+                            f"**`{float(_dlp['mopt_dcuncorr_median'])*100:.1f}%`** / "
+                            f"`{float(_dlp['mopt_dcuncorr_hi_median'])*100:.1f}%` |"
+                        )
+                if _diag_rows:
+                    extra_sec = [
+                        "Live per-mode combined control-loop diagnostics "
+                        "(`aol{1,2}_mopt_{geff,bw,dcuncorr}`) jointly incorporate the "
+                        "integrator `(g_m, alpha_m)` and predictive filter `(mu_m, F_m(z))`:",
+                        "",
+                        "| Loop Stage | Modes | Eff. Gain `g_eff` (Lo / Med / Hi) | "
+                        "0-dB BW `f_0dB` [Hz] (Lo / Med / Hi) | "
+                        "Asymp. DC Uncorr. `|S(0)|` (Lo / Med / Hi) |",
+                        "| :--- | ---: | :---: | :---: | :---: |",
+                        *_diag_rows,
+                        "",
+                    ]
+            fig_lines.extend(["", f"### {sec_title}", "", *extra_sec, *present])
     if fig_lines:
         lines.extend(["", "## Figures", *fig_lines])
 

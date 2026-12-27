@@ -236,6 +236,8 @@ def load_loop_calib(
 
     mg_p = os.path.join(out_dir, f"aol{loop_num}_mgain.fits")
     mgf_p = os.path.join(out_dir, f"aol{loop_num}_mgainfact.fits")
+    mm_p = os.path.join(out_dir, f"aol{loop_num}_mmult.fits")
+    mpf_p = os.path.join(out_dir, f"aol{loop_num}_mPFmix.fits")
     if os.path.isfile(mg_p):
         mg = np.asarray(fits.getdata(mg_p), dtype=np.float64).ravel()
         info["mgain_curve"] = mg.tolist()
@@ -246,6 +248,64 @@ def load_loop_calib(
     if os.path.isfile(mgf_p):
         mgf = np.asarray(fits.getdata(mgf_p), dtype=np.float64).ravel()
         info["mgainfact_curve"] = mgf.tolist()
+    if os.path.isfile(mm_p):
+        mm = np.asarray(fits.getdata(mm_p), dtype=np.float64).ravel()
+        info["mmult_curve"] = mm.tolist()
+        info["mmult_median"] = float(np.median(mm)) if mm.size else 0.0
+    if os.path.isfile(mpf_p):
+        mpf = np.asarray(fits.getdata(mpf_p), dtype=np.float64).ravel()
+        info["mpfmix_curve"] = mpf.tolist()
+        info["mpfmix_median"] = float(np.median(mpf)) if mpf.size else 0.0
+    for _dk, _sfx, _unit in (
+        ("mopt_geff", "mopt_geff", ""),
+        ("mopt_bw", "mopt_bw", "_hz"),
+        ("mopt_dcuncorr", "mopt_dcuncorr", ""),
+    ):
+        _dp = os.path.join(out_dir, f"aol{loop_num}_{_sfx}.fits")
+        if os.path.isfile(_dp):
+            _v = np.asarray(fits.getdata(_dp), dtype=np.float64).ravel()
+            info[f"{_dk}_curve"] = _v.tolist()
+            if _v.size:
+                _nlo = min(20, _v.size)
+                info[f"{_dk}_median{_unit}"] = float(np.nanmedian(_v))
+                info[f"{_dk}_lo_median{_unit}"] = float(np.nanmedian(_v[:_nlo]))
+                info[f"{_dk}_hi_median{_unit}"] = (
+                    float(np.nanmedian(_v[_nlo:]))
+                    if _v.size > _nlo
+                    else info[f"{_dk}_median{_unit}"]
+                )
+    _cdm_p = os.path.join(out_dir, "mopt_ctrl_diag_meta.json")
+    if os.path.isfile(_cdm_p):
+        try:
+            with open(_cdm_p, "r", encoding="utf-8") as fh:
+                _cdm = json.load(fh)
+            _cstg = (_cdm.get("stages") or {}).get(f"stage{loop_num}")
+            if isinstance(_cstg, dict):
+                info["mopt_ctrl_diag"] = {
+                    "phys_time_s": _cdm.get("phys_time_s"),
+                    "n_frames": _cstg.get("n_frames", 0),
+                    "n_modes": _cstg.get("n_modes", 0),
+                    "fs_hz": _cstg.get("fs_hz", 0.0),
+                    "streams": _cstg.get("streams", {}),
+                }
+        except Exception:
+            pass
+    mopt_p = os.path.join(out_dir, "modalopt_stats.json")
+    if os.path.isfile(mopt_p):
+        try:
+            with open(mopt_p, "r", encoding="utf-8") as fh:
+                mopt_d = json.load(fh)
+            stg_key = f"stage{loop_num}"
+            if mopt_d.get("enabled") and isinstance(mopt_d.get(stg_key), dict):
+                info["modalopt"] = {
+                    "enabled": True,
+                    "pf_blend_mode": mopt_d.get("pf_blend_mode", "parallel"),
+                    "alpha_min": mopt_d.get("alpha_min", 0.85),
+                    "apply_pfmix": mopt_d.get("apply_pfmix", 1),
+                    **mopt_d[stg_key],
+                }
+        except Exception:
+            pass
 
     pts_cands = [
         os.path.join(conf_dir, "mlat_hardwlatencypts.dat"),
