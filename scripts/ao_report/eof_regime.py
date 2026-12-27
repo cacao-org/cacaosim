@@ -48,6 +48,17 @@ REGIME_TINTS = {
     "R5": "#fee2e2",
 }
 
+DESC_META_ACT = {
+    "mode": "wind_act_shift",
+    "label": "Actuator-Crossing Wind Shift (v·τ/d_act) + 0.1·ln(RMS_mid)",
+    "dims": [
+        {"key": "d0", "name": "dx_act", "label": "Wind Shift Δx_act", "unit": "act"},
+        {"key": "d1", "name": "dy_act", "label": "Wind Shift Δy_act", "unit": "act"},
+        {"key": "d2", "name": "dstd_act", "label": "Shear Shift σ_act", "unit": "act"},
+        {"key": "d3", "name": "log_rms_mid", "label": "0.1·ln(RMS_mid)", "unit": "log"},
+    ],
+}
+
 DESC_META = {
     1: {
         "mode": "wind_seeing",
@@ -276,8 +287,16 @@ def _analyze_stage(
     kappa_cfg = _safe_float(pred_info.get("pf_regime_kappa", 0.03), 0.03)
     bw_cfg = _safe_float(pred_info.get("pf_regime_bw", 3.5), 3.5)
     rlim_cfg = _safe_float(pred_info.get("pf_regime_rlim", 4.5), 4.5)
+    act_scale_cfg = int(round(_safe_float(pred_info.get("pf_regime_act_scale", 0), 0.0)))
+    merge_cfg = int(round(_safe_float(pred_info.get("pf_regime_merge", 0), 0.0)))
+    bw_adapt_cfg = int(round(_safe_float(pred_info.get("pf_regime_bw_adapt", 0), 0.0)))
+    metric_adapt_cfg = int(round(_safe_float(pred_info.get("pf_regime_metric_adapt", 0), 0.0)))
+    merge_thresh_cfg = _safe_float(pred_info.get("pf_regime_merge_thresh", 1.25), 1.25)
     n_prior_cfg = _safe_float(pred_info.get("pf_n_prior", 0.0), 0.0)
     wl_decay_cfg = _safe_float(pred_info.get("pf_wl_switch_decay", 0.0), 0.0)
+    dm_dx_m = _safe_float(st_pf.get("dm_dx_m"), 0.1325 if stg_idx == 1 else 0.1656)
+    lat_fr = _safe_float(st_pf.get("pflatency_fr"), 2.5)
+    act_shift_fac = (lat_fr / frate_hz) / max(dm_dx_m, 1e-4) if act_scale_cfg else 1.0
 
     # Slice valid reghist rows
     reghist = None
@@ -331,7 +350,7 @@ def _analyze_stage(
     desc_mode_int = max(set(dmodes), key=dmodes.count) if dmodes else 0
     if desc_mode_int not in DESC_META:
         desc_mode_int = 0
-    desc_meta = DESC_META[desc_mode_int]
+    desc_meta = DESC_META_ACT if (desc_mode_int == 1 and act_scale_cfg) else DESC_META[desc_mode_int]
 
     # Extract history vectors
     eof_active = reghist[:, 1]
@@ -437,9 +456,11 @@ def _analyze_stage(
     n_wl_warm = int(sum(1 for t in wl_switch_times if t < 0.0))
     n_wl_sci = int(sum(1 for t in wl_switch_times if t >= 0.0))
 
-    # Build per-cluster anchor anatomy
+    # Build per-cluster anchor anatomy (use active k_tbl rows when regtbl is available
+    # so merged/evicted historical slots with w_eff=0 are not listed as live anchors)
+    k_anc_count = k_tbl if (regtbl is not None and k_tbl > 0) else k_used
     anchors: List[Dict[str, Any]] = []
-    for k in range(k_used):
+    for k in range(k_anc_count):
         if regtbl is not None and k < regtbl.shape[0] and regtbl[k, 0] > 0.5:
             d_vec = [float(regtbl[k, 1 + i]) for i in range(4)]
             w_eff_fin = float(regtbl[k, 5])
@@ -554,9 +575,12 @@ def _analyze_stage(
             "is_modal_bootstrap": is_modal_bootstrap,
         }
         if desc_mode_int == 1 and not is_modal_bootstrap:
-            vx, vy, vstd, lmid_s = d_vec
+            vx_raw, vy_raw, vstd_raw, lmid_s = d_vec
+            inv_af = (1.0 / act_shift_fac) if (act_scale_cfg and act_shift_fac > 1e-9) else 1.0
+            vx, vy, vstd = vx_raw * inv_af, vy_raw * inv_af, vstd_raw * inv_af
             wspd = math.hypot(vx, vy)
             wdir = (math.degrees(math.atan2(vy, vx))) % 360.0
+            lmid_true = (lmid_s / 0.10) if act_scale_cfg else (lmid_s / 1.5)
             anc.update(
                 {
                     "vx_mps": _r(vx, 3),
@@ -565,7 +589,7 @@ def _analyze_stage(
                     "wind_dir_deg": _r(wdir, 1),
                     "v_std_mps": _r(vstd, 3),
                     "seeing_log_rms": _r(lmid_s, 3),
-                    "mid_rms": _r(math.exp(max(min(lmid_s / 1.5, 20.0), -20.0)), 4),
+                    "mid_rms": _r(math.exp(max(min(lmid_true, 20.0), -20.0)), 4),
                 }
             )
         anchors.append(anc)
@@ -664,8 +688,9 @@ def _analyze_stage(
         per_regime.append(rec_r)
 
     # EOF/MEM aggregate memory & recall stats
+    n_anc_live = len(anchors)
     n_warm_anc = len(warm_born_ks)
-    n_sci_anc = k_used - n_warm_anc
+    n_sci_anc = max(0, n_anc_live - n_warm_anc)
     if np.any(m_sci) and k_used > 0 and warm_born_ks:
         warm_recall_all = float(np.mean(np.sum(shares_mat[m_sci][:, warm_born_ks], axis=1))) * 100.0
     else:
@@ -678,12 +703,12 @@ def _analyze_stage(
     final_w_mem = float(w_mem_arr[-1])
     final_w_emp = float(w_emp_arr[-1])
 
-    # Pairwise Euclidean descriptor distance between anchors (useful diagnostic for rlim/bw)
+    # Pairwise Euclidean descriptor distance between active anchors (useful diagnostic for rlim/bw)
     min_pair_dist = None
-    if k_used >= 2:
+    if n_anc_live >= 2:
         dists = []
-        for i in range(k_used):
-            for j in range(i + 1, k_used):
+        for i in range(n_anc_live):
+            for j in range(i + 1, n_anc_live):
                 di = np.array(anchors[i]["desc"], dtype=np.float64)
                 dj = np.array(anchors[j]["desc"], dtype=np.float64)
                 dists.append(float(np.linalg.norm(di - dj)))
@@ -699,7 +724,8 @@ def _analyze_stage(
         "n_prior": _r(n_prior_cfg, 1),
         "wl_switch_decay": _r(wl_decay_cfg, 3),
         "k_max": kmax_cfg,
-        "k_used": k_used,
+        "k_used": n_anc_live,
+        "k_peak_history": k_used,
         "cur_k_final": int(cur_k_arr[-1]) if n_rows > 0 else -1,
         "kappa": _r(kappa_cfg, 4),
         "bw": _r(bw_cfg, 3),
@@ -761,6 +787,33 @@ def _analyze_stage(
         ],
     }
 
+    # Load live K x K Gram transfer-loss matrix if exported by mkEOFPF
+    k_active = k_tbl if k_tbl > 0 else k_pf
+    xfer_p = os.path.join(out_dir, f"aol{stg_idx}_eofPFmat_xfer.fits")
+    xfer_arr = _load_fits_2d(xfer_p, 16)
+    xfer_pct: List[List[float]] = []
+    if xfer_arr is not None and k_active > 0:
+        ka = min(k_active, int(xfer_arr.shape[0]), int(xfer_arr.shape[1]))
+        xfer_pct = [
+            [_r(float(xfer_arr[i, j]) * 100.0, 2) for j in range(ka)]
+            for i in range(ka)
+        ]
+
+    validity = {
+        "act_scale": bool(act_scale_cfg),
+        "merge_on": bool(merge_cfg),
+        "bw_adapt": bool(bw_adapt_cfg),
+        "metric_adapt": bool(metric_adapt_cfg),
+        "merge_thresh": _r(merge_thresh_cfg, 3),
+        "act_shift_fac": _r(act_shift_fac, 5),
+        "k_active": int(k_active),
+        "merges_done": int(round(_safe_float(st_pf.get("regime_merges", 0), 0.0))),
+        "eff_bw": _r(_safe_float(st_pf.get("regime_eff_bw", bw_cfg), bw_cfg), 4),
+        "best_merge_ratio": _r(_safe_float(st_pf.get("regime_best_mr", -1.0), -1.0), 3),
+        "intrinsic_k5": int(round(_safe_float(st_pf.get("regime_k5", 0), 0.0))),
+        "xfer_asym_pct": xfer_pct,
+    }
+
     return {
         "stage": stg_idx,
         "key": stg_key,
@@ -770,6 +823,7 @@ def _analyze_stage(
         "descriptor": desc_meta,
         "segments": segs,
         "memory": memory_stats,
+        "validity": validity,
         "anchors": anchors,
         "regime_mapping": {
             "matrices": matrices,
@@ -826,6 +880,11 @@ def analyze_eof_regimes(
             "pf_regime_kappa": pred_info.get("pf_regime_kappa"),
             "pf_regime_bw": pred_info.get("pf_regime_bw"),
             "pf_regime_rlim": pred_info.get("pf_regime_rlim"),
+            "pf_regime_act_scale": pred_info.get("pf_regime_act_scale"),
+            "pf_regime_merge": pred_info.get("pf_regime_merge"),
+            "pf_regime_bw_adapt": pred_info.get("pf_regime_bw_adapt"),
+            "pf_regime_metric_adapt": pred_info.get("pf_regime_metric_adapt"),
+            "pf_regime_merge_thresh": pred_info.get("pf_regime_merge_thresh"),
             "pf_n_prior": pred_info.get("pf_n_prior"),
             "pf_wl_switch_decay": pred_info.get("pf_wl_switch_decay"),
             "pf_diff_nmode": pred_info.get("pf_diff_nmode"),
@@ -848,6 +907,7 @@ def analyze_eof_regimes(
             "csv_file": sv["csv_file"],
             "descriptor": sv["descriptor"],
             "memory": sv["memory"],
+            "validity": sv.get("validity"),
             "anchors": sv["anchors"],
             "regime_mapping": sv["regime_mapping"],
         }
