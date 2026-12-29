@@ -350,6 +350,19 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
             }
         )
 
+    ropts = {}
+    ropts_path = os.path.join(out_dir, "run_options.json")
+    if os.path.isfile(ropts_path):
+        try:
+            with open(ropts_path, "r", encoding="utf-8") as rfh:
+                loaded_ropts = json.load(rfh)
+            if isinstance(loaded_ropts, dict) and isinstance(
+                loaded_ropts.get("options"), dict
+            ):
+                ropts = loaded_ropts["options"]
+        except (OSError, json.JSONDecodeError):
+            ropts = {}
+
     sa = summary.get("star_and_atmosphere", {})
     lps = summary.get("loops", {})
     l1 = lps.get("stage1_ao3k", {})
@@ -361,6 +374,54 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
     tlm_flag = f" --save-telemetry {tlm_mode}" if tlm_mode != "none" else ""
     svd1 = l1.get("svdlim", 0.004)
     svd2 = l2.get("svdlim", 0.004)
+
+    preset_name = str(ropts.get("preset") or "").strip()
+    preset_flag = f" --preset {preset_name}" if preset_name else ""
+
+    star_mag_val = ropts.get("star_mag")
+    if star_mag_val is None and sa.get("star_mV") is not None:
+        if abs(float(sa["star_mV"]) - 8.0) > 1e-3:
+            star_mag_val = sa["star_mV"]
+    star_mag_flag = (
+        f" --star-mag {float(star_mag_val):g}" if star_mag_val is not None else ""
+    )
+
+    disturb_spd = ropts.get("disturb_speed")
+    disturb_flag = (
+        f" --disturb-speed {float(disturb_spd):g}"
+        if disturb_spd is not None and abs(float(disturb_spd) - 1.0) > 1e-4
+        else ""
+    )
+
+    cm1_basis = str(ropts.get("cm1_basis") or "").strip()
+    cm2_basis = str(ropts.get("cm2_basis") or "").strip()
+    cm_basis_flags = ""
+    if cm1_basis and cm2_basis and cm1_basis == cm2_basis:
+        if cm1_basis != "auto":
+            cm_basis_flags = f" --cm-basis {cm1_basis}"
+    else:
+        if cm1_basis and cm1_basis != "auto":
+            cm_basis_flags += f" --cm1-basis {cm1_basis}"
+        if cm2_basis and cm2_basis != "auto":
+            cm_basis_flags += f" --cm2-basis {cm2_basis}"
+
+    cmodes_flags = ""
+    if ropts.get("cmodes_enable"):
+        cmodes_flags += " --cmodes"
+        if ropts.get("cmodes_stage2"):
+            cmodes_flags += " --cmodes-stage2"
+    elif isinstance(summary.get("cmodes"), dict) and summary["cmodes"].get("enabled"):
+        cmodes_flags += " --cmodes"
+
+    preshaper_val = str(ropts.get("dm1_preshaper") or "").strip()
+    preshaper_flag = ""
+    if preshaper_val:
+        if cacao_work_hint:
+            cw_prefix = os.path.abspath(cacao_work_hint).rstrip(os.sep) + os.sep
+            if preshaper_val.startswith(cw_prefix):
+                preshaper_val = preshaper_val[len(cw_prefix) :]
+        preshaper_flag = f" --dm1-preshaper {preshaper_val}"
+
     l3_flags = ""
     if l3:
         if not l3.get("enabled", True):
@@ -409,13 +470,24 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
             f" --fft-lap2 {float(fft_rep.get('fft_lap2', 2.2)):g}"
             f" --fft-alpha-ema {float(fft_rep.get('fft_alpha_ema', 0.04)):g}"
         )
+        reg_mode = ropts.get("fft_reg_mode")
+        if reg_mode is None:
+            reg_mode = fft_rep.get("fft_reg_mode")
+        if reg_mode is not None:
+            fft_flags += f" --fft-reg-mode {int(reg_mode)}"
+            if int(reg_mode) == 1:
+                lam_null = ropts.get("fft_lam_null")
+                if lam_null is None:
+                    lam_null = fft_rep.get("fft_lam_null")
+                if lam_null is not None:
+                    fft_flags += f" --fft-lam-null {float(lam_null):g}"
 
     out_base = os.path.basename(os.path.abspath(out_dir))
     out_flag = f" --outdir _work/{out_base}" if out_base != "ao3k_scexao" else ""
 
     run_cmd = (
-        f"./scripts/run-ao3k-scexao.sh"
-        f" --seeing {sa.get('seeing_arcsec_500nm', 0.6):.2f}"
+        f"./scripts/run-ao3k-scexao.sh{preset_flag}"
+        f" --seeing {sa.get('seeing_arcsec_500nm', 0.6):.2f}{star_mag_flag}{disturb_flag}"
         f" --phys-time {sa.get('physical_time_s', 10.0):.1f}"
         f" --oversample {ov_k}"
         f" --bench-mode fused"
@@ -427,7 +499,8 @@ def collect_reproducibility_info(out_dir, summary, bench_filename=None):
         f" --mgain-floor {l1.get('mgain_floor', 0.10):.2f}"
         f" --mgain-tt {l1.get('mgain_tt_factor', 1.0):.2f}"
         f" --svdlim1 {svd1}"
-        f" --svdlim2 {svd2}{l3_flags}{pf_flags}{c2d_flags}{fft_flags}"
+        f" --svdlim2 {svd2}{cm_basis_flags}{cmodes_flags}{preshaper_flag}"
+        f"{l3_flags}{pf_flags}{c2d_flags}{fft_flags}"
         f" --save-rm _work/ao3k_scexao_rm{out_flag}{tlm_flag}"
     )
 

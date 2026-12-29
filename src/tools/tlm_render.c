@@ -1047,7 +1047,7 @@ int tlm_render_video(const tlm_job_t *job, tlm_result_t *res)
     /* 10. Parallel OpenMP batch frame rendering -> ordered planar YUV420p pipe */
     char tmp_mp4[TLM_PATH_MAX + 16];
     snprintf(tmp_mp4, sizeof(tmp_mp4), "%s.tmp.mp4", job->out_mp4);
-    cs_video_writer_t *vw = cs_video_open(tmp_mp4, W, H, (double) fps, 24, "superfast", 16);
+    cs_video_writer_t *vw = cs_video_open(tmp_mp4, W, H, (double) fps, 27, "faster", 16);
     if (vw == NULL)
     {
         fprintf(stderr, "[telemetry-video] Failed to launch ffmpeg\n");

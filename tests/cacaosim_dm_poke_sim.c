@@ -36,9 +36,9 @@ static void usage(const char *prog)
             "  --rate-hz <float>    Sampling rate [Hz] (default: 20000)\n"
             "  --duration-ms <f>    Post-baseline video duration [ms] (default: 20.0)\n"
             "  --pre-ms <float>     Pre-poke baseline [ms] (default: 0.8)\n"
-            "  --f0-hz <float>      Foundation resonance f0 [Hz] (default: 1000)\n"
-            "  --wave-c <float>     Membrane wave speed [m/s] (default: 14.0)\n"
-            "  --bend-beta <float>  Flexural dispersion beta [m^2/s] (default: 0.0085)\n"
+            "  --f0-hz <float>      Foundation resonance f0 [Hz] (default: 1355)\n"
+            "  --wave-c <float>     Membrane wave speed [m/s] (default: 7.9)\n"
+            "  --bend-beta <float>  Flexural dispersion beta [m^2/s] (default: 0.0132)\n"
             "  --damp-g0 <float>    Viscous decay rate gamma_0 [1/s] (default: 195)\n"
             "  --damp-g2 <float>    Kelvin-Voigt damping gamma_2 (default: 1.5)\n"
             "  --tau-us <float>     Coil RC pre-filter [us] (default: 20)\n"
@@ -69,9 +69,9 @@ int main(int argc, char **argv)
     float       rate_hz      = 20000.0f;
     float       dur_ms       = 20.0f;
     float       pre_ms       = 0.8f;
-    float       f0_hz        = 1000.0f;
-    float       wave_c       = 14.0f;
-    float       bend_beta    = 0.0085f;
+    float       f0_hz        = 1355.0f;
+    float       wave_c       = 7.9f;
+    float       bend_beta    = 0.0132f;
     float       damp_g0      = 195.0f;
     float       damp_g2      = 1.5f;
     float       tau_us       = 20.0f;
@@ -221,7 +221,7 @@ int main(int argc, char **argv)
              "dm_diam       = 0.984375\n"
              "if_coupling   = %.3f\n"
              "tput          = 0.98\n"
-             "max_stroke    = 12.0\n"
+             "max_stroke    = 16.0\n"
              "dac_bits      = 16\n"
              "dyn_mode      = \"plate\"\n"
              "tau_us        = %.4f\n"
