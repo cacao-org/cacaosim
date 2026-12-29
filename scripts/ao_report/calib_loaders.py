@@ -86,10 +86,9 @@ def analyze_selfrm_pair(conf_dir, out_dir, loop_num, tmp_npys):
     if scal.ndim != 3 or ssky.ndim != 3:
         return None
 
-    nz = min(scal.shape[0], ssky.shape[0])
     nm_tot = min(scal.shape[1], scal.shape[2], ssky.shape[1], ssky.shape[2])
-    scal = scal[:nz, :nm_tot, :nm_tot]
-    ssky = ssky[:nz, :nm_tot, :nm_tot]
+    scal = scal[:, :nm_tot, :nm_tot]
+    ssky = ssky[:, :nm_tot, :nm_tot]
 
     row_pk = np.max(np.abs(scal), axis=(0, 2))
     active_rows = np.where(row_pk > 1e-5)[0]
@@ -97,8 +96,18 @@ def analyze_selfrm_pair(conf_dir, out_dir, loop_num, tmp_npys):
     scal = scal[:, :m_cnt, :m_cnt]
     ssky = ssky[:, :m_cnt, :m_cnt]
 
-    cal_net = scal
-    sky_net = ssky
+    # Detect active z slices independently so short open-loop calib (e.g. zsize=10)
+    # never truncates or zeroes out long closed-loop on-sky decay (e.g. zsize=26).
+    cal_z_pk = np.max(np.abs(scal), axis=(1, 2))
+    active_cz = np.where(cal_z_pk > 1e-6)[0]
+    nz_cal = int(active_cz[-1] + 1) if active_cz.size > 0 else scal.shape[0]
+
+    sky_z_pk = np.max(np.abs(ssky), axis=(1, 2))
+    active_sz = np.where(sky_z_pk > 1e-6)[0]
+    nz_sky = int(active_sz[-1] + 1) if active_sz.size > 0 else ssky.shape[0]
+
+    cal_net = scal[:nz_cal]
+    sky_net = ssky[:nz_sky]
 
     idx_d = np.arange(m_cnt)
     d_cal_z = cal_net[:, idx_d, idx_d]
@@ -138,7 +147,8 @@ def analyze_selfrm_pair(conf_dir, out_dir, loop_num, tmp_npys):
 
     return {
         "n_modes_probed": m_cnt,
-        "zsize": nz,
+        "zsize": nz_sky,
+        "zsize_cal": nz_cal,
         "z_cal_slice": z_cal,
         "z_sky_slice": z_sky,
         "cal_diag_mean": float(np.mean(cal_diag)),

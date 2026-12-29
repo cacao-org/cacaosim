@@ -1369,34 +1369,21 @@ def render_core_slots(out_dir, data, _want_plot):
         figl.savefig(os.path.join(out_dir, "mlat_latency_1x2.png"), dpi=180)
         plt.close(figl)
 
-    if _want_plot(10) and lp1.get("selfrm") and lp2.get("selfrm"):
-        srm_rows = [
-            (
-                1,
-                lp1["selfrm"],
-                "Stage 1 — AO3k (1 kHz NIR)",
-                "#ff7f0e",
-            ),
-            (
-                2,
-                lp2["selfrm"],
-                "Stage 2 — SCExAO (2 kHz Vis)",
-                "#1f77b4",
-            ),
-        ]
-        if lp3.get("selfrm"):
-            srm_rows.append(
-                (
-                    3,
-                    lp3["selfrm"],
-                    "Stage 3 — LLOWFS (500 Hz Z2..Z15)",
-                    "#059669",
-                )
-            )
+    srm_rows = []
+    if _want_plot(10):
+        for _snum, _lp_s, _rlabel, _col_s in (
+            (1, lp1, "Stage 1 — AO3k (1 kHz NIR)", "#ff7f0e"),
+            (2, lp2, "Stage 2 — SCExAO (2 kHz Vis)", "#1f77b4"),
+            (3, lp3, "Stage 3 — LLOWFS (500 Hz Z2..Z15)", "#059669"),
+        ):
+            if isinstance(_lp_s, dict) and _lp_s.get("selfrm"):
+                srm_rows.append((_snum, _lp_s["selfrm"], _rlabel, _col_s))
+    if srm_rows:
         nr_s = len(srm_rows)
         figs, axess = plt.subplots(
             nr_s, 4, figsize=(18.4, 4.25 * nr_s + 0.55), constrained_layout=True
         )
+        axess = np.atleast_2d(axess)
         figs.get_layout_engine().set(w_pad=0.14, h_pad=0.08, wspace=0.06)
         figs.suptitle(
             f"Subaru {tel_d:.2f} m AO3k + SCExAO — Modal Self-Response Matrix (selfRM): "
@@ -1529,10 +1516,15 @@ def render_core_slots(out_dir, data, _want_plot):
             ax2.legend(loc="upper right", fontsize=7.6, framealpha=0.92)
 
             ax3 = axess[r, 3]
-            zz = np.arange(sr["zsize"])
             t_cal = np.asarray(sr["trace_cal_mean"], dtype=float)
             t_slo = np.asarray(sr["trace_sky_low"], dtype=float)
             t_shi = np.asarray(sr["trace_sky_high"], dtype=float)
+            zz_cal = np.arange(t_cal.size)
+            zz_slo = np.arange(t_slo.size)
+            zz_shi = np.arange(t_shi.size)
+            nz_max = max(int(t_cal.size), int(t_slo.size), int(t_shi.size), 1)
+            ms_z = 3.4 if nz_max > 12 else 4.6
+            ax3.axhline(0.0, color="#9ca3af", ls="-", lw=0.8, alpha=0.65)
             ax3.axvline(
                 sr["z_sky_slice"],
                 color="#9ca3af",
@@ -1541,30 +1533,39 @@ def render_core_slots(out_dir, data, _want_plot):
                 label=f"Arrival Slice z={sr['z_sky_slice']}",
             )
             ax3.plot(
-                zz,
+                zz_cal,
                 t_cal,
                 "o--",
                 color="#374151",
                 lw=1.7,
-                ms=4.5,
+                ms=ms_z,
                 label="Calib Open-Loop Step",
             )
+            if 0 < t_cal.size < nz_max:
+                ax3.plot(
+                    [t_cal.size - 1, nz_max - 1],
+                    [t_cal[-1], t_cal[-1]],
+                    color="#6b7280",
+                    ls=":",
+                    lw=1.2,
+                    alpha=0.75,
+                )
             ax3.plot(
-                zz,
+                zz_slo,
                 t_slo,
                 "s-",
                 color=col_s,
                 lw=2.1,
-                ms=4.8,
+                ms=ms_z,
                 label="On-Sky Low Modes (Fast CL)",
             )
             ax3.plot(
-                zz,
+                zz_shi,
                 t_shi,
                 "^--",
                 color="#10b981",
                 lw=1.9,
-                ms=5.0,
+                ms=ms_z,
                 label="On-Sky High Modes (Low Gain)",
             )
             if r == 0:
@@ -1572,7 +1573,8 @@ def render_core_slots(out_dir, data, _want_plot):
             ax3.set_ylabel("Mean Diagonal Response")
             if r == nr_s - 1:
                 ax3.set_xlabel("Loop Frame Step z After Poke")
-            ax3.set_ylim(-0.12, 1.38)
+            ax3.set_xlim(-0.5, nz_max - 0.5)
+            ax3.set_ylim(-0.18, 1.38)
             ax3.grid(True, alpha=0.30)
             ax3.legend(loc="upper right", fontsize=7.6, framealpha=0.92)
 

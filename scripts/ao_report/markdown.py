@@ -2118,7 +2118,8 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 ),
                 ("Hardware Latency Measurement (mlat, 1x2)", "mlat_latency_1x2.png"),
                 (
-                    "Modal Self-Response Matrix Summary (selfRM, 2x4)",
+                    f"Modal Self-Response Matrix Summary (selfRM, "
+                    f"{max(1, sum(1 for _lp in (l1, l2, l3) if isinstance(_lp, dict) and _lp.get('selfrm')))}x4)",
                     "selfrm_summary_2x4.png",
                 ),
             ],
@@ -2157,18 +2158,55 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                             f"`{float(_dlp['mopt_dcuncorr_hi_median'])*100:.1f}%` |"
                         )
                 if _diag_rows:
-                    extra_sec = [
-                        "Live per-mode combined control-loop diagnostics "
-                        "(`aol{1,2}_mopt_{geff,bw,dcuncorr}`) jointly incorporate the "
-                        "integrator `(g_m, alpha_m)` and predictive filter `(mu_m, F_m(z))`:",
-                        "",
-                        "| Loop Stage | Modes | Eff. Gain `g_eff` (Lo / Med / Hi) | "
-                        "0-dB BW `f_0dB` [Hz] (Lo / Med / Hi) | "
-                        "Asymp. DC Uncorr. `|S(0)|` (Lo / Med / Hi) |",
-                        "| :--- | ---: | :---: | :---: | :---: |",
-                        *_diag_rows,
-                        "",
-                    ]
+                    extra_sec.extend(
+                        [
+                            "Live per-mode combined control-loop diagnostics "
+                            "(`aol{1,2}_mopt_{geff,bw,dcuncorr}`) jointly incorporate the "
+                            "integrator `(g_m, alpha_m)` and predictive filter `(mu_m, F_m(z))`:",
+                            "",
+                            "| Loop Stage | Modes | Eff. Gain `g_eff` (Lo / Med / Hi) | "
+                            "0-dB BW `f_0dB` [Hz] (Lo / Med / Hi) | "
+                            "Asymp. DC Uncorr. `|S(0)|` (Lo / Med / Hi) |",
+                            "| :--- | ---: | :---: | :---: | :---: |",
+                            *_diag_rows,
+                            "",
+                        ]
+                    )
+                _srm_rows = []
+                for _slbl, _slp in (
+                    ("Stage 1 (`AO3k`, 1 kHz)", l1),
+                    ("Stage 2 (`SCExAO`, 2 kHz)", l2),
+                    ("Stage 3 (`LLOWFS`, 500 Hz)", l3),
+                ):
+                    _sr = _slp.get("selfrm") if isinstance(_slp, dict) else None
+                    if isinstance(_sr, dict) and _sr.get("n_modes_probed"):
+                        _srm_rows.append(
+                            f"| {_slbl} | `{int(_sr['n_modes_probed'])}` | "
+                            f"`z={int(_sr.get('z_cal_slice', 0))}` / "
+                            f"`z={int(_sr.get('z_sky_slice', 0))}` | "
+                            f"`{float(_sr.get('cal_diag_mean', 0.0)):.3f} ± "
+                            f"{float(_sr.get('cal_diag_std', 0.0)):.3f}` | "
+                            f"`{float(_sr.get('cal_offdiag_rms', 0.0)):.4f}` | "
+                            f"`{float(_sr.get('sky_og_mean', 0.0)):.3f}` | "
+                            f"**`{float(_sr.get('sky_og_ratio_mean', 0.0)):.3f}`** "
+                            f"(`{float(_sr.get('sky_ratio_tt', 0.0)):.2f}` / "
+                            f"`{float(_sr.get('sky_ratio_low', 0.0)):.2f}` / "
+                            f"`{float(_sr.get('sky_ratio_high', 0.0)):.2f}`) | "
+                            f"`{float(_sr.get('sky_offdiag_rms', 0.0)):.4f}` |"
+                        )
+                if _srm_rows:
+                    extra_sec.extend(
+                        [
+                            "Modal Self-Response Matrix (`selfRM` — Calibration vs. On-Sky):",
+                            "",
+                            "| Loop Stage | Modes | Peak `z` (Cal / Sky) | "
+                            "Calib Diag (±σ) | Calib OffRMS | On-Sky Diag | "
+                            "`g_opt` OnSky/Cal (TT / Lo / Hi) | On-Sky OffRMS |",
+                            "| :--- | ---: | :---: | ---: | ---: | ---: | :---: | ---: |",
+                            *_srm_rows,
+                            "",
+                        ]
+                    )
             fig_lines.extend(["", f"### {sec_title}", "", *extra_sec, *present])
     if fig_lines:
         lines.extend(["", "## Figures", *fig_lines])
