@@ -1278,11 +1278,15 @@ def render_subsystem_slots(out_dir, data, _want_plot):
                 continue
             fmat = np.load(fp).astype(np.float64)
             st_pc = pc_d.get(stg_k, {})
+            if st_pc.get("trans_mode") or int(pc_d.get("pf_trans", 0)):
+                continue
             b_sz = max(1, int(st_pc.get("blocksize", b_cfg)))
             p_o = max(1, int(st_pc.get("tap_order", p_cfg)))
             n_m, pb = fmat.shape
             if pb < p_o * b_sz:
                 p_o = max(1, pb // b_sz)
+            if pb < p_o * b_sz or b_sz <= 3:
+                continue
             b0 = min(b_sz, n_m)
             sub0 = fmat[:b0, : p_o * b_sz].reshape(b0, p_o, b_sz)[:, :, :b0]
             stages.append((stg_i, stg_k, stg_lbl, rate_hz, n_m, b_sz, p_o, sub0, st_pc))

@@ -440,24 +440,38 @@ def load_predictive_control_metrics(out_dir, tmp_npys):
     pf_mode = str(raw.get("pf_mode", "ar")).lower()
     pf_blocksize = int(raw.get("pf_blocksize", 1 if pf_mode != "eof" else 128))
     pf_order = int(raw.get("pf_order", os.environ.get("CACAOSIM_PF_ORDER", "8")))
+    pf_trans = int(float(raw.get("pf_trans", 0) or 0))
+    pf_trans_k = int(float(raw.get("pf_trans_k", 64) or 64))
+    pf_trans_nlo = int(float(raw.get("pf_trans_nlo", 16) or 16))
+    pf_trans_lo_perp = float(raw.get("pf_trans_lo_perp", 15.0) or 15.0)
     pf_mix = float(raw.get("pf_mix", os.environ.get("CACAOSIM_PF_MIX", "0.90")))
     pf_reg = float(raw.get("pf_reg", os.environ.get("CACAOSIM_PF_REG", "0.005")))
     pf_mgain_exp = float(
         raw.get("pf_mgain_exp", os.environ.get("CACAOSIM_PF_MGAIN_EXP", "0.50"))
     )
 
-    algo_str = (
-        f"PSOL Block Cross-Mode EOF(B={pf_blocksize}, P={pf_order}) Predictor "
-        "(mkEOFPF + applyEOFPF)"
-        if pf_mode == "eof"
-        else "PSOL Regularized Wiener Auto-Regressive Predictor (mkARPF + applyARPF)"
-    )
+    if pf_mode == "eof" and pf_trans:
+        algo_str = (
+            f"PSOL Translation-Basis EOF([Self,Dx,Dy], K={pf_trans_k}, "
+            f"Nlo={pf_trans_nlo}, P={pf_order}) Predictor (mkEOFPF + applyEOFPF)"
+        )
+    elif pf_mode == "eof":
+        algo_str = (
+            f"PSOL Block Cross-Mode EOF(B={pf_blocksize}, P={pf_order}) Predictor "
+            "(mkEOFPF + applyEOFPF)"
+        )
+    else:
+        algo_str = "PSOL Regularized Wiener Auto-Regressive Predictor (mkARPF + applyARPF)"
     out = {
         "enabled": True,
         "algorithm": algo_str,
         "pf_mode": pf_mode,
         "pf_blocksize": pf_blocksize,
         "pf_order": pf_order,
+        "pf_trans": pf_trans,
+        "pf_trans_k": pf_trans_k,
+        "pf_trans_nlo": pf_trans_nlo,
+        "pf_trans_lo_perp": pf_trans_lo_perp,
         "pf_mix": pf_mix,
         "pf_mix2": float(raw.get("pf_mix2", pf_mix)),
         "pf_reg": pf_reg,
@@ -504,7 +518,9 @@ def load_predictive_control_metrics(out_dir, tmp_npys):
             "n_samples": int(st_in.get("n_samples", 0)),
             "eff_samples": float(st_in.get("eff_samples", 0.0)),
             "phys_active": int(st_in.get("phys_active", 0)),
+            "n_prior_eff": float(st_in.get("n_prior_eff", 0.0)),
             "fx_active": int(st_in.get("fx_active", 0)),
+            "trans_active": int(st_in.get("trans_active", pf_trans)),
             "regime_k": int(st_in.get("regime_k", 0)),
             "regime_cur_k": int(st_in.get("regime_cur_k", -1)),
             "regime_merges": int(st_in.get("regime_merges", 0)),
@@ -531,85 +547,137 @@ def load_predictive_control_metrics(out_dir, tmp_npys):
         if os.path.isfile(eof_mat_p):
             fmat = np.asarray(fits.getdata(eof_mat_p), dtype=np.float64)
             if fmat.ndim == 2:
-                # FITS stores (NBmode, PForder*B + diag_tail)
+                # FITS stores (NBmode, stride): either [3*P + diag_tail] (trans)
+                # or [PForder*B + diag_tail] (block-EOF).
                 n_m, stride = fmat.shape
                 b_sz = max(1, pf_blocksize)
-                p_ord = pf_order if stride >= pf_order * b_sz else max(1, stride // b_sz)
-                pb_len = p_ord * b_sz
-                diag_tail = max(0, stride - pb_len)
-                wmat = np.zeros((p_ord, n_m), dtype=np.float64)
-                for m_i in range(n_m):
-                    loc_m = m_i % b_sz
-                    for k_i in range(p_ord):
-                        col_i = k_i * b_sz + loc_m
-                        if col_i < pb_len:
-                            wmat[k_i, m_i] = fmat[m_i, col_i]
-                npy_w = os.path.join(out_dir, f"pf_wmat_stg{stg_idx}.npy")
-                np.save(npy_w, wmat.astype(np.float32))
-                tmp_npys.append(npy_w)
-                npy_eof = os.path.join(out_dir, f"pf_eofmat_stg{stg_idx}.npy")
-                np.save(npy_eof, fmat[:, :pb_len].astype(np.float32))
-                tmp_npys.append(npy_eof)
-                nblocks = (n_m + b_sz - 1) // b_sz
-                lag_e = np.zeros(p_ord, dtype=np.float64)
-                lag_off = np.zeros(p_ord, dtype=np.float64)
-                off_by_blk = []
-                for bk in range(nblocks):
-                    s0 = bk * b_sz
-                    b_cur = min(b_sz, n_m - s0)
-                    sub_b = fmat[s0 : s0 + b_cur, :pb_len].reshape(b_cur, p_ord, b_sz)[
-                        :, :, :b_cur
-                    ]
-                    b_tot = float(np.sum(sub_b**2))
-                    b_diag = float(np.sum(np.diagonal(sub_b, axis1=0, axis2=2) ** 2))
-                    off_by_blk.append(float((b_tot - b_diag) / max(b_tot, 1e-30)))
-                    for k_i in range(p_ord):
-                        sl_k = sub_b[:, k_i, :]
-                        tk = float(np.sum(sl_k**2))
-                        dk = float(np.sum(np.diag(sl_k) ** 2))
-                        lag_e[k_i] += tk
-                        lag_off[k_i] += max(0.0, tk - dk)
-                tot_e_all = max(float(np.sum(lag_e)), 1e-30)
-                lag_energy_frac = [float(x / tot_e_all) for x in lag_e]
-                lag_offdiag_frac = [
-                    float(lag_off[k_i] / max(lag_e[k_i], 1e-30)) for k_i in range(p_ord)
-                ]
-                b0 = min(b_sz, n_m)
-                sub0 = fmat[:b0, :pb_len].reshape(b0, p_ord, b_sz)[:, :, :b0]
-                c0 = np.sqrt(np.sum(sub0**2, axis=1))
-                np.fill_diagonal(c0, 0.0)
-                flat_top = np.argsort(c0.ravel())[::-1][:6]
-                blk0_top_pairs = [
-                    [int(idx // b0), int(idx % b0), float(c0.ravel()[idx])]
-                    for idx in flat_top
-                    if c0.ravel()[idx] > 0.0
-                ]
-                dc_g = np.sum(wmat, axis=0)
-                if diag_tail > 0:
-                    dc_g = dc_g + np.sum(fmat[:, pb_len:], axis=1)
-                n2_g = np.sum(fmat**2, axis=1)
-                npy_n2 = os.path.join(out_dir, f"pf_n2_stg{stg_idx}.npy")
-                np.save(npy_n2, n2_g.astype(np.float32))
-                tmp_npys.append(npy_n2)
-                st_out.update(
-                    {
-                        "n_modes": int(n_m),
-                        "tap_order": int(p_ord),
-                        "blocksize": int(b_sz),
-                        "n_blocks": int(nblocks),
-                        "w0_median": float(np.median(wmat[0])),
-                        "w0_max": float(np.max(wmat[0])),
-                        "w1_median": float(np.median(wmat[1])) if p_ord > 1 else 0.0,
-                        "dc_gain_median": float(np.median(dc_g)),
-                        "dc_gain_max": float(np.max(dc_g)),
-                        "norm2_median": float(np.median(n2_g)),
-                        "norm2_max": float(np.max(n2_g)),
-                        "lag_energy_frac": lag_energy_frac,
-                        "lag_offdiag_frac": lag_offdiag_frac,
-                        "offdiag_by_block": off_by_blk,
-                        "blk0_top_pairs": blk0_top_pairs,
-                    }
+                is_trans = (
+                    bool(pf_trans)
+                    or bool(st_out.get("trans_active"))
+                    or (b_sz > 3 and stride >= 3 * pf_order and stride < pf_order * b_sz)
                 )
+                if is_trans:
+                    p_ord = pf_order if stride >= 3 * pf_order else max(1, stride // 3)
+                    pb_len = 3 * p_ord
+                    diag_tail = max(0, stride - pb_len)
+                    wmat = fmat[:, :p_ord].T.copy()
+                    dxmat = fmat[:, p_ord : 2 * p_ord]
+                    dymat = fmat[:, 2 * p_ord : 3 * p_ord]
+                    npy_w = os.path.join(out_dir, f"pf_wmat_stg{stg_idx}.npy")
+                    np.save(npy_w, wmat.astype(np.float32))
+                    tmp_npys.append(npy_w)
+                    e_self = np.sum(wmat.T**2, axis=0)
+                    e_off = np.sum(dxmat**2 + dymat**2, axis=0)
+                    lag_e = e_self + e_off
+                    tot_e_all = max(float(np.sum(lag_e)), 1e-30)
+                    lag_energy_frac = [float(x / tot_e_all) for x in lag_e]
+                    lag_offdiag_frac = [
+                        float(e_off[k_i] / max(lag_e[k_i], 1e-30)) for k_i in range(p_ord)
+                    ]
+                    dc_g = np.sum(wmat, axis=0)
+                    if diag_tail > 0:
+                        dc_g = dc_g + np.sum(fmat[:, pb_len:], axis=1)
+                    n2_g = np.sum(fmat**2, axis=1)
+                    npy_n2 = os.path.join(out_dir, f"pf_n2_stg{stg_idx}.npy")
+                    np.save(npy_n2, n2_g.astype(np.float32))
+                    tmp_npys.append(npy_n2)
+                    st_out.update(
+                        {
+                            "n_modes": int(n_m),
+                            "tap_order": int(p_ord),
+                            "blocksize": 3,
+                            "n_blocks": 0,
+                            "trans_mode": True,
+                            "w0_median": float(np.median(wmat[0])),
+                            "w0_max": float(np.max(wmat[0])),
+                            "w1_median": float(np.median(wmat[1])) if p_ord > 1 else 0.0,
+                            "dc_gain_median": float(np.median(dc_g)),
+                            "dc_gain_max": float(np.max(dc_g)),
+                            "norm2_median": float(np.median(n2_g)),
+                            "norm2_max": float(np.max(n2_g)),
+                            "lag_energy_frac": lag_energy_frac,
+                            "lag_offdiag_frac": lag_offdiag_frac,
+                            "offdiag_by_block": [],
+                            "blk0_top_pairs": [],
+                        }
+                    )
+                else:
+                    p_ord = pf_order if stride >= pf_order * b_sz else max(1, stride // b_sz)
+                    pb_len = p_ord * b_sz
+                    diag_tail = max(0, stride - pb_len)
+                    wmat = np.zeros((p_ord, n_m), dtype=np.float64)
+                    for m_i in range(n_m):
+                        loc_m = m_i % b_sz
+                        for k_i in range(p_ord):
+                            col_i = k_i * b_sz + loc_m
+                            if col_i < pb_len:
+                                wmat[k_i, m_i] = fmat[m_i, col_i]
+                    npy_w = os.path.join(out_dir, f"pf_wmat_stg{stg_idx}.npy")
+                    np.save(npy_w, wmat.astype(np.float32))
+                    tmp_npys.append(npy_w)
+                    npy_eof = os.path.join(out_dir, f"pf_eofmat_stg{stg_idx}.npy")
+                    np.save(npy_eof, fmat[:, :pb_len].astype(np.float32))
+                    tmp_npys.append(npy_eof)
+                    nblocks = (n_m + b_sz - 1) // b_sz
+                    lag_e = np.zeros(p_ord, dtype=np.float64)
+                    lag_off = np.zeros(p_ord, dtype=np.float64)
+                    off_by_blk = []
+                    for bk in range(nblocks):
+                        s0 = bk * b_sz
+                        b_cur = min(b_sz, n_m - s0)
+                        sub_b = fmat[s0 : s0 + b_cur, :pb_len].reshape(b_cur, p_ord, b_sz)[
+                            :, :, :b_cur
+                        ]
+                        b_tot = float(np.sum(sub_b**2))
+                        b_diag = float(np.sum(np.diagonal(sub_b, axis1=0, axis2=2) ** 2))
+                        off_by_blk.append(float((b_tot - b_diag) / max(b_tot, 1e-30)))
+                        for k_i in range(p_ord):
+                            sl_k = sub_b[:, k_i, :]
+                            tk = float(np.sum(sl_k**2))
+                            dk = float(np.sum(np.diag(sl_k) ** 2))
+                            lag_e[k_i] += tk
+                            lag_off[k_i] += max(0.0, tk - dk)
+                    tot_e_all = max(float(np.sum(lag_e)), 1e-30)
+                    lag_energy_frac = [float(x / tot_e_all) for x in lag_e]
+                    lag_offdiag_frac = [
+                        float(lag_off[k_i] / max(lag_e[k_i], 1e-30)) for k_i in range(p_ord)
+                    ]
+                    b0 = min(b_sz, n_m)
+                    sub0 = fmat[:b0, :pb_len].reshape(b0, p_ord, b_sz)[:, :, :b0]
+                    c0 = np.sqrt(np.sum(sub0**2, axis=1))
+                    np.fill_diagonal(c0, 0.0)
+                    flat_top = np.argsort(c0.ravel())[::-1][:6]
+                    blk0_top_pairs = [
+                        [int(idx // b0), int(idx % b0), float(c0.ravel()[idx])]
+                        for idx in flat_top
+                        if c0.ravel()[idx] > 0.0
+                    ]
+                    dc_g = np.sum(wmat, axis=0)
+                    if diag_tail > 0:
+                        dc_g = dc_g + np.sum(fmat[:, pb_len:], axis=1)
+                    n2_g = np.sum(fmat**2, axis=1)
+                    npy_n2 = os.path.join(out_dir, f"pf_n2_stg{stg_idx}.npy")
+                    np.save(npy_n2, n2_g.astype(np.float32))
+                    tmp_npys.append(npy_n2)
+                    st_out.update(
+                        {
+                            "n_modes": int(n_m),
+                            "tap_order": int(p_ord),
+                            "blocksize": int(b_sz),
+                            "n_blocks": int(nblocks),
+                            "w0_median": float(np.median(wmat[0])),
+                            "w0_max": float(np.max(wmat[0])),
+                            "w1_median": float(np.median(wmat[1])) if p_ord > 1 else 0.0,
+                            "dc_gain_median": float(np.median(dc_g)),
+                            "dc_gain_max": float(np.max(dc_g)),
+                            "norm2_median": float(np.median(n2_g)),
+                            "norm2_max": float(np.max(n2_g)),
+                            "lag_energy_frac": lag_energy_frac,
+                            "lag_offdiag_frac": lag_offdiag_frac,
+                            "offdiag_by_block": off_by_blk,
+                            "blk0_top_pairs": blk0_top_pairs,
+                        }
+                    )
         elif os.path.isfile(pf_mat_p):
             wmat = np.asarray(fits.getdata(pf_mat_p), dtype=np.float64)
             if wmat.ndim == 2:
