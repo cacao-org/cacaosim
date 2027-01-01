@@ -730,7 +730,7 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
         else:
             lines.append(
                 f"- **PSOL Predictive Control (`mkARPF` + `applyARPF` + `mfilt`)**: Online "
-                f"regularized Wiener `AR({p_o})` modal predictors (`mix = {p_mx:.2f}`) driven by "
+                f"regularized `AR({p_o})` modal predictors (`mix = {p_mx:.2f}`) driven by "
                 f"`testOL`-calibrated pseudo-open-loop telemetry (`Stage 1`: lag "
                 f"`{ps1.get('pflatency_fr', 0):.2f} fr`, `-{ps1.get('var_red_pct', 0):.1f}%` lag "
                 f"variance; `Stage 2`: lag `{ps2.get('pflatency_fr', 0):.2f} fr`, "
@@ -1397,7 +1397,7 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                     "feed `cacaopc.mkEOFPF`, which bootstraps via diagonal `AR(16)` before "
                     f"solving per-block 3D cross-mode `VAR({p_ord_s})` transition tensors "
                     f"`PF[out_i, lag_k, in_j]` (`B = {p_blk_s}` modes/block, "
-                    f"`reglambda = {p_reg_s}`, OpenBLAS `dsyrk`/`dgemm` + LAPACKE Cholesky). "
+                    f"`reg_damping = {p_reg_s}`). "
                     "`cacaopc.applyEOFPF` evaluates `aolN_modevalPF` in real time via "
                     f"OpenMP + SIMD and synchronizes with `mfilt` (`PF.mixcoeff = {p_mix_s:.2f}` "
                     "weighted by modal `mPFmixfact`).",
@@ -1566,7 +1566,7 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                     "modevalDM[t - d]` using fractional lag `d` and optical gain `WFSfact` "
                     "identified in-loop by `mfilt.testOL`. Double-buffered `aolN_modevalOL_buff` "
                     f"slices (`256` frames) feed `cacaopc.mkARPF`, which solves per-mode "
-                    f"regularized Wiener `AR({p_ord_s})` predictors (`reglambda = {p_reg_s}`, "
+                    f"regularized `AR({p_ord_s})` predictors (`reg_damping = {p_reg_s}`, "
                     "strict DC stability cap `|sum(w)| <= 0.985` and L2 noise-gain bound "
                     "`||w||_2^2 <= 1.35`). `cacaopc.applyARPF` evaluates forward-predicted "
                     "`aolN_modevalPF` in `< 1 us`/frame and synchronizes with `mfilt` "
@@ -1605,6 +1605,95 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                         "Modal Residual Summary (2x2)](predictive_control_summary_2x2.png)",
                     ]
                 )
+
+    mw_sec = s.get("modalwhite")
+    if isinstance(mw_sec, dict) and mw_sec.get("stages"):
+        _mw_hdr = (
+            "### Closed-Loop Modal Whiteness Audit (`cacao-fpsexec-modalwhite`)"
+            if (isinstance(pc_sec, dict) and pc_sec.get("enabled"))
+            else "## Closed-Loop Modal Whiteness Audit (`cacao-fpsexec-modalwhite`)"
+        )
+        lines.extend(
+            [
+                "",
+                _mw_hdr,
+                "",
+                "| Loop Stage | `N` | Causal Lag `d` | Temporal Corr (`tcorr_b0`) | Cross-Mode (`xmode_b0`) | Lag-d ACF (`acf_lagd_b0`) | WFS–DM Leak (`wfs_dm_leak_lo20`) | Predictable WFE [nm] (`% var`) | Alerts |",
+                "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: |",
+            ]
+        )
+        for _mlbl, _mk in (("Stage 1 (`AO3k`)", "stage1"), ("Stage 2 (`SCExAO`)", "stage2")):
+            _ms = mw_sec["stages"].get(_mk)
+            if not isinstance(_ms, dict):
+                continue
+            lines.append(
+                f"| {_mlbl} | `{int(_ms.get('n_samples', 0))}` | `{int(_ms.get('causal_lag', 0))}` | "
+                f"`{float(_ms.get('tcorr_b0', 0.0)):.2f}` | `{float(_ms.get('xmode_b0', 0.0)):.2f}` | "
+                f"`{float(_ms.get('acf_lagd_b0', 0.0)):+.4f}` | `{float(_ms.get('wfs_dm_leak_lo20', 0.0)):.2f}` | "
+                f"`{float(_ms.get('pred_wfe_nm', 0.0)):.1f} nm` (`{float(_ms.get('pred_var_pct', 0.0)):.1f}%`) | "
+                f"`{int(_ms.get('alert_flags', 0))}` |"
+            )
+        mw_fig_p = os.path.join(out_dir, "modalwhite_summary_2x2.png")
+        if os.path.isfile(mw_fig_p):
+            lines.extend(
+                [
+                    "",
+                    "![Closed-Loop Modal Whiteness Audit (cacao-fpsexec-modalwhite) (2x2)]"
+                    "(modalwhite_summary_2x2.png)",
+                ]
+            )
+
+    mb_sec = s.get("modalbudget")
+    if isinstance(mb_sec, dict) and mb_sec.get("stages"):
+        _mb_hdr = (
+            "### Real-Time Modal Residual Variance Breakdown (`cacao-modalbudget`)"
+            if (isinstance(pc_sec, dict) and pc_sec.get("enabled"))
+            else "## Real-Time Modal Residual Variance Breakdown (`cacao-modalbudget`)"
+        )
+        lines.extend(
+            [
+                "",
+                _mb_hdr,
+                "",
+                "| Loop Stage | Modes / Rate | Total Sky [nm] | Photon [nm] | RON [nm] | Lag / Pred [nm] | DC / Leak [nm] | Vib [nm] | No-PF [nm] (`ΔVar`) | Closure | `Emp/Fisher` | C Solve [ms/sl] |",
+                "| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: |",
+            ]
+        )
+        for _mlbl, _mk in (("Stage 1 (`AO3k`)", "stage1"), ("Stage 2 (`SCExAO`)", "stage2")):
+            _ms = mb_sec["stages"].get(_mk)
+            if not isinstance(_ms, dict):
+                continue
+            lines.append(
+                f"| {_mlbl} | `{int(_ms.get('n_modes', 0))} @ {float(_ms.get('fs_hz', 0.0)):.0f} Hz` | "
+                f"**`{float(_ms.get('tot_sky_nm', 0.0)):.2f}`** | "
+                f"`{float(_ms.get('phot_nm', 0.0)):.2f}` | "
+                f"`{float(_ms.get('ron_nm', 0.0)):.2f}` | "
+                f"`{float(_ms.get('lag_pred_nm', 0.0)):.2f}` | "
+                f"`{float(_ms.get('dc_leak_nm', 0.0)):.2f}` | "
+                f"`{float(_ms.get('vib_nm', 0.0)):.2f}` | "
+                f"`{float(_ms.get('nopf_tot_nm', 0.0)):.2f}` (`-{float(_ms.get('pf_var_red_pct', 0.0)):.1f}%`) | "
+                f"`{float(_ms.get('closure_ratio', 1.0)):.4f}` | "
+                f"`{float(_ms.get('emp_vs_fisher', 0.0)):.3f}` | "
+                f"`{float(_ms.get('solve_ms_med', 0.0)):.2f}` |"
+            )
+        mb_tt_p = os.path.join(out_dir, "modalbudget_timetrace_3x2.png")
+        if os.path.isfile(mb_tt_p):
+            lines.extend(
+                [
+                    "",
+                    "![Real-Time Modal Residual Variance Time Trace (cacao-modalbudget) (3x2)]"
+                    "(modalbudget_timetrace_3x2.png)",
+                ]
+            )
+        mb_2d_p = os.path.join(out_dir, "modalbudget_modal_2d.png")
+        if os.path.isfile(mb_2d_p):
+            lines.extend(
+                [
+                    "",
+                    "![Per-Mode Budget, Time x Mode Bottleneck & Half-Plane 2D Spatial-Frequency Maps (cacao-modalbudget)]"
+                    "(modalbudget_modal_2d.png)",
+                ]
+            )
 
     fft_sec = s.get("pywfsfft")
     if isinstance(fft_sec, dict) and fft_sec.get("enabled"):
@@ -1670,29 +1759,6 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 f"`{float(_fs.get('rms_rad', 0.0)):.3f}` | "
                 f"`{int(_fs.get('sci_cold_frames', 0))}/{int(_fs.get('sci_frames', 0))}` (`{float(_fs.get('sci_cold_pct', 0.0)):.1f}%`) | "
                 f"**`{float(_fs.get('dt_us', 0.0)):.0f}`** |"
-            )
-
-    mw_sec = s.get("modalwhite")
-    if isinstance(mw_sec, dict) and mw_sec.get("stages"):
-        lines.extend(
-            [
-                "",
-                "### Closed-Loop Modal Whiteness Audit (`cacao-fpsexec-modalwhite`)",
-                "",
-                "| Loop Stage | `N` | `d_ceil` | `Q_vw_b0` | `Q_xmode_b0` | `rho_d_b0` | `Q_wu_lo20` | OOS Recov WFE [nm] (`% var`) | Alerts |",
-                "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: |",
-            ]
-        )
-        for _mlbl, _mk in (("Stage 1 (`AO3k`)", "stage1"), ("Stage 2 (`SCExAO`)", "stage2")):
-            _ms = mw_sec["stages"].get(_mk)
-            if not isinstance(_ms, dict):
-                continue
-            lines.append(
-                f"| {_mlbl} | `{int(_ms.get('n_samples', 0))}` | `{int(_ms.get('d_ceil', 0))}` | "
-                f"`{float(_ms.get('Q_vw_b0', 0.0)):.2f}` | `{float(_ms.get('Q_xmode_b0', 0.0)):.2f}` | "
-                f"`{float(_ms.get('rho_d_b0', 0.0)):+.4f}` | `{float(_ms.get('Q_wu_lo20', 0.0)):.2f}` | "
-                f"`{float(_ms.get('recov_wfe_nm', 0.0)):.1f} nm` (`{float(_ms.get('recov_var_pct', 0.0)):.1f}%`) | "
-                f"`{int(_ms.get('alert_flags', 0))}` |"
             )
 
     pet_sec = s.get("petal_ctrl")
@@ -1789,12 +1855,12 @@ def write_ao_report_md(out_dir, s, bench_filename=None):
                 f"scalar causal `AR({w_ord_s})` whitening filter `W(z)` (taps `[{taps_fmt}]`) to "
                 "`(A, B, D)` preserves `Mab` and `Mdb` exactly while breaking low-frequency "
                 "closed-loop collinearity (`D ≈ -Mdb^+ Mab A`), enabling unbiased block-regularized "
-                "Schur-complement identification of `Mdb`, DM-free open-loop refinement of `Mab`, "
+                "Coupled block identification of `Mdb`, DM-free open-loop refinement of `Mab`, "
                 "and virtual upstream `DM2 -> WFS A` (`Mda_virt = -Mda`) calibration for "
                 "`DM2 -> DM1` offloading.",
                 "",
                 "| Calibration Metric | Unwhitened Baseline | "
-                f"AR({w_ord_s})-Whitened `W(z)` + Schur Solver |",
+                f"AR({w_ord_s})-Whitened `W(z)` Coupled Solver |",
                 "| :--- | ---: | ---: |",
                 f"| Aligned Frames (`Train` / `Test`) | `{int(c2d_sec.get('nframes', 0))}` "
                 f"(`{int(c2d_sec.get('n_train', 0))}` / `{int(c2d_sec.get('n_test', 0))}`) | "

@@ -3132,3 +3132,21 @@ def render_subsystem_slots(out_dir, data, _want_plot):
 
         plot_eof_mem_reg_summary(out_dir, data)
 
+    # 28. Closed-loop modal whiteness audit (cacao-fpsexec-modalwhite, 2x2)
+    if _want_plot(28):
+        from ao_report.modalwhite_plots import plot_modalwhite_summary
+
+        plot_modalwhite_summary(out_dir, data)
+
+    # 29. Real-time modal residual variance breakdown time trace (cacao-modalbudget, 3x2)
+    if _want_plot(29):
+        from ao_report.modalbudget_plots import plot_modalbudget_timetrace
+
+        plot_modalbudget_timetrace(out_dir, data)
+
+    # 30. Per-mode budget, Time x Mode waterfall & kx>=0 half-plane 2D maps (cacao-modalbudget)
+    if _want_plot(30):
+        from ao_report.modalbudget_plots import plot_modalbudget_modal_2d
+
+        plot_modalbudget_modal_2d(out_dir, data)
+

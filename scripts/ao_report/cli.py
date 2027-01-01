@@ -17,6 +17,7 @@ from ao_report.calib_loaders import (
 )
 from ao_report.constants import BANDS, RAD2MAS, STAGES, TEL_DIAM_M
 from ao_report.eof_regime import analyze_eof_regimes
+from ao_report.modalbudget_plots import load_or_run_modalbudget
 from ao_report.markdown import (
     collect_reproducibility_info,
     ensure_gui_screenshots,
@@ -52,6 +53,38 @@ def main():
             "selfRM cubes from Subaru AO3k + SCExAO + LLOWFS simulation runs to generate\n"
             "REPORT.md, ao3k_scexao_metrics.json, and 13 publication figures."
         )
+        return
+    if len(sys.argv) >= 3 and sys.argv[1] == "--replot-modalbudget":
+        out_dir = os.path.abspath(sys.argv[2])
+        summary_path = os.path.join(out_dir, "ao3k_scexao_metrics.json")
+        force_mb = "--force" in sys.argv[3:]
+        mb_info = load_or_run_modalbudget(out_dir, force=force_mb)
+        if mb_info is None:
+            raise FileNotFoundError(
+                f"No modal telemetry or modalbudget_stg*.csv found in {out_dir}"
+            )
+        summary = None
+        if os.path.isfile(summary_path):
+            with open(summary_path, "r", encoding="utf-8") as fh:
+                summary = json.load(fh)
+            summary["modalbudget"] = mb_info
+            with open(summary_path, "w", encoding="utf-8") as fh:
+                json.dump(summary, fh, indent=2)
+                fh.write("\n")
+        prev_slot = os.environ.get("CACAOSIM_PLOT_SLOT")
+        os.environ["CACAOSIM_PLOT_SLOT"] = "29,30"
+        try:
+            render_report_plots(out_dir, summary_path, data=summary or {"modalbudget": mb_info})
+        finally:
+            if prev_slot is None:
+                os.environ.pop("CACAOSIM_PLOT_SLOT", None)
+            else:
+                os.environ["CACAOSIM_PLOT_SLOT"] = prev_slot
+        if summary is not None:
+            bench_name = os.path.basename(
+                str((summary.get("reproducibility") or {}).get("bench_file", "ao3k_scexao.bench"))
+            )
+            write_ao_report_md(out_dir, summary, bench_filename=bench_name)
         return
     if len(sys.argv) >= 3 and sys.argv[1] == "--replot-calib2wfs":
         out_dir = os.path.abspath(sys.argv[2])
@@ -445,6 +478,7 @@ def main():
     )
     petal_ctrl_info = load_petal_ctrl_metrics(out_dir, tmp_npys)
     modalwhite_info = load_modalwhite_metrics(out_dir)
+    modalbudget_info = load_or_run_modalbudget(out_dir)
     pywfsfft_info = load_pywfsfft_metrics(out_dir)
     coro_metrics = analyze_coronagraph_and_lowfs(
         out_dir,
@@ -604,6 +638,8 @@ def main():
         summary["petal_ctrl"] = petal_ctrl_info
     if modalwhite_info is not None:
         summary["modalwhite"] = modalwhite_info
+    if modalbudget_info is not None:
+        summary["modalbudget"] = modalbudget_info
     if pywfsfft_info is not None:
         summary["pywfsfft"] = pywfsfft_info
 
@@ -912,11 +948,11 @@ def main():
             _ms = modalwhite_info["stages"].get(_sk)
             if isinstance(_ms, dict):
                 print(
-                    f"  {_tag:<18s}: N={int(_ms.get('n_samples', 0)):4d} (d={int(_ms.get('d_ceil', 0))}) | "
-                    f"Q_vw_b0={float(_ms.get('Q_vw_b0', 0.0)):6.2f}, "
-                    f"Q_xmode_b0={float(_ms.get('Q_xmode_b0', 0.0)):6.2f}, "
-                    f"rho_d={float(_ms.get('rho_d_b0', 0.0)):+.4f}, "
-                    f"recov={float(_ms.get('recov_wfe_nm', 0.0)):5.1f} nm ({float(_ms.get('recov_var_pct', 0.0)):4.1f}%), "
+                    f"  {_tag:<18s}: N={int(_ms.get('n_samples', 0)):4d} (d={int(_ms.get('causal_lag', 0))}) | "
+                    f"tcorr_b0={float(_ms.get('tcorr_b0', 0.0)):6.2f}, "
+                    f"xmode_b0={float(_ms.get('xmode_b0', 0.0)):6.2f}, "
+                    f"acf_lagd={float(_ms.get('acf_lagd_b0', 0.0)):+.4f}, "
+                    f"pred_wfe={float(_ms.get('pred_wfe_nm', 0.0)):5.1f} nm ({float(_ms.get('pred_var_pct', 0.0)):4.1f}%), "
                     f"alerts={int(_ms.get('alert_flags', 0))}"
                 )
 
