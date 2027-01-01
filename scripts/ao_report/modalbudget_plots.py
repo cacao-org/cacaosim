@@ -31,6 +31,12 @@ COLORS = {
     "probe": "#a855f7",
     "tlm_tot": "#111827",
     "nopf": "#6b7280",
+    "colored_gap": "#f59e0b",
+    "petal": "#8b5cf6",
+    "dc_ncpa": "#ec4899",
+    "mid_oob": "#94a3b8",
+    "fitting": "#cbd5e1",
+    "gt_tot": "#0f172a",
 }
 
 
@@ -207,6 +213,212 @@ def _summarize_stage_csv(
     }
 
 
+def _compute_stage_ground_truth(
+    out_dir: str,
+    t_grid: np.ndarray,
+    tlm_tot_var: np.ndarray,
+    stage: int,
+    tau_s: float = 1.5,
+    t_ss: float = 3.0,
+) -> tuple[dict[str, np.ndarray], dict[str, float]] | None:
+    """Compute causal-EWMA ground-truth WFE reconciliation aligned onto ``t_grid``."""
+    wf_ts_p = os.path.join(out_dir, "wf_timeseries.csv")
+    pup_p = os.path.join(out_dir, "telemetry", "csim_pup.fits")
+    if not os.path.isfile(pup_p):
+        pup_p = os.path.join(out_dir, "csim_pup.fits")
+    cm_p = os.path.join(out_dir, "telemetry", f"calib_stg{stage}", "CMmodesDM.fits")
+    wf_raw_p = os.path.join(out_dir, "telemetry", "wf_full_raw.fits")
+    dm1_p = os.path.join(out_dir, "telemetry", "dm_full_opd_stg1.fits")
+    wf_fin_p = os.path.join(out_dir, "telemetry", "wf_full_final.fits")
+
+    if not (os.path.isfile(wf_ts_p) and os.path.isfile(pup_p) and os.path.isfile(cm_p)):
+        return None
+    if stage == 1 and not (os.path.isfile(wf_raw_p) and os.path.isfile(dm1_p)):
+        return None
+    if stage == 2 and not os.path.isfile(wf_fin_p):
+        return None
+
+    try:
+        from astropy.io import fits
+        from scipy.ndimage import label as nd_label
+        from ao_report.tlm_loaders import _gather_cm_modes, _parse_bench_dm_cfgs
+    except Exception:
+        return None
+
+    wf_ts = np.loadtxt(wf_ts_p, delimiter=",", skiprows=1, dtype=np.float64)
+    if wf_ts.ndim != 2 or wf_ts.shape[1] < 11:
+        return None
+    t_wf = wf_ts[:, 1]
+    if stage == 1:
+        v_tot_hi = wf_ts[:, 3] ** 2
+        v_out_hi = wf_ts[:, 8] ** 2
+    else:
+        v_tot_hi = wf_ts[:, 4] ** 2
+        v_out_hi = wf_ts[:, 10] ** 2
+
+    n_t = int(t_grid.size)
+    dt_sl = float(np.median(np.diff(t_grid))) if n_t > 1 else 0.256
+    lam = min(1.0, dt_sl / max(tau_s, dt_sl))
+    gt_tot = np.zeros(n_t, dtype=np.float64)
+    gt_out = np.zeros(n_t, dtype=np.float64)
+    for k in range(n_t):
+        t0 = 0.0 if k == 0 else float(t_grid[k - 1])
+        t1 = float(t_grid[k])
+        i0 = int(np.searchsorted(t_wf, t0, side="left"))
+        i1 = int(np.searchsorted(t_wf, t1, side="right"))
+        if i1 <= i0:
+            i1 = min(t_wf.size, i0 + 1)
+        mt = float(np.mean(v_tot_hi[i0:i1]))
+        mo = float(np.mean(v_out_hi[i0:i1]))
+        if k == 0:
+            gt_tot[k], gt_out[k] = mt, mo
+        else:
+            gt_tot[k] = (1.0 - lam) * gt_tot[k - 1] + lam * mt
+            gt_out[k] = (1.0 - lam) * gt_out[k - 1] + lam * mo
+
+    pup = np.asarray(fits.getdata(pup_p), dtype=np.float64)
+    m_p = pup > 0.5
+    lbl, n_isl = nd_label(m_p)
+    active_idx = np.flatnonzero(m_p)
+    isl_id = lbl.ravel()[active_idx]
+    w_act = pup.ravel()[active_idx] ** 2
+    w_act /= float(np.sum(w_act))
+    sw_act = np.sqrt(w_act)
+
+    if stage == 1:
+        wf_cube = np.asarray(fits.getdata(wf_raw_p), dtype=np.float64) - np.asarray(
+            fits.getdata(dm1_p), dtype=np.float64
+        )
+    else:
+        wf_cube = np.asarray(fits.getdata(wf_fin_p), dtype=np.float64)
+
+    n_gt = int(wf_cube.shape[0])
+    t_end = float(t_wf[-1]) if t_wf.size else float(t_grid[-1])
+    t_gt = (np.arange(n_gt, dtype=np.float64) + 0.5) * (t_end / float(max(n_gt, 1)))
+    s_all = wf_cube.reshape(n_gt, -1)[:, active_idx]
+    s_all = s_all - (s_all @ w_act)[:, None]
+
+    s_nopet = s_all.copy()
+    for isl in range(1, int(n_isl) + 1):
+        im = isl_id == isl
+        wi = w_act[im]
+        wi_sum = float(np.sum(wi))
+        if wi_sum > 1e-12:
+            pi = (s_all[:, im] @ wi) / wi_sum
+            s_nopet[:, im] -= pi[:, None]
+
+    dm_cfgs = _parse_bench_dm_cfgs(out_dir)
+    dm_cfg = (
+        dm_cfgs[stage - 1]
+        if stage - 1 < len(dm_cfgs) and isinstance(dm_cfgs[stage - 1], dict)
+        else {"dm_diam": 0.984375 if stage == 1 else 0.9986413, "if_coupling": 0.08 if stage == 1 else 0.15}
+    )
+    m_mat, _ = _gather_cm_modes(cm_p, dm_cfg, pup.shape[0], active_idx, w_act, sw_act)
+    q_stg, _ = np.linalg.qr(m_mat, mode="reduced")
+    proj_tot = (s_all * sw_act[None, :]) @ q_stg
+    proj_nopet = (s_nopet * sw_act[None, :]) @ q_stg
+
+    in_tot_fr = np.sum(proj_tot**2, axis=1)
+    in_nopet_fr = np.sum(proj_nopet**2, axis=1)
+    in_pet_fr = np.maximum(in_tot_fr - in_nopet_fr, 0.0)
+
+    win_dc = max(8, int(round(3.0 * n_gt / max(t_end, 1.0))))
+    in_dc_fr = np.zeros(n_gt, dtype=np.float64)
+    for k in range(n_gt):
+        k0 = max(0, k - win_dc + 1)
+        nw = k - k0 + 1
+        sub = proj_nopet[k0 : k + 1]
+        mu = np.mean(sub, axis=0)
+        v_raw = float(np.sum(mu**2))
+        v_ac = float(np.sum(np.var(sub, axis=0))) if nw > 2 else 0.0
+        in_dc_fr[k] = max(0.0, v_raw - v_ac / float(max(nw, 1)))
+    in_ac_nopet_fr = np.maximum(in_nopet_fr - in_dc_fr, 0.0)
+
+    gt_stg_in = np.zeros(n_t, dtype=np.float64)
+    gt_stg_pet = np.zeros(n_t, dtype=np.float64)
+    gt_stg_dc = np.zeros(n_t, dtype=np.float64)
+    gt_stg_ac = np.zeros(n_t, dtype=np.float64)
+    for k in range(n_t):
+        t0 = 0.0 if k == 0 else float(t_grid[k - 1])
+        t1 = float(t_grid[k])
+        i0 = int(np.searchsorted(t_gt, t0, side="left"))
+        i1 = int(np.searchsorted(t_gt, t1, side="right"))
+        if i1 <= i0:
+            i0 = max(0, min(n_gt - 1, i0))
+            i1 = i0 + 1
+        v_si = float(np.mean(in_tot_fr[i0:i1]))
+        v_sp = float(np.mean(in_pet_fr[i0:i1]))
+        v_sd = float(np.mean(in_dc_fr[i0:i1]))
+        v_sa = float(np.mean(in_ac_nopet_fr[i0:i1]))
+        if k == 0:
+            gt_stg_in[k], gt_stg_pet[k], gt_stg_dc[k], gt_stg_ac[k] = v_si, v_sp, v_sd, v_sa
+        else:
+            gt_stg_in[k] = (1.0 - lam) * gt_stg_in[k - 1] + lam * v_si
+            gt_stg_pet[k] = (1.0 - lam) * gt_stg_pet[k - 1] + lam * v_sp
+            gt_stg_dc[k] = (1.0 - lam) * gt_stg_dc[k - 1] + lam * v_sd
+            gt_stg_ac[k] = (1.0 - lam) * gt_stg_ac[k - 1] + lam * v_sa
+
+    gt_colored_gap = np.maximum(gt_stg_ac - tlm_tot_var, 0.0)
+    gt_rem_out = np.maximum(gt_tot - gt_stg_in, 0.0)
+    gt_fit = np.minimum(gt_out, gt_rem_out)
+    gt_mid_oob = np.maximum(gt_rem_out - gt_fit, 0.0)
+
+    series = {
+        "t_phys_s": t_grid,
+        "gt_tot_var": gt_tot,
+        "gt_stg_in_var": gt_stg_in,
+        "gt_stg_pet_var": gt_stg_pet,
+        "gt_stg_dc_var": gt_stg_dc,
+        "gt_stg_ac_nopet_var": gt_stg_ac,
+        "gt_colored_wfs_gap_var": gt_colored_gap,
+        "gt_mid_oob_var": gt_mid_oob,
+        "gt_fit_var": gt_fit,
+    }
+
+    mask = t_grid >= t_ss
+    if not np.any(mask):
+        mask = np.ones(n_t, dtype=bool)
+
+    def _srms(arr: np.ndarray) -> float:
+        return round(math.sqrt(max(float(np.mean(arr[mask])), 0.0)), 3)
+
+    v_tlm_ss = float(np.mean(tlm_tot_var[mask]))
+    v_ac_ss = float(np.mean(gt_stg_ac[mask]))
+    tlm_share = 100.0 * min(v_tlm_ss / max(v_ac_ss, 1e-12), 1.0)
+    summary = {
+        "gt_tot_pupil_nm": _srms(gt_tot),
+        "gt_stg_in_nm": _srms(gt_stg_in),
+        "gt_stg_ac_nopet_nm": _srms(gt_stg_ac),
+        "gt_stg_petal_nm": _srms(gt_stg_pet),
+        "gt_stg_dc_ncpa_nm": _srms(gt_stg_dc),
+        "gt_colored_wfs_gap_nm": _srms(gt_colored_gap),
+        "gt_mid_oob_nm": _srms(gt_mid_oob),
+        "gt_out_fitting_nm": _srms(gt_fit),
+        "tlm_share_of_in_ac_pct": round(tlm_share, 1),
+    }
+    return series, summary
+
+
+def _write_gt_csv(gt_csv_p: str, series: dict[str, np.ndarray]) -> None:
+    keys = [
+        "t_phys_s",
+        "gt_tot_var",
+        "gt_stg_in_var",
+        "gt_stg_pet_var",
+        "gt_stg_dc_var",
+        "gt_stg_ac_nopet_var",
+        "gt_colored_wfs_gap_var",
+        "gt_mid_oob_var",
+        "gt_fit_var",
+    ]
+    n = int(series["t_phys_s"].size)
+    with open(gt_csv_p, "w", encoding="utf-8", newline="") as fh:
+        fh.write(",".join(keys) + "\n")
+        for i in range(n):
+            vals = [f"{float(series[k][i]):.4f}" for k in keys]
+            fh.write(",".join(vals) + "\n")
+
+
 def load_or_run_modalbudget(
     out_dir: str,
     force: bool = False,
@@ -221,6 +433,7 @@ def load_or_run_modalbudget(
         csv_p = os.path.join(out_dir, f"modalbudget_stg{stg}.csv")
         pm_p = os.path.join(out_dir, f"modalbudget_stg{stg}_pm.fits")
         wf_p = os.path.join(out_dir, f"modalbudget_stg{stg}_wf.fits")
+        gt_csv_p = os.path.join(out_dir, f"modalbudget_gt_stg{stg}.csv")
         has_tlm = bool(glob.glob(os.path.join(tdir, f"aol{stg}_modevalOL_*.fits")))
         need_run = force or not (os.path.isfile(csv_p) and os.path.isfile(pm_p))
 
@@ -257,6 +470,65 @@ def load_or_run_modalbudget(
         if os.path.isfile(csv_p):
             st_sum = _summarize_stage_csv(csv_p, pm_p, wf_p, stage=stg)
             if st_sum is not None:
+                # Attach aligned ground-truth reconciliation if simulation wavefronts exist
+                _, cols = _read_csv_columns(csv_p)
+                if cols and "t_phys_s" in cols and "tot_sky_var" in cols:
+                    gt_need = force or not os.path.isfile(gt_csv_p)
+                    gt_sum: dict[str, float] | None = None
+                    if gt_need:
+                        gt_res = _compute_stage_ground_truth(
+                            out_dir,
+                            cols["t_phys_s"],
+                            cols["tot_sky_var"],
+                            stage=stg,
+                            tau_s=1.5,
+                            t_ss=float(st_sum.get("t_ss_s", 3.0)),
+                        )
+                        if gt_res is not None:
+                            gt_series, gt_sum = gt_res
+                            _write_gt_csv(gt_csv_p, gt_series)
+                    elif os.path.isfile(gt_csv_p):
+                        _, gcols = _read_csv_columns(gt_csv_p)
+                        if gcols and "gt_tot_var" in gcols:
+                            t_g = gcols["t_phys_s"]
+                            mk = t_g >= float(st_sum.get("t_ss_s", 3.0))
+                            if not np.any(mk):
+                                mk = np.ones(t_g.size, dtype=bool)
+                            v_tlm_ss = float(np.mean(cols["tot_sky_var"][mk]))
+                            v_ac_ss = float(np.mean(gcols["gt_stg_ac_nopet_var"][mk]))
+                            gt_sum = {
+                                "gt_tot_pupil_nm": round(
+                                    math.sqrt(max(float(np.mean(gcols["gt_tot_var"][mk])), 0.0)), 3
+                                ),
+                                "gt_stg_in_nm": round(
+                                    math.sqrt(max(float(np.mean(gcols["gt_stg_in_var"][mk])), 0.0)), 3
+                                ),
+                                "gt_stg_ac_nopet_nm": round(math.sqrt(max(v_ac_ss, 0.0)), 3),
+                                "gt_stg_petal_nm": round(
+                                    math.sqrt(max(float(np.mean(gcols["gt_stg_pet_var"][mk])), 0.0)), 3
+                                ),
+                                "gt_stg_dc_ncpa_nm": round(
+                                    math.sqrt(max(float(np.mean(gcols["gt_stg_dc_var"][mk])), 0.0)), 3
+                                ),
+                                "gt_colored_wfs_gap_nm": round(
+                                    math.sqrt(
+                                        max(float(np.mean(gcols["gt_colored_wfs_gap_var"][mk])), 0.0)
+                                    ),
+                                    3,
+                                ),
+                                "gt_mid_oob_nm": round(
+                                    math.sqrt(max(float(np.mean(gcols["gt_mid_oob_var"][mk])), 0.0)), 3
+                                ),
+                                "gt_out_fitting_nm": round(
+                                    math.sqrt(max(float(np.mean(gcols["gt_fit_var"][mk])), 0.0)), 3
+                                ),
+                                "tlm_share_of_in_ac_pct": round(
+                                    100.0 * min(v_tlm_ss / max(v_ac_ss, 1e-12), 1.0), 1
+                                ),
+                            }
+                    if gt_sum is not None:
+                        st_sum["ground_truth"] = gt_sum
+                        st_sum["gt_csv_file"] = os.path.basename(gt_csv_p)
                 stages_out[f"stage{stg}"] = st_sum
 
     if not stages_out:
@@ -363,17 +635,23 @@ def plot_modalbudget_timetrace(out_dir: str, data: dict | None = None) -> str | 
     import matplotlib.pyplot as plt
 
     ncols = len(active)
-    fig = plt.figure(figsize=(8.6 * ncols, 11.2), dpi=180)
+    has_any_gt = any(
+        os.path.isfile(os.path.join(out_dir, f"modalbudget_gt_stg{stg}.csv"))
+        for stg, _ in active
+    )
+    nrows = 4 if has_any_gt else 3
+    h_ratios = [1.22, 1.12, 1.28, 0.82] if has_any_gt else [1.25, 1.15, 0.85]
+    fig = plt.figure(figsize=(8.6 * ncols, 13.8 if has_any_gt else 11.2), dpi=180)
     gs = gridspec.GridSpec(
-        3,
+        nrows,
         ncols,
-        height_ratios=[1.25, 1.15, 0.85],
+        height_ratios=h_ratios,
         hspace=0.38,
         wspace=0.22 if ncols > 1 else 0.15,
         left=0.065,
         right=0.935,
-        top=0.905,
-        bottom=0.055,
+        top=0.920 if has_any_gt else 0.905,
+        bottom=0.045 if has_any_gt else 0.055,
     )
 
     stage_labels = {
@@ -471,8 +749,93 @@ def plot_modalbudget_timetrace(out_dir: str, data: dict | None = None) -> str | 
         ax1.set_title("Per-Component On-Sky RMS Evolution [nm] & Predictive Gain", fontsize=9.2)
         ax1.legend(loc="upper right", ncol=3, fontsize=7.2, framealpha=0.92)
 
-        # Row 2: Live Spectral Closure, Emp/Fisher & Lag-d Autocorrelation QA
-        ax2 = fig.add_subplot(gs[2, col_i])
+        # Optional Row 2: Full Simulation Ground-Truth Reconciliation (Telemetry + WFS-Blind Terms)
+        qa_row = 3 if has_any_gt else 2
+        if has_any_gt:
+            ax_gt = fig.add_subplot(gs[2, col_i])
+            gt_csv_p = os.path.join(out_dir, f"modalbudget_gt_stg{stg}.csv")
+            gt_meta = st_meta.get("ground_truth") if isinstance(st_meta.get("ground_truth"), dict) else {}
+            if os.path.isfile(gt_csv_p):
+                _, gc = _read_csv_columns(gt_csv_p)
+                n_m = min(t.size, gc["t_phys_s"].size)
+                tg = t[:n_m]
+                gt_stack = [
+                    c["phot_var"][:n_m] + c["ron_var"][:n_m],
+                    c["lag_pred_var"][:n_m] + c["dc_leak_var"][:n_m] + c["vib_var"][:n_m],
+                    gc["gt_colored_wfs_gap_var"][:n_m],
+                    gc["gt_stg_pet_var"][:n_m],
+                    gc["gt_stg_dc_var"][:n_m],
+                ]
+                gt_lbls = [
+                    f"Tlm Phot+RON ({math.hypot(st_meta['phot_nm'], st_meta['ron_nm']):.1f} nm)",
+                    f"Tlm Lag+DC+Vib ({math.sqrt(st_meta['lag_pred_nm']**2+st_meta['dc_leak_nm']**2+st_meta['vib_nm']**2):.1f} nm)",
+                    f"WFS-Blind Colored ({gt_meta.get('gt_colored_wfs_gap_nm', 0.0):.1f} nm)",
+                    f"Island Petal Piston ({gt_meta.get('gt_stg_petal_nm', 0.0):.1f} nm)",
+                    f"Static DC / NCPA ({gt_meta.get('gt_stg_dc_ncpa_nm', 0.0):.1f} nm)",
+                ]
+                gt_cols = [
+                    COLORS["phot"],
+                    COLORS["lag_pred"],
+                    COLORS["colored_gap"],
+                    COLORS["petal"],
+                    COLORS["dc_ncpa"],
+                ]
+                if stg == 2 and float(np.mean(gc["gt_mid_oob_var"][:n_m])) > 20.0:
+                    gt_stack.append(gc["gt_mid_oob_var"][:n_m])
+                    gt_lbls.append(f"Stg1 Rim 23–30 c/p ({gt_meta.get('gt_mid_oob_nm', 0.0):.1f} nm)")
+                    gt_cols.append(COLORS["mid_oob"])
+                gt_stack.append(gc["gt_fit_var"][:n_m])
+                gt_lbls.append(f"Fitting >30 c/p ({gt_meta.get('gt_out_fitting_nm', 0.0):.1f} nm)")
+                gt_cols.append(COLORS["fitting"])
+
+                ax_gt.stackplot(tg, gt_stack, labels=gt_lbls, colors=gt_cols, alpha=0.88)
+                ax_gt.plot(
+                    tg,
+                    gc["gt_tot_var"][:n_m],
+                    color=COLORS["gt_tot"],
+                    lw=1.8,
+                    label=f"GT Total Pupil ({gt_meta.get('gt_tot_pupil_nm', 0.0):.1f} nm)",
+                )
+                ax_gt.plot(
+                    tg,
+                    gc["gt_stg_in_var"][:n_m],
+                    color="#ffffff",
+                    lw=1.3,
+                    ls="--",
+                    alpha=0.92,
+                    label=f"GT In-Stage Basis ({gt_meta.get('gt_stg_in_nm', 0.0):.1f} nm)",
+                )
+                m_post = tg >= min(6.0, 0.25 * t_max)
+                ref_gt = gc["gt_tot_var"][:n_m][m_post] if np.any(m_post) else gc["gt_tot_var"][:n_m]
+                ymax_gt = max(float(np.percentile(ref_gt, 99)) * 1.38, 100.0)
+                peak_v = float(np.max(gc["gt_tot_var"][:n_m]))
+                ax_gt.set_xlim(0.0, t_max)
+                ax_gt.set_ylim(0.0, ymax_gt)
+                if peak_v > ymax_gt:
+                    t_pk = float(tg[int(np.argmax(gc["gt_tot_var"][:n_m]))])
+                    ax_gt.annotate(
+                        f"Petal jump: {peak_v/1000.0:.1f}k nm$^2$ ({math.sqrt(peak_v):.0f} nm)",
+                        xy=(t_pk, ymax_gt * 0.96),
+                        xytext=(max(0.5, t_pk - 0.5), ymax_gt * 0.72),
+                        fontsize=7.1,
+                        fontweight="bold",
+                        color="#4c1d95",
+                        arrowprops=dict(arrowstyle="->", color="#4c1d95", lw=1.0),
+                        bbox=dict(boxstyle="round,pad=0.2", fc="#f5f3ff", ec="#8b5cf6", alpha=0.94),
+                    )
+                ax_gt.set_ylabel("Variance [nm$^2$]")
+                ax_gt.grid(alpha=0.22, lw=0.6)
+                ax_gt.set_title(
+                    f"Full Ground-Truth Reconciliation: Telemetry ({gt_meta.get('tlm_share_of_in_ac_pct', 0.0):.0f}% of Smooth In-Basis AC) + WFS-Blind Terms",
+                    fontsize=9.1,
+                )
+                ax_gt.legend(loc="upper right", ncol=2, fontsize=6.9, framealpha=0.92)
+            else:
+                ax_gt.text(0.5, 0.5, "Ground-truth wavefront cubes not saved", ha="center", va="center", transform=ax_gt.transAxes)
+                ax_gt.axis("off")
+
+        # Bottom Row: Live Spectral Closure, Emp/Fisher & Lag-d Autocorrelation QA
+        ax2 = fig.add_subplot(gs[qa_row, col_i])
         ax2.plot(
             t,
             c["closure_ratio"],
